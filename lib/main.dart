@@ -1,6 +1,18 @@
 import 'package:flutter/material.dart';
+import 'services/api_config.dart';
+import 'services/auth_service.dart';
+import 'ui/login_page.dart';
+import 'ui/home_page.dart';
+import 'ui/product_list.dart';
+import 'ui/inventory_list.dart';
+import 'ui/expiring_list.dart';
+import 'ui/shopping_list.dart';
+import 'ui/settings_page.dart';
+import 'models/user.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ApiConfig.load();
   runApp(const FoodStockApp());
 }
 
@@ -20,14 +32,124 @@ class FoodStockApp extends StatelessWidget {
         useMaterial3: true,
         fontFamily: 'Roboto',
       ),
-      home: const MainNavigation(),
+      home: const AuthGate(),
+    );
+  }
+}
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  final _auth = AuthService();
+  bool _authed = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    if (!ApiConfig.isConfigured) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      _authed = await _auth.verifyStoredToken().then((u) => u != null);
+    } catch (_) {
+      _authed = false;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<(bool, String?)> _doLogin(String u, String p) async {
+    final (ok, error) = await _auth.login(u, p);
+    if (ok && mounted) setState(() => _authed = true);
+    return (ok, error);
+  }
+
+  Future<User?> _restore() async {
+    return await _auth.getCurrentUser();
+  }
+
+  void _logout() async {
+    await _auth.logout();
+    if (mounted) setState(() => _authed = false);
+  }
+
+  void _recheck() {
+    _bootstrap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!ApiConfig.isConfigured) {
+      return _SetupScreen(onConfigured: _recheck);
+    }
+    return _authed
+        ? MainNavigation(onLogout: _logout)
+        : LoginPage(onLogin: _doLogin, onRestoreSession: _restore);
+  }
+}
+
+class _SetupScreen extends StatelessWidget {
+  final VoidCallback onConfigured;
+  const _SetupScreen({required this.onConfigured});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.settings, size: 64, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(height: 24),
+                Text('FoodStock Mobile',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                Text(
+                  'Bitte richte zuerst die FoodStock Home URL in den Einstellungen ein.',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 32),
+                FilledButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Einstellungen')),
+                        body: SettingsPage(onLogout: () {}),
+                      ),
+                    ),
+                  ).then((_) => onConfigured()),
+                  icon: const Icon(Icons.settings),
+                  label: const Text('Zu den Einstellungen'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
 
 class MainNavigation extends StatefulWidget {
-  const MainNavigation({super.key});
-
+  final VoidCallback onLogout;
+  const MainNavigation({super.key, required this.onLogout});
   @override
   State<MainNavigation> createState() => _MainNavigationState();
 }
@@ -35,22 +157,35 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation> {
   int _currentIndex = 0;
 
-  final List<_NavItem> _items = const [
-    _NavItem('Start', Icons.home_outlined, HomePage()),
-    _NavItem('Scannen', Icons.qr_code_scanner, PlaceholderPage('Scannen')),
-    _NavItem('Bestand', Icons.inventory_2_outlined, PlaceholderPage('Bestand')),
-    _NavItem('Bald ablaufend', Icons.warning_amber_outlined, PlaceholderPage('Bald ablaufend')),
-    _NavItem('Einkaufsliste', Icons.shopping_basket_outlined, PlaceholderPage('Einkaufsliste')),
-    _NavItem('Rezepte', Icons.menu_book_outlined, PlaceholderPage('Rezeptvorschläge')),
-    _NavItem('Einstellungen', Icons.settings_outlined, PlaceholderPage('Einstellungen')),
-  ];
+  Widget _buildPage(_NavItem item) {
+    if (item.label == 'Einstellungen') {
+      return SettingsPage(onLogout: widget.onLogout);
+    }
+    return item.page;
+  }
+
+  late final List<_NavItem> _items;
+
+  @override
+  void initState() {
+    super.initState();
+    _items = [
+      _NavItem('Start', Icons.home_outlined, HomePage(onLogout: widget.onLogout)),
+      _NavItem('Scannen', Icons.qr_code_scanner, PlaceholderPage('Scannen')),
+      _NavItem('Bestand', Icons.inventory_2_outlined, InventoryListPage()),
+      _NavItem('Bald ablaufend', Icons.warning_amber_outlined, ExpiringListPage()),
+      _NavItem('Einkaufsliste', Icons.shopping_basket_outlined, ShoppingListPage()),
+      _NavItem('Produkte', Icons.inventory_2, ProductListPage()),
+      _NavItem('Einstellungen', Icons.settings_outlined, SettingsPage(onLogout: widget.onLogout)),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: _items.map((i) => i.page).toList(),
+        children: _items.map((i) => _buildPage(i)).toList(),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
@@ -69,25 +204,6 @@ class _NavItem {
   final IconData icon;
   final Widget page;
   const _NavItem(this.label, this.icon, this.page);
-}
-
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.food_bank, size: 80, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 24),
-          Text('FoodStock Mobile', style: Theme.of(context).textTheme.headlineMedium, textAlign: TextAlign.center),
-          const SizedBox(height: 8),
-          Text('Haltbarkeit im Blick – einfach und schnell.', style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.center),
-        ],
-      ),
-    );
-  }
 }
 
 class PlaceholderPage extends StatelessWidget {

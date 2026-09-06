@@ -1,0 +1,37 @@
+import 'package:json_annotation/json_annotation.dart';
+
+part 'product.g.dart';
+
+@JsonSerializable()
+class Product {
+  final int id;
+  final String? barcode;
+  final String name;
+  final String? manufacturer;
+  final String? category;
+  final String unit;
+  final String? imagePath;
+  final int? defaultStorageLocationId;
+  final int minimumStock;
+  final int? idealStock;
+  final bool active;
+  final int stock; // derived from backend
+
+  Product({
+    required this.id,
+    this.barcode,
+    required this.name,
+    this.manufacturer,
+    this.category,
+    required this.unit,
+    this.imagePath,
+    this.defaultStorageLocationId,
+    required this.minimumStock,
+    this.idealStock,
+    required this.active,
+    required this.stock,
+  });
+
+  factory Product.fromJson(Map<String, dynamic> json) => _$ProductFromJson(json);
+  Map<String, dynamic> toJson() => _$ProductToJson(this);
+}
