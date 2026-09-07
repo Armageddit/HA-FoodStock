@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/dashboard_service.dart';
+import '../services/foodstock_api_client.dart';
 import '../models/dashboard_metrics.dart';
 
 class HomePage extends StatefulWidget {
@@ -13,8 +14,10 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final _svc = DashboardService();
+  final _api = FoodStockApiClient();
   DashboardMetrics? _metrics;
   bool _loading = true;
+  bool _offline = false;
   String? _error;
 
   @override
@@ -24,10 +27,29 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _load() async {
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+      _offline = false;
+    });
+    final online = await _api.healthProbe();
+    if (!online) {
+      if (mounted) {
+        setState(() {
+          _offline = true;
+          _loading = false;
+          _metrics = null;
+        });
+      }
+      return;
+    }
     final m = await _svc.loadMetrics();
     if (mounted) {
-      setState(() { _metrics = m; _loading = false; });
+      setState(() {
+        _metrics = m;
+        _loading = false;
+        _offline = false;
+      });
     }
   }
 
@@ -38,7 +60,6 @@ class _HomePageState extends State<HomePage> {
         title: const Text('FoodStock'),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
-          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
         ],
       ),
       body: _buildBody(),
@@ -47,6 +68,31 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildBody() {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_offline) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.wifi_off, size: 64, color: Colors.grey),
+              const SizedBox(height: 16),
+              const Text('Keine Verbindung zum Server.',
+                  style: TextStyle(fontSize: 16), textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              const Text('Keine Verbindung zum Server. Bitte Netzwerkverbindung prüfen und anschließend "Erneut versuchen" auswählen.',
+                  style: TextStyle(color: Colors.grey), textAlign: TextAlign.center),
+              const SizedBox(height: 24),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Erneut versuchen'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (_error != null) return Center(child: Text(_error!));
     if (_metrics == null) return const Center(child: Text('Keine Daten'));
 

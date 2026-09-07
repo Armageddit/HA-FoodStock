@@ -1,5 +1,5 @@
 import 'package:http/http.dart' as http;
-import 'api_config.dart';
+import 'package:foodstockmobile/services/api_config.dart';
 
 class FoodStockApiException implements Exception {
   final int statusCode;
@@ -11,6 +11,9 @@ class FoodStockApiException implements Exception {
 }
 
 class FoodStockApiClient {
+  static final FoodStockApiClient _instance = FoodStockApiClient._internal();
+  factory FoodStockApiClient() => _instance;
+  FoodStockApiClient._internal();
   String? _accessToken;
   String get baseUrl => ApiConfig.baseUrl;
   String? get accessToken => _accessToken;
@@ -42,6 +45,17 @@ class FoodStockApiClient {
         throw FoodStockApiException(500, 'Server-Fehler');
       }
       throw FoodStockApiException(0, e.toString());
+    }
+  }
+
+  Future<bool> healthProbe({Duration timeout = const Duration(seconds: 4)}) async {
+    try {
+      final url = baseUrl.endsWith('/') ? '${baseUrl}health' : '$baseUrl/health';
+      final uri = Uri.parse(url);
+      final resp = await http.get(uri, headers: _headers()).timeout(timeout);
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -86,7 +100,7 @@ class FoodStockApiClient {
     return await handleErrors(() => http.post(
       uri,
       headers: {..._headers(), 'Content-Type': 'application/x-www-form-urlencoded'},
-      body: 'username=$username&password=$password',
+      body: 'username=${Uri.encodeQueryComponent(username)}&password=${Uri.encodeQueryComponent(password)}',
     ));
   }
 }

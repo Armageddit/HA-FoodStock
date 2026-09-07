@@ -20,12 +20,16 @@ class LoginPage extends StatefulWidget {
   final Future<(bool, String?)> Function(String username, String password) onLogin;
   final Future<User?> Function() onRestoreSession;
   final VoidCallback? onLoginSuccess;
+  /// Der von AuthGate vorgegebene Anzeigemodus beim ersten Aufbau.
+  /// Nur relevant wenn _authed==false → LoginPage wird angezeigt.
+  final LoginMode initialMode;
 
   const LoginPage({
     super.key,
     required this.onLogin,
     required this.onRestoreSession,
     this.onLoginSuccess,
+    this.initialMode = LoginMode.normal,
   });
 
   @override
@@ -52,8 +56,15 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
+    // initialMode von AuthGate übernehmen, falls gesetzt.
+    // _autoLogin() wurde entfernt – die Session-Initialisierung
+    // erfolgt ausschließlich in AuthGate._bootstrap().
+    if (widget.initialMode != null) {
+      _mode = widget.initialMode;
+    } else {
+      _mode = LoginMode.normal;
+    }
     _loadUrl();
-    _autoLogin();
   }
 
   Future<void> _loadUrl() async {
@@ -73,75 +84,40 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  Future<void> _autoLogin() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      // Prüfen, ob ein persistenter Token existiert
-      final token = await _auth.loadToken();
-      if (token == null || token.isEmpty) {
-        // Fall 1: Kein Token -> normale Login-Seite
-        if (mounted) setState(() => _mode = LoginMode.normal);
-        return;
-      }
-      // Token vorhanden -> /auth/me prüfen
-      final user = await widget.onRestoreSession();
-      if (!mounted) return;
-      if (user != null) {
-        // Fall 2: Backend erreichbar + Token gültig -> direkt Startseite
-        setState(() {
-          _sessionUser = user;
-          _mode = LoginMode.savedOnline;
-          _connStatus = ConnectionStatus.connected;
-        });
-        widget.onLoginSuccess?.call();
-      } else {
-        // Fall 3: Token vorhanden, aber Backend nicht erreichbar / Auth fehlgeschlagen
-        // -> AuthService liefert bei Netzwerkfehler null ohne Token-Löschung
-        //    (nur bei 4xx/5xx mit ungültigem Token wird gelöscht)
-        setState(() {
-          _mode = LoginMode.savedOffline;
-          _connStatus = ConnectionStatus.disconnected;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _mode = LoginMode.savedOffline;
-          _connStatus = ConnectionStatus.disconnected;
-          _error = _germanError(e);
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// Wiederverbinden: vorhandenen Token erneut über /auth/me prüfen.
+  /// Wiederverbinden: zuerst /health, dann /auth/me.
   Future<void> _reconnect() async {
     setState(() {
       _checking = true;
       _error = null;
-      _connStatus = ConnectionStatus.disconnected;
       _healthDetail = null;
     });
     try {
+      final online = await FoodStockApiClient().healthProbe();
+      if (!mounted) return;
+      if (!online) {
+        setState(() {
+          _mode = LoginMode.savedOffline;
+          _connStatus = ConnectionStatus.disconnected;
+          _healthDetail = 'Verbindung fehlgeschlagen. WLAN prüfen und erneut versuchen.';
+        });
+        return;
+      }
+      setState(() {
+        _connStatus = ConnectionStatus.connected;
+      });
       final user = await widget.onRestoreSession();
       if (!mounted) return;
       if (user != null) {
         setState(() {
           _sessionUser = user;
           _mode = LoginMode.savedOnline;
-          _connStatus = ConnectionStatus.connected;
         });
         widget.onLoginSuccess?.call();
       } else {
         setState(() {
           _mode = LoginMode.savedOffline;
           _connStatus = ConnectionStatus.disconnected;
-          _healthDetail = 'Wiederverbindung fehlgeschlagen – Backend nicht erreichbar';
+          _healthDetail = 'Anmeldung ungültig. Bitte neu anmelden.';
         });
       }
     } catch (e) {
@@ -335,6 +311,31 @@ class _LoginPageState extends State<LoginPage> {
                                     : 'Eine gespeicherte Anmeldung ist vorhanden, das Backend ist momentan nicht erreichbar.',
                                 style: TextStyle(color: cs.onTertiaryContainer),
                               ),
+                              if (_error != null) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: Colors.red.shade50,
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: Colors.red.shade200),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.warning, color: Colors.red.shade700, size: 16),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(_error!, style: TextStyle(color: Colors.red.shade900, fontSize: 13)),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.copy, size: 16),
+                                        tooltip: 'Kopieren',
+                                        onPressed: () => Clipboard.setData(ClipboardData(text: _error!)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 16),
                               FilledButton.icon(
                                 onPressed: _checking ? null : _reconnect,

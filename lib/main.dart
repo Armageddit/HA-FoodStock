@@ -1,6 +1,8 @@
+import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 import 'services/api_config.dart';
 import 'services/auth_service.dart';
+import 'services/foodstock_api_client.dart';
 import 'ui/login_page.dart';
 import 'ui/home_page.dart';
 import 'ui/product_list.dart';
@@ -47,6 +49,7 @@ class _AuthGateState extends State<AuthGate> {
   final _auth = AuthService();
   bool _authed = false;
   bool _loading = true;
+  bool _tokenPresentAfterLoad = false;
 
   @override
   void initState() {
@@ -55,14 +58,32 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _bootstrap() async {
+    developer.log('AUTH_DEBUG bootstrap_start', name: 'FoodStock.Auth');
     if (!ApiConfig.isConfigured) {
       if (mounted) setState(() => _loading = false);
       return;
     }
     try {
-      _authed = await _auth.verifyStoredToken().then((u) => u != null);
+      await _auth.loadToken();
+      _tokenPresentAfterLoad = _auth.hasToken;
+      if (_tokenPresentAfterLoad) {
+        final online = await FoodStockApiClient().healthProbe();
+        if (!online) {
+          _authed = false;
+        } else {
+          _authed = await _auth.verifyStoredToken().then((u) => u != null);
+        }
+      } else {
+        _authed = false;
+      }
     } catch (_) {
       _authed = false;
+      try {
+        await _auth.loadToken();
+        _tokenPresentAfterLoad = _auth.hasToken;
+      } catch (_) {
+        _tokenPresentAfterLoad = false;
+      }
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -82,6 +103,10 @@ class _AuthGateState extends State<AuthGate> {
     if (mounted) setState(() => _authed = false);
   }
 
+  void _onLoginSuccess() {
+    setState(() => _authed = true);
+  }
+
   void _recheck() {
     _bootstrap();
   }
@@ -96,7 +121,12 @@ class _AuthGateState extends State<AuthGate> {
     }
     return _authed
         ? MainNavigation(onLogout: _logout)
-        : LoginPage(onLogin: _doLogin, onRestoreSession: _restore);
+        : LoginPage(
+            onLogin: _doLogin,
+            onRestoreSession: _restore,
+            onLoginSuccess: _onLoginSuccess,
+            initialMode: _tokenPresentAfterLoad ? LoginMode.savedOffline : LoginMode.normal,
+          );
   }
 }
 

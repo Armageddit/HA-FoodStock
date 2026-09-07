@@ -46,6 +46,8 @@ class AuthService {
   /// Gibt (success, errorMessage) zurück. Error-Message enthält nur Status/Typ, nie Token oder Credentials.
   Future<(bool, String?)> login(String username, String password) async {
     try {
+      final url = '${_api.baseUrl.endsWith('/') ? _api.baseUrl : _api.baseUrl}/auth/token';
+      developer.log('AUTH_REQ url=${url.replaceAll('http://', 'http://')} method=POST contentType=application/x-www-form-urlencoded usernameLength=${username.length} passwordLength=${password.length}', name: 'FoodStock.Auth');
       final resp = await _api.loginToken(username, password);
       final status = resp.statusCode;
       if (status == 200) {
@@ -70,12 +72,17 @@ class AuthService {
   // --- /auth/me : Token gegen Backend prüfen ---
 
   Future<User?> verifyStoredToken() async {
-    if (!hasToken) return null;
     try {
       final resp = await _api.authMe();
       if (resp.statusCode == 200) {
-        return User.fromJson(jsonDecode(resp.body));
+        try {
+          final user = User.fromJson(jsonDecode(resp.body));
+          return user;
+        } catch (e) {
+          return null;
+        }
       }
+      developer.log('AUTH_DEBUG verifyStoredToken: /auth/me status=${resp.statusCode}', name: 'FoodStock.Auth');
       await deleteToken();
       return null;
     } catch (_) {
@@ -85,7 +92,12 @@ class AuthService {
 
   // --- /auth/me : Token + Reconnect ---
 
-  Future<User?> reconnect() async => await verifyStoredToken();
+  Future<User?> reconnect() async {
+    developer.log('AUTH_DEBUG reconnect: start (will call verifyStoredToken)', name: 'FoodStock.Auth');
+    final result = await verifyStoredToken();
+    developer.log('AUTH_DEBUG reconnect: done result=${result != null ? 'user_found' : 'null'}', name: 'FoodStock.Auth');
+    return result;
+  }
 
   // --- Aliase für main.dart ---
 

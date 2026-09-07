@@ -11,7 +11,7 @@ User _$UserFromJson(Map<String, dynamic> json) => User(
   username: json['username'] as String,
   role: json['role'] as String,
   active: json['active'] as bool,
-  createdAt: DateTime.parse(json['createdAt'] as String),
+  createdAt: DateTime.parse(json['created_at'] as String),
 );
 
 Map<String, dynamic> _$UserToJson(User instance) => <String, dynamic>{
