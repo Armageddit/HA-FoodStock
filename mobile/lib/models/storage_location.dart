@@ -7,12 +7,14 @@ class StorageLocation {
   final int id;
   final String name;
   final int? parentId;
+  final String? description;
   final bool active;
 
   StorageLocation({
     required this.id,
     required this.name,
     this.parentId,
+    this.description,
     required this.active,
   });
 

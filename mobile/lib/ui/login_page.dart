@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import "package:flutter/foundation.dart";
 import 'package:flutter/services.dart';
+import '../core/app_version.dart';
 import '../services/app_config_storage.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
@@ -56,14 +57,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-    // initialMode von AuthGate übernehmen, falls gesetzt.
-    // _autoLogin() wurde entfernt – die Session-Initialisierung
-    // erfolgt ausschließlich in AuthGate._bootstrap().
-    if (widget.initialMode != null) {
-      _mode = widget.initialMode;
-    } else {
-      _mode = LoginMode.normal;
-    }
+    _mode = widget.initialMode;
     _loadUrl();
   }
 
@@ -72,7 +66,7 @@ class _LoginPageState extends State<LoginPage> {
     if (url != null && mounted) {
       _urlCtrl.text = url;
     } else if (mounted) {
-      _urlCtrl.text = 'http://192.168.66.10:8000';
+      _urlCtrl.text = 'http://192.168.66.10:8002';
     }
   }
 
@@ -263,7 +257,7 @@ class _LoginPageState extends State<LoginPage> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          kDebugMode ? 'DEBUG 1.0.0' : 'RELEASE 1.0.0',
+                          kDebugMode ? 'DEBUG $appVersion' : appVersion,
                           style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                         ),
                       ),

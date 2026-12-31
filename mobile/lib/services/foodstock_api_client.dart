@@ -91,8 +91,6 @@ class FoodStockApiClient {
     return await handleErrors(() => http.get(uri, headers: _headers()));
   }
 
-  /// /auth/token — gibt Response zurück (Status + ggf. token im Body)
-  /// Token wird NICHT hier gespeichert; Persistenz erfolgt in AuthService.
   Future<http.Response> loginToken(String username, String password) async {
     final path = 'auth/token';
     final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$path' : '$baseUrl/$path';
@@ -102,5 +100,20 @@ class FoodStockApiClient {
       headers: {..._headers(), 'Content-Type': 'application/x-www-form-urlencoded'},
       body: 'username=${Uri.encodeQueryComponent(username)}&password=${Uri.encodeQueryComponent(password)}',
     ));
+  }
+
+  Future<http.Response> put(String path, {String? body, Map<String, String>? additionalHeaders}) async {
+    final fullPath = path.startsWith('/') ? path.substring(1) : path;
+    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$fullPath' : '$baseUrl/$fullPath';
+    final uri = Uri.parse(fullUrl);
+    final headers = {..._headers(), ...(additionalHeaders ?? {})};
+    return await handleErrors(() => http.put(uri, headers: headers, body: body));
+  }
+
+  Future<http.Response> delete(String path) async {
+    final fullPath = path.startsWith('/') ? path.substring(1) : path;
+    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$fullPath' : '$baseUrl/$fullPath';
+    final uri = Uri.parse(fullUrl);
+    return await handleErrors(() => http.delete(uri, headers: _headers()));
   }
 }

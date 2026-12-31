@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'services/foodstock_api_client.dart';
@@ -10,11 +11,13 @@ import 'ui/inventory_list.dart';
 import 'ui/expiring_list.dart';
 import 'ui/shopping_list.dart';
 import 'ui/settings_page.dart';
+import 'ui/scan_page.dart';
 import 'models/user.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiConfig.load();
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const FoodStockApp());
 }
 
@@ -187,9 +190,16 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation> {
   int _currentIndex = 0;
 
+  void _goToHome() {
+    if (mounted) setState(() => _currentIndex = 0);
+  }
+
   Widget _buildPage(_NavItem item) {
     if (item.label == 'Einstellungen') {
       return SettingsPage(onLogout: widget.onLogout);
+    }
+    if (item.label == 'Scannen') {
+      return ScanPage(onNavigateToHome: _goToHome);
     }
     return item.page;
   }
@@ -201,7 +211,7 @@ class _MainNavigationState extends State<MainNavigation> {
     super.initState();
     _items = [
       _NavItem('Start', Icons.home_outlined, HomePage(onLogout: widget.onLogout)),
-      _NavItem('Scannen', Icons.qr_code_scanner, PlaceholderPage('Scannen')),
+      _NavItem('Scannen', Icons.qr_code_scanner, ScanPage(onNavigateToHome: _goToHome)),
       _NavItem('Bestand', Icons.inventory_2_outlined, InventoryListPage()),
       _NavItem('Bald ablaufend', Icons.warning_amber_outlined, ExpiringListPage()),
       _NavItem('Einkaufsliste', Icons.shopping_basket_outlined, ShoppingListPage()),

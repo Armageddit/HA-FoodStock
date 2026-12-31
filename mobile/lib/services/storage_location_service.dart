@@ -14,4 +14,29 @@ class StorageLocationService {
     }
     return [];
   }
+
+  Future<StorageLocation> createLocation({required String name, String? description}) async {
+    final res = await _client.post('/storage-locations',
+        body: jsonEncode({'name': name, if (description != null && description.isNotEmpty) 'description': description}));
+    if (res.statusCode == 201) {
+      return StorageLocation.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+    }
+    throw Exception('Fehler beim Erstellen: ${res.statusCode} ${res.body}');
+  }
+
+  Future<StorageLocation> updateLocation(int id, {String? name, String? description}) async {
+    final res = await _client.put('/storage-locations/$id',
+        body: jsonEncode({if (name != null) 'name': name, if (description != null) 'description': description}));
+    if (res.statusCode == 200) {
+      return StorageLocation.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+    }
+    throw Exception('Fehler beim Aktualisieren: ${res.statusCode} ${res.body}');
+  }
+
+  Future<void> deleteLocation(int id) async {
+    final res = await _client.delete('/storage-locations/$id');
+    if (res.statusCode != 200 && res.statusCode != 204) {
+      throw Exception('Fehler beim Löschen: ${res.statusCode} ${res.body}');
+    }
+  }
 }

@@ -37,6 +37,8 @@ class ProductSuggestion {
   final String? manufacturer;
   final String? category;
   final String? remoteImageUrl;
+  final String? imageUrl;
+  final String? imageBase64;
 
   ProductSuggestion({
     this.id,
@@ -45,6 +47,8 @@ class ProductSuggestion {
     this.manufacturer,
     this.category,
     this.remoteImageUrl,
+    this.imageUrl,
+    this.imageBase64,
   });
 
   factory ProductSuggestion.fromJson(Map<String, dynamic> json) => ProductSuggestion(
@@ -54,6 +58,8 @@ class ProductSuggestion {
     manufacturer: json['manufacturer'] as String?,
     category: json['category'] as String?,
     remoteImageUrl: json['remote_image_url'] as String?,
+    imageUrl: json['image_url'] as String?,
+    imageBase64: json['image'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -63,5 +69,10 @@ class ProductSuggestion {
     'manufacturer': manufacturer,
     'category': category,
     'remote_image_url': remoteImageUrl,
+    'image_url': imageUrl,
+    'image': imageBase64,
   };
+
+  /// Returns the preferred image URL for display.
+  String? get displayImageUrl => imageUrl ?? remoteImageUrl;
 }
