@@ -11,9 +11,11 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as BinasciiError
 from datetime import date, datetime, timedelta, timezone
 from hashlib import scrypt, sha256
-from hmac import compare_digest
+from hmac import compare_digest, digest as hmac_digest
 from pathlib import Path
 from secrets import token_bytes
+from threading import Lock
+from time import monotonic
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
@@ -37,6 +39,7 @@ DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
 JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))
+LOGIN_ATTEMPTS, LOGIN_PAUSE_SECONDS = 5, 60
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 EXTERNAL_IMAGE_SECONDS = 20
 IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
@@ -105,7 +108,7 @@ def hash_password(password: str) -> str:
     current Python 3.14 Home Assistant base image.  Parameters need about
     16 MiB working memory only while a password is being processed.
     """
-    salt = token_bytes(16)
+    salt = token_bytes(24)  # Until 1.0.3 it was 16 bytes long, see token_matches().
     digest = scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
     return "scrypt$16384$8$1$%s$%s" % (
         urlsafe_b64encode(salt).decode("ascii"),
@@ -126,6 +129,37 @@ def verify_password(password: str, stored_hash: str) -> bool:
     except (BinasciiError, ValueError, TypeError):
         return False
 
+# Checked for unknown users, otherwise the shorter answer time would reveal which names exist.
+NOBODY = "scrypt$16384$8$1$%s$%s" % (urlsafe_b64encode(bytes(24)).decode("ascii"), urlsafe_b64encode(bytes(32)).decode("ascii"))
+
+def password_mark(user: User) -> str:
+    """A short mark of the current password hash. It is part of each token, so a new password ends all sessions."""
+    return hmac_digest(JWT_SECRET.encode("utf-8"), user.password_hash.encode("utf-8"), "sha256").hex()[:16]
+def token_matches(user: User, mark: str | None) -> bool:
+    """Tell whether a token still belongs to the current password.
+
+    Tokens issued until 1.0.3 have no mark. They stay valid as long as the password is just as old,
+    which its 16 byte salt shows. Can be removed once all of them have expired, 30 days at most.
+    """
+    if mark is None: return len("".join(user.password_hash.split("$")[4:5])) == len(urlsafe_b64encode(bytes(16)))
+    return compare_digest(str(mark).encode("utf-8"), password_mark(user).encode("utf-8"))
+
+_attempts: dict[tuple[str, str], list[float]] = {}
+_attempts_lock = Lock()
+def count_attempt(who: tuple[str, str]) -> int:
+    """Note a login attempt. Returns the seconds to wait if there were too many, otherwise 0.
+
+    Counted per name and address, so nobody can lock out other people or other devices.
+    """
+    now = monotonic()
+    with _attempts_lock:
+        for key, times in list(_attempts.items()):
+            if times[-1] <= now - LOGIN_PAUSE_SECONDS: del _attempts[key]
+        times = [t for t in _attempts.get(who, []) if t > now - LOGIN_PAUSE_SECONDS]
+        if len(times) >= LOGIN_ATTEMPTS: return int(times[0] + LOGIN_PAUSE_SECONDS - now) + 1
+        _attempts[who] = [*times, now]
+        return 0
+
 def current_user(token: Annotated[str, Depends(oauth2_scheme)], db: DB) -> User:
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
@@ -134,6 +168,7 @@ def current_user(token: Annotated[str, Depends(oauth2_scheme)], db: DB) -> User:
         raise HTTPException(401, "Ungültiges oder abgelaufenes Token", headers={"WWW-Authenticate": "Bearer"})
     user = db.get(User, user_id)
     if not user or not user.active: raise HTTPException(401, "Benutzer ist nicht aktiv")
+    if not token_matches(user, payload.get("pwd")): raise HTTPException(401, "Das Passwort wurde geändert, bitte neu anmelden", headers={"WWW-Authenticate": "Bearer"})
     return user
 CurrentUser = Annotated[User, Depends(current_user)]
 def admin(user: CurrentUser) -> User:
@@ -249,11 +284,15 @@ def recipe_prompt(_: CurrentUser, db: DB):
     return {"prompt": ai_prompt(db)}
 
 @app.post("/auth/token", response_model=Token, tags=["auth"])
-def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DB):
+def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
+    who = (form.username[:80], request.client.host if request.client else "")
+    if wait := count_attempt(who): raise HTTPException(429, f"Zu viele Anmeldeversuche. Bitte in {wait} Sekunden noch einmal versuchen.", headers={"Retry-After": str(wait)})
     user = db.scalar(select(User).where(User.username == form.username))
-    if not user or not user.active or not verify_password(form.password, user.password_hash): raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
+    correct = verify_password(form.password, user.password_hash if user else NOBODY)
+    if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
+    with _attempts_lock: _attempts.pop(who, None)
     expires = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRES_HOURS)
-    return Token(access_token=jwt.encode({"sub": str(user.id), "role": user.role.value, "exp": expires}, JWT_SECRET, algorithm="HS256"))
+    return Token(access_token=jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256"))
 @app.get("/auth/me", response_model=UserOut, tags=["auth"])
 def me(user: CurrentUser): return user
 @app.get("/users", response_model=list[UserOut], tags=["users"])
@@ -267,6 +306,7 @@ def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
     user = db.get(User, user_id)
     if not user: raise HTTPException(404, "Benutzer nicht gefunden")
     if user.id == actor.id and data.active is False: raise HTTPException(422, "Der eigene Benutzer kann nicht deaktiviert werden")
+    if user.id == actor.id and data.role == UserRole.USER: raise HTTPException(422, "Die eigenen Administratorrechte können nicht entfernt werden")
     if data.password: user.password_hash = hash_password(data.password)
     if data.role is not None: user.role = data.role
     if data.active is not None: user.active = data.active

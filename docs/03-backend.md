@@ -145,13 +145,21 @@ Authorization: Bearer <token>
 
 The endpoint returns information about the authenticated user.
 
+### Session end and login attempts
+
+Each token contains a mark derived from the user's password hash. A new password changes the hash, so
+all older tokens of that user become invalid. Tokens issued before version 1.0.4 have no mark and are
+accepted as long as the password has not been changed since.
+
+Login attempts are counted in memory per user name and address: five per minute. An unknown user name
+takes as long to check as a wrong password.
+
 ### Current limitations
 
 The current implementation does not provide:
 
 -   refresh tokens
--   server-side logout
--   token revocation
+-   server-side logout of a single session
 -   token deny-listing
 
 These are future improvements if the application's security requirements make them necessary.

@@ -37,6 +37,10 @@ Tokens must:
 
 The JWT secret must be unique to the installation.
 
+Changing a password ends all sessions of that user. Use this if a device is lost.
+
+Repeated wrong passwords are slowed down to five attempts per minute for each user name and address. This does not replace a strong password.
+
 ## Password Security
 
 Passwords are stored as hashes.

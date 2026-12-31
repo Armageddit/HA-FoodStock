@@ -61,7 +61,15 @@ The client should send the token with subsequent authenticated requests:
 Authorization: Bearer <jwt>
 ```
 
-The current implementation does not provide refresh tokens, logout, or server-side token revocation.
+After five attempts for the same user name from the same address within a minute, the endpoint answers
+`429` until the oldest of them is a minute old. `Retry-After` contains the seconds to wait. A successful
+login resets the counter. Other users and other addresses are not affected.
+
+A new password ends all sessions of that user: every request with an older token returns `401`. This
+also applies to administrators who change their own password. Tokens issued before version 1.0.4 stay
+valid until they expire or the password is changed.
+
+The current implementation does not provide refresh tokens or logout.
 
 ## Current User
 
@@ -159,7 +167,7 @@ Authorization: Bearer <admin-token>
 
 Users can be activated/deactivated and their roles can be changed.
 
-An administrator cannot deactivate their own account.
+An administrator cannot deactivate their own account or remove their own administrator role (`422`).
 
 ## Storage Locations
 
@@ -627,6 +635,7 @@ Common examples include:
 413 Payload Too Large
 415 Unsupported Media Type
 422 Validation Error
+429 Too Many Requests
 502 Bad Gateway
 ```
 
