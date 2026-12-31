@@ -27,6 +27,9 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Gerätetests laufen als eigene App (-P appIdSuffix=.test), damit sie die
+        // installierte App und ihre Anmeldung nicht berühren.
+        applicationIdSuffix = project.findProperty("appIdSuffix") as String?
     }
 
     buildTypes {

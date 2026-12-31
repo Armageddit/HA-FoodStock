@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_theme.dart';
 import '../../services/foodstock_api_client.dart';
 import 'server_address.dart';
 
@@ -106,15 +107,8 @@ int daysUntil(DateTime d, {DateTime? now}) {
 }
 
 /// Ampelfarbe für ein MHD.
-Color expiryColor(DateTime? date) {
-  if (date == null) return Colors.grey;
-  final days = daysUntil(date);
-  if (days < 0) return Colors.red.shade900;
-  if (days <= 3) return Colors.red;
-  if (days <= 7) return Colors.orange.shade800;
-  if (days <= 14) return Colors.amber.shade800;
-  return Colors.green.shade700;
-}
+Color expiryColor(BuildContext context, DateTime? date) =>
+    StatusColors.of(context).forDays(date == null ? null : daysUntil(date));
 
 String expiryText(DateTime? date) {
   if (date == null) return 'ohne MHD';

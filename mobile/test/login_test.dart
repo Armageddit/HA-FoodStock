@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/core/app_theme.dart';
 import 'package:foodstockmobile/main.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
@@ -48,7 +49,7 @@ void main() {
     await start(t);
     expect(find.text('Wiederverbinden'), findsOneWidget);
     await tap(t, find.text('Verbindung prüfen'));
-    expect(find.textContaining('Server nicht erreichbar'), findsWidgets);
+    expect(find.textContaining('Server nicht erreichbar'), findsOneWidget);
     backend.offline = false;
     await tap(t, find.text('Verbindung prüfen'));
     expect(find.textContaining('gespeicherte Anmeldung ist gültig'), findsOneWidget);
@@ -105,6 +106,22 @@ void main() {
       await tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
       expect(find.text(expected), findsWidgets, reason: tab);
     }
+  });
+
+  testWidgets('Dunkelmodus ist ganz schwarz und bleibt gespeichert', (t) async {
+    addTearDown(() => AppTheme.mode.value = ThemeMode.system);
+    saved(token: 'alt');
+    await start(t);
+    await tap(t, find.text('Optionen'));
+    await t.scrollUntilVisible(find.text('Dunkel'), 200, scrollable: find.byType(Scrollable).hitTestable().first);
+    await tap(t, find.text('Dunkel'));
+    await t.pump(const Duration(milliseconds: 500));
+    final theme = Theme.of(t.element(find.text('Darstellung')));
+    expect(theme.brightness, Brightness.dark);
+    expect(theme.scaffoldBackgroundColor, Colors.black);
+    AppTheme.mode.value = ThemeMode.system;
+    await AppTheme.load();
+    expect(AppTheme.mode.value, ThemeMode.dark);
   });
 
   test('der Token geht nicht an eine andere, nur geprüfte Adresse', () async {

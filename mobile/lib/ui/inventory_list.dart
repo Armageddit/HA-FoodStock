@@ -88,7 +88,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
         final total = batches.fold(0, (sum, e) => sum + e.quantity);
         return ExpansionTile(
           key: PageStorageKey(first.productId),
-          leading: Icon(Icons.circle, size: 14, color: expiryColor(first.expirationDate)),
+          leading: Icon(Icons.circle, size: 14, color: expiryColor(context, first.expirationDate)),
           title: Text(first.productName),
           subtitle: Text('$total ${first.unit}, ${expiryText(first.expirationDate)}'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),

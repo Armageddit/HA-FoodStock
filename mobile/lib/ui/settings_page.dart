@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/app_theme.dart';
 import '../core/app_version.dart';
 import '../models/storage_location.dart';
 import '../services/api_config.dart';
@@ -149,6 +150,22 @@ class _SettingsPageState extends State<SettingsPage> {
                 onPressed: () => _remove(l),
               ),
             ),
+          const Divider(height: 40),
+          Text('Darstellung', style: titles),
+          const SizedBox(height: 12),
+          ValueListenableBuilder(
+            valueListenable: AppTheme.mode,
+            builder: (_, mode, _) => SegmentedButton<ThemeMode>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
+                ButtonSegment(value: ThemeMode.light, label: Text('Hell'), icon: Icon(Icons.light_mode)),
+                ButtonSegment(value: ThemeMode.dark, label: Text('Dunkel'), icon: Icon(Icons.dark_mode)),
+              ],
+              selected: {mode},
+              onSelectionChanged: (s) => AppTheme.save(s.first),
+            ),
+          ),
           const Divider(height: 40),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

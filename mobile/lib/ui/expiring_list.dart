@@ -24,7 +24,7 @@ class ExpiringListPage extends StatelessWidget {
                 itemCount: entries.length,
                 itemBuilder: (context, i) {
                   final e = entries[i];
-                  final color = expiryColor(e.expirationDate);
+                  final color = expiryColor(context, e.expirationDate);
                   return ListTile(
                     leading: Icon(Icons.schedule, color: color),
                     title: Text(e.productName),

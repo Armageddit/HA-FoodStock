@@ -45,3 +45,22 @@ lehnt deshalb alles außer `localhost` ab.
 FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_PASSWORD=... \
   flutter test test/backend_contract_test.dart
 ```
+
+## Gerätetest
+
+`integration_test/device_test.dart` prüft auf einem angeschlossenen Handy die echte Kamera, die
+Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend.
+Mit `-P appIdSuffix=.test` entsteht eine eigene App. Die installierte App und ihre Anmeldung
+bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
+deinstalliert am Ende die normale App.
+
+```bash
+flutter build apk --release --target-platform android-arm64 -t integration_test/device_test.dart \
+  -P appIdSuffix=.test --dart-define=FOODSTOCK_TEST_URL=http://127.0.0.1:8055 \
+  --dart-define=FOODSTOCK_TEST_USER=... --dart-define=FOODSTOCK_TEST_PASSWORD=...
+adb reverse tcp:8055 tcp:8055
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+adb shell pm grant com.foodstock.foodstockmobile.test android.permission.CAMERA
+adb shell am start -n com.foodstock.foodstockmobile.test/com.foodstock.foodstockmobile.MainActivity
+adb logcat -s flutter
+```

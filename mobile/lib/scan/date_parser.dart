@@ -39,6 +39,8 @@ final _dMonY = RegExp('$_start(\\d{1,2})[\\s.\\-/]*([A-ZÄ]{3})[A-ZÄ]*[\\s.\\-/
 final _monY = RegExp('(?<![A-ZÄ\\d])([A-ZÄ]{3})[A-ZÄ]*[\\s.\\-/]+(20\\d{2}|\\d{2})$_end');
 final _my4 = RegExp('$_start(\\d{1,2})\\s*[./\\-]\\s*(20\\d{2})$_end');
 final _my2 = RegExp('$_start(\\d{1,2})\\s*[./\\-]\\s*(\\d{2})$_end');
+// Bei „12 05 2027“ verschluckt die OCR oft eine Lücke oder macht zwei Zeilen daraus.
+final _gaps = RegExp(r'(?<!\d)(\d{2})(?:\s+(\d{2})\s*|(\d{2})\s+)(20\d{2})(?!\d)');
 final _compact = RegExp(r'(?<!\d)(\d{2})(\d{2})(20\d{2}|\d{2})(?!\d)');
 
 /// Sucht im OCR-Text das wahrscheinlichste Mindesthaltbarkeitsdatum.
@@ -65,7 +67,11 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
     }
     keywordAbove = found.isEmpty ? keyword : 0;
   }
-  if (candidates.isEmpty) return null;
+  if (candidates.isEmpty) {
+    final m = _gaps.firstMatch(text);
+    final date = m == null ? null : _date(_int(m, 4), int.parse(m[2] ?? m[3]!), _int(m, 1));
+    return date != null && _plausible(date, today) ? DateReading(date, confidence: 1) : null;
+  }
   candidates.sort((a, b) {
     final byScore = b.$2.compareTo(a.$2);
     return byScore != 0 ? byScore : b.$1.date.compareTo(a.$1.date);

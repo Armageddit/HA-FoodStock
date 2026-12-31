@@ -108,8 +108,8 @@ class _LoginPageState extends State<LoginPage> {
                     ServerAddress(
                       controller: _url,
                       enabled: !_busy,
-                      // Eine alte Fehlermeldung würde dem Ergebnis widersprechen.
-                      onReachable: () => setState(() => _error = null),
+                      // Das Ergebnis der Prüfung ersetzt eine ältere Fehlermeldung.
+                      onCheck: () => setState(() => _error = null),
                     ),
                     const SizedBox(height: 16),
                     if (_error != null) ...[MessageBox(_error!), const SizedBox(height: 16)],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/app_theme.dart';
 import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'services/foodstock_api_client.dart';
@@ -14,8 +15,14 @@ import 'ui/scan_page.dart';
 import 'ui/settings_page.dart';
 import 'ui/shopping_list.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Vor dem ersten Bild laden, sonst blitzt die App beim Start hell auf.
+  try {
+    await AppTheme.load();
+  } catch (e) {
+    debugPrint('Darstellung nicht lesbar: $e');
+  }
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const FoodStockApp());
 }
@@ -25,14 +32,31 @@ class FoodStockApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'FoodStock Mobile',
-      debugShowCheckedModeBanner: false,
-      locale: const Locale('de'),
-      supportedLocales: const [Locale('de')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFFF8C00))),
-      home: const AuthGate(),
+    return ValueListenableBuilder(
+      valueListenable: AppTheme.mode,
+      builder: (context, mode, _) => MaterialApp(
+        title: 'FoodStock Mobile',
+        debugShowCheckedModeBanner: false,
+        locale: const Locale('de'),
+        supportedLocales: const [Locale('de')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: mode,
+        // Symbole in Status- und Navigationsleiste passend zum Hintergrund.
+        builder: (context, child) {
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Theme.of(context).colorScheme.surfaceContainer,
+              systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+            ),
+            child: child!,
+          );
+        },
+        home: const AuthGate(),
+      ),
     );
   }
 }
@@ -58,8 +82,9 @@ class _AuthGateState extends State<AuthGate> {
   /// Der Server hat den Token während der Nutzung abgelehnt.
   Future<void> _expired() async {
     if (_session?.state != SessionState.valid) return;
-    setState(() => _session =
-        const SessionCheck(SessionState.expired, message: 'Anmeldung abgelaufen. Bitte neu anmelden.'));
+    setState(
+      () => _session = const SessionCheck(SessionState.expired, message: 'Anmeldung abgelaufen. Bitte neu anmelden.'),
+    );
     await _auth.logout();
   }
 

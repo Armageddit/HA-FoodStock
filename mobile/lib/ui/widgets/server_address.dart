@@ -9,9 +9,9 @@ class ServerAddress extends StatefulWidget {
   final TextEditingController controller;
   final bool enabled;
 
-  /// Wird nach einer erfolgreichen Prüfung aufgerufen.
-  final VoidCallback? onReachable;
-  const ServerAddress({super.key, required this.controller, this.enabled = true, this.onReachable});
+  /// Wird zu Beginn jeder Prüfung aufgerufen.
+  final VoidCallback? onCheck;
+  const ServerAddress({super.key, required this.controller, this.enabled = true, this.onCheck});
 
   @override
   State<ServerAddress> createState() => _ServerAddressState();
@@ -23,6 +23,7 @@ class _ServerAddressState extends State<ServerAddress> {
 
   Future<void> _check() async {
     FocusScope.of(context).unfocus();
+    widget.onCheck?.call();
     setState(() {
       _checking = true;
       _report = null;
@@ -33,7 +34,6 @@ class _ServerAddressState extends State<ServerAddress> {
       _checking = false;
       _report = report;
     });
-    if (report.ok) widget.onReachable?.call();
   }
 
   @override
@@ -90,8 +90,9 @@ class MessageBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final background = ok ? Colors.green.shade50 : cs.errorContainer;
-    final foreground = ok ? Colors.green.shade900 : cs.onErrorContainer;
+    final dark = cs.brightness == Brightness.dark;
+    final background = ok ? (dark ? const Color(0xFF12351A) : Colors.green.shade50) : cs.errorContainer;
+    final foreground = ok ? (dark ? Colors.green.shade100 : Colors.green.shade900) : cs.onErrorContainer;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(8)),

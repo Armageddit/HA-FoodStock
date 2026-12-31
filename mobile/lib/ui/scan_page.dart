@@ -622,7 +622,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     return [
       TextField(
         controller: _ean,
-        enabled: _step == _Step.barcode,
+        // Nur lesbar statt gesperrt, damit die Schrift gut erkennbar bleibt.
+        readOnly: _step != _Step.barcode,
+        canRequestFocus: _step == _Step.barcode,
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(14)],
         onSubmitted: (_) => _submitEan(),
@@ -656,7 +658,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   List<Widget> _stockInFields(Widget gap) => [
         TextField(
           controller: _name,
-          enabled: _productId == null && !_busy,
+          readOnly: _productId != null || _busy,
+          canRequestFocus: _productId == null,
           maxLength: _productId == null ? 255 : null,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
