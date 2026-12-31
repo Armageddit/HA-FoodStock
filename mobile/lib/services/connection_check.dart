@@ -10,7 +10,15 @@ class ConnectionReport {
 }
 
 /// Prüft eine Backend-Adresse, ohne sie zu speichern oder die Anmeldung zu verändern.
+/// Zugangsdaten bekommt dabei nur der Server, bei dem man angemeldet ist.
 Future<ConnectionReport> checkConnection(String url) async {
+  final report = await _check(url);
+  if (!report.ok || !ApiConfig.isUnprotected(url)) return report;
+  return ConnectionReport(
+      true, '${report.message}\nOhne https könnten andere im Internet das Passwort mitlesen.');
+}
+
+Future<ConnectionReport> _check(String url) async {
   final invalid = ApiConfig.validate(url);
   if (invalid != null) return ConnectionReport(false, invalid);
   final base = ApiConfig.normalize(url);

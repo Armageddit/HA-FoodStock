@@ -39,6 +39,9 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 - Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
   Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
   Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
+- Bei mehreren Daten zählt „MHD“ oder „haltbar“ mehr als ein bloßes „bis“. Bleibt offen, welches das
+  Herstelldatum ist, wird nichts erkannt. Echte Aufdrucke dazu stehen in
+  `test/scan/date_prints_test.dart`, neue Fehlerfälle gehören dorthin.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ### Buchen ohne Verbindung
@@ -86,6 +89,9 @@ wenn eine Anfrage wiederholt wird.
 Die Adresse kann sich ändern, während eine Anfrage läuft. Wer nach einer Antwort weitermacht, prüft
 deshalb vorher, ob sie noch gilt (`Outbox._sameServer`, `ServerVersion.require`,
 `AuthService.loadUser`).
+
+Bevor ein Passwort ohne https ins Internet ginge, fragt die App nach. Was ein Passwort verschickt, ruft
+deshalb vorher `acceptsConnection` auf.
 
 ### Was der Server können muss
 

@@ -4,6 +4,9 @@ import 'dart:ui';
 /// Steht dort, wo am Bildrand etwas fehlen könnte.
 const cutMark = '…';
 
+/// Am Ende des Textes, wenn ein hochkant laufendes Datum nicht ganz ins Bild passt.
+const sidewaysMark = '⟳';
+
 /// Ein Wort aus der Texterkennung und seine Lage im aufrechten Bild, in Pixeln.
 typedef Word = ({String text, Rect box});
 
@@ -19,9 +22,11 @@ typedef Word = ({String text, Rect box});
 /// [turns] nennt je Zeile die Schriftrichtung aus [quarterTurns], ohne Angabe
 /// steht alles aufrecht. Gedrehte Zeilen werden mitsamt dem Bild aufgerichtet,
 /// damit „daneben“ auch bei einer Packung auf dem Kopf stimmt. Von schrägen
-/// Zeilen bleibt nur [cutMark].
+/// Zeilen bleibt nur [cutMark]. Hochkant passt ein Datum meist nicht in den
+/// schmalen Ausschnitt, dann steht am Ende [sidewaysMark].
 String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
   final result = <String>[];
+  var uprightDigits = false, sidewaysCut = false;
   for (final turn in turns == null ? const {0} : turns.nonNulls.toSet()) {
     final upright = [
       for (final line in lines) [for (final w in line) (text: w.text, box: _turnBack(w.box, image, turn))],
@@ -32,27 +37,46 @@ String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
         for (final word in line)
           if (_isCut(word, size)) word,
     };
+    final alone = [
+      for (final (i, line) in upright.indexed)
+        if (line.length == 1 && _loneNumber.hasMatch(line.single.text) && (turns == null || turns[i] == turn))
+          line.single,
+    ];
     for (final (i, line) in upright.indexed) {
-      if (turns == null || turns[i] == turn) result.add(_joinLine(line, cut, size));
+      if (turns != null && turns[i] != turn) continue;
+      final text = _joinLine(line, cut, alone, size);
+      result.add(text);
+      if (!line.any((w) => w.text.contains(RegExp(r'\d')))) continue;
+      uprightDigits |= turn.isEven;
+      sidewaysCut |= turn.isOdd && text.contains(cutMark);
     }
   }
   if (turns != null && turns.contains(null)) result.add(cutMark);
+  if (sidewaysCut && !uprightDigits) result.add(sidewaysMark);
   return result.join('\n');
 }
 
-String _joinLine(List<Word> line, Set<Word> cut, Size image) {
+/// Eine einzelne Zahl als eigene Zeile, vielleicht der Tag zum Monat daneben.
+final _loneNumber = RegExp(r'^(?=.*\d)\S{1,2}[.,:;/\-]?$');
+
+String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image) {
   final sorted = [...line]..sort((a, b) => a.box.left.compareTo(b.box.left));
   final first = sorted.first, last = sorted.last;
   final box = line.map((w) => w.box).reduce((a, b) => a.expandToInclude(b));
-  // Ein angeschnittener Tag kann als eigene Zeile erkannt worden sein.
-  final beside = cut.where((w) =>
-      !line.contains(w) && w.box.center.dy > box.top && w.box.center.dy < box.bottom);
+  // Ein Tag kann als eigene Zeile erkannt worden sein, angeschnitten oder ganz.
+  bool level(Word w) => !line.contains(w) && w.box.center.dy > box.top && w.box.center.dy < box.bottom;
+  final beside = cut.where(level);
   final before = first.box.left < _charWidth(first) * 4.5 || beside.any((w) => w.box.center.dx < box.center.dx);
   final after = last.box.right > image.width - _charWidth(last) * 2.5 ||
       beside.any((w) => w.box.center.dx > box.center.dx);
+  bool dayBefore(int i) => alone.any((w) =>
+      level(w) && w.box.center.dx < line[i].box.left && (i == 0 || w.box.center.dx > line[i - 1].box.left));
   return [
     if (before) cutMark,
-    for (final word in line) cut.contains(word) ? cutMark : word.text,
+    for (final (i, word) in line.indexed) ...[
+      if (dayBefore(i)) cutMark,
+      cut.contains(word) ? cutMark : word.text,
+    ],
     if (after) cutMark,
   ].join(' ');
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/inventory_entry.dart';
+import '../../services/api_config.dart';
 import 'tab_loader.dart' show expiryText;
 
 /// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst.
@@ -17,6 +18,29 @@ Future<bool> confirm(BuildContext context, String title, String text, String act
       ),
     ) ??
     false;
+
+/// Steht vor allem, was ein Passwort an [url] schickt. Warnt, wenn es lesbar
+/// durchs Internet ginge. Verboten wird es nicht, [action] beschriftet den Knopf dafür.
+Future<bool> acceptsConnection(BuildContext context, String url, String action,
+        {String otherwise = 'Abbrechen'}) async =>
+    !ApiConfig.isUnprotected(url) ||
+    (await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            icon: Icon(Icons.no_encryption_outlined, color: Theme.of(context).colorScheme.error),
+            title: const Text('Verbindung ist nicht geschützt'),
+            content: Text(
+              '${ApiConfig.normalize(url)} liegt nicht im Heimnetz. Benutzername und Passwort gehen '
+              'unverschlüsselt durchs Internet, andere könnten sie mitlesen.\n\n'
+              'Kann der Server https, gib die Adresse mit „https://“ am Anfang ein.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
+              FilledButton(onPressed: () => Navigator.pop(context), child: Text(otherwise)),
+            ],
+          ),
+        ) ??
+        false);
 
 /// Fragt einen kurzen Text ab. Gibt null zurück, wenn abgebrochen wurde.
 Future<String?> askForName(BuildContext context, {required String title, String initial = ''}) =>

@@ -60,13 +60,18 @@ class _LoginPageState extends State<LoginPage> {
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _login() => _run(() async {
-        final name = _user.text.trim();
-        if (!await _mayBookAs(name)) return;
-        await widget.auth.login(name, _password.text);
-        _password.clear();
-        widget.onEnter();
-      });
+  Future<void> _login() async {
+    if (!_form.currentState!.validate()) return;
+    if (!await acceptsConnection(context, _url.text, 'Trotzdem anmelden', otherwise: 'Adresse ändern')) return;
+    if (!mounted) return;
+    await _run(() async {
+      final name = _user.text.trim();
+      if (!await _mayBookAs(name)) return;
+      await widget.auth.login(name, _password.text);
+      _password.clear();
+      widget.onEnter();
+    });
+  }
 
   /// Wartendes geht gleich nach der Anmeldung raus, und der Server bucht es
   /// unter dem neuen Namen. Deshalb vorher fragen.

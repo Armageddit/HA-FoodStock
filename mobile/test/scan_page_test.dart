@@ -206,6 +206,10 @@ void main() {
     await run(t, 20);
     expect(find.text('Erkanntes Datum'), findsNothing);
     expect(find.text('Datum weiter in die Mitte halten'), findsOneWidget);
+    ocr.nextText = '… 02.2027\n⟳';
+    await run(t, 5);
+    expect(find.text('Packung oder Handy drehen'), findsOneWidget);
+    expect(find.text('Datum weiter in die Mitte halten'), findsNothing);
     ocr.nextText = '14.02.2031';
     await run(t);
     expect(find.text('14.02.2031'), findsOneWidget);

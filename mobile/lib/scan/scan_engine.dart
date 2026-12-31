@@ -9,9 +9,13 @@ import 'date_parser.dart';
 import 'frame_recognizer.dart';
 import 'plugin_camera_driver.dart';
 import 'scan_camera.dart';
-import 'text_layout.dart' show cutMark;
+import 'text_layout.dart' show cutMark, sidewaysMark;
 
 enum ScanTarget { none, barcode, date }
+
+/// Warum gerade kein Datum zu lesen ist: Am Bildrand könnte etwas fehlen, oder
+/// die Schrift läuft hochkant und passt nicht in den Rahmen.
+enum DateHint { none, nearEdge, sideways }
 
 /// Ergebnis einer MHD-Erfassung. [reading] ist null, wenn kein Datum lesbar war.
 class DateCapture {
@@ -44,8 +48,7 @@ class ScanEngine {
   /// Zuletzt erkannter Rohtext, für den Debug-Modus.
   final ValueNotifier<String> rawText = ValueNotifier('');
 
-  /// Kein Datum gelesen, aber am Bildrand könnte etwas fehlen.
-  final ValueNotifier<bool> tooCloseToEdge = ValueNotifier(false);
+  final ValueNotifier<DateHint> dateHint = ValueNotifier(DateHint.none);
 
   /// Ausschnitt des aufrechten Kamerabildes, der ausgewertet wird (0 bis 1).
   Rect area = const Rect.fromLTRB(0.08, 0.35, 0.92, 0.65);
@@ -58,7 +61,7 @@ class ScanEngine {
     _barcodeVote.reset();
     _vote.reset();
     rawText.value = '';
-    tooCloseToEdge.value = false;
+    dateHint.value = DateHint.none;
   }
 
   final _vote = DateVote();
@@ -94,7 +97,13 @@ class ScanEngine {
       if (round != _round) return;
       rawText.value = text;
       final read = parseBestBefore(text);
-      if (text.isNotEmpty) tooCloseToEdge.value = read == null && text.contains(cutMark);
+      if (text.isNotEmpty) {
+        dateHint.value = read != null
+            ? DateHint.none
+            : text.contains(sidewaysMark)
+                ? DateHint.sideways
+                : (text.contains(cutMark) ? DateHint.nearEdge : DateHint.none);
+      }
       final reading = _vote.add(read);
       if (reading == null) return;
       target = ScanTarget.none;

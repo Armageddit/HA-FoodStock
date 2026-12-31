@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/user.dart';
+import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/server_version.dart';
@@ -203,6 +204,7 @@ class _UserDialogState extends State<_UserDialog> {
   Future<void> _submit() async {
     if (_saving || !_form.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
+    if (!await acceptsConnection(context, ApiConfig.baseUrl, 'Trotzdem speichern') || !mounted) return;
     setState(() {
       _saving = true;
       _error = null;
