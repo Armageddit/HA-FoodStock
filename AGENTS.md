@@ -1,300 +1,37 @@
-\# HA-FoodStock Agent Instructions
+# Regeln für KI-Agenten
 
+FoodStock verwaltet Lebensmittel: ein Backend für Home Assistant und eine Android-App.
+Diese Regeln gelten für jeden Agenten, der hier arbeitet. Der Eigentümer des Projekts entscheidet.
 
+## Backend und App bleiben getrennt
 
-\## Project
+- Backend: `backend/foodstock`, App: `mobile`.
+- Änderungen an beiden kommen in getrennte Branches und getrennte Pull Requests.
+- Nur ändern, was zur Aufgabe gehört.
 
+## Nichts geht verloren
 
+- Nichts ungefragt löschen, überschreiben oder verwerfen, auch keine nicht gespeicherten Änderungen.
+- Kein Force-Push, die Git-Historie wird nicht umgeschrieben.
 
-HA-FoodStock is a food inventory application.
+## Was ohne Rückfrage geht
 
+- Auf Arbeitsbranches: committen, hochladen und Pull Requests als Entwurf anlegen.
+- Nach `main` kommt etwas nur mit ausdrücklicher Zustimmung des Eigentümers.
 
+## Vor `main`
 
-The project contains separate backend and mobile components.
+1. Alle automatischen Tests bestehen.
+2. Ein unabhängiger Agent, der den Code nicht geschrieben hat, hat ihn geprüft. Bei Anmeldung,
+   Rechten und Netzwerkzugriffen prüft er auch die Sicherheit.
+3. Der Eigentümer hat die App auf dem Handy getestet, wenn sie betroffen ist.
+4. Der Eigentümer hat zugestimmt.
 
+Tests und Prüfung gelten nur für genau den Stand, der geprüft wurde. Nach einer Änderung sind sie
+zu wiederholen. Ist eine Prüfung nicht möglich, wird das gesagt und nicht übergangen.
 
+## Ehrlich berichten
 
-\## Repository separation
-
-
-
-Backend and mobile work must remain logically and operationally separate.
-
-
-
-Backend:
-
-`/home/arma/HA-FoodStock/backend/foodstock`
-
-
-
-Mobile:
-
-`/home/arma/HA-FoodStock/mobile`
-
-
-
-Do not mix backend and mobile implementation work.
-
-
-
-Do not modify unrelated components.
-
-
-
-\## Agent workflow
-
-
-
-The required workflow is:
-
-
-
-Janus
-
-→ Hermine
-
-→ Hephaistos
-
-→ Apollo
-
-→ Athena
-
-→ Janus
-
-→ user approval
-
-→ integration
-
-
-
-\## Roles
-
-
-
-\### Janus
-
-
-
-Project orchestration only.
-
-
-
-Janus coordinates work but does not implement product code,
-
-perform formal QA, or perform formal security review.
-
-
-
-\### Hermine
-
-
-
-Technical analysis and implementation specification.
-
-
-
-Hermine does not implement product changes.
-
-
-
-\### Hephaistos
-
-
-
-Implementation.
-
-
-
-Hephaistos implements assigned work and prepares it for review.
-
-
-
-\### Apollo
-
-
-
-Formal QA and verification.
-
-
-
-Apollo does not modify product code.
-
-
-
-\### Athena
-
-
-
-Formal security and architecture review.
-
-
-
-Athena does not modify product code.
-
-
-
-\## Review independence
-
-
-
-The implementation agent must not formally review its own implementation.
-
-
-
-Apollo must perform the formal QA gate.
-
-
-
-Athena must perform the formal security and architecture gate.
-
-
-
-Janus cannot substitute for Apollo or Athena.
-
-
-
-A review request is not a completed review.
-
-
-
-An agent report claiming that another agent approved something is not
-
-evidence of that approval.
-
-
-
-\## Fail closed
-
-
-
-If a required agent is unavailable:
-
-
-
-\- block the affected task
-
-\- do not skip the required gate
-
-\- do not substitute another role
-
-\- do not manufacture a PASS
-
-\- escalate the blocker
-
-
-
-\## Revision binding
-
-
-
-A review result applies only to the exact implementation state reviewed.
-
-
-
-If implementation changes after a review:
-
-
-
-\- the changed state must be reviewed again
-
-\- previous review results must not automatically carry forward
-
-
-
-\## Repository safety
-
-
-
-Do not:
-
-
-
-\- discard unrelated changes
-
-\- reset unrelated work
-
-\- overwrite unrelated user work
-
-\- delete files without explicit requirement
-
-\- revert uncommitted work
-
-\- merge without explicit user approval
-
-
-
-\## Git
-
-
-
-Do not create commits or merges unless explicitly authorized.
-
-
-
-Do not force-push.
-
-
-
-Do not rewrite history.
-
-
-
-\## Integration
-
-
-
-Integration is a separate phase.
-
-
-
-Integration requires:
-
-
-
-1\. required implementation complete
-
-2\. Apollo QA PASS
-
-3\. Athena security/architecture PASS
-
-4\. Janus consolidation
-
-5\. explicit user approval
-
-
-
-No single agent may substitute for these gates.
-
-
-
-\## Evidence
-
-
-
-Claims about completed work must be based on observable evidence.
-
-
-
-Distinguish:
-
-
-
-\- planned
-
-\- implemented
-
-\- tested
-
-\- QA reviewed
-
-\- security reviewed
-
-\- approved
-
-\- integrated
-
-
-
-Do not collapse these states into a single "done" state.
-
+- Geplant, gebaut, getestet, geprüft, freigegeben und in `main` sind verschiedene Dinge und werden
+  auch so benannt.
+- Was nicht getestet wurde, steht dabei. Behauptungen beruhen auf einem sichtbaren Ergebnis.
