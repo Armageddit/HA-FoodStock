@@ -63,7 +63,7 @@ class _ProductListPageState extends State<ProductListPage> {
               key: ValueKey(_version),
               active: widget.active,
               load: ProductService().getProducts,
-              reloadOn: Outbox().sent,
+              reloadOn: Outbox().changed,
               builder: (context, all, reload) {
                 final products = all
                     .where((p) => '${p.name} ${p.manufacturer ?? ''} ${p.barcode ?? ''}'.toLowerCase().contains(_search))

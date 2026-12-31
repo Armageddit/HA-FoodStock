@@ -7,7 +7,7 @@ import '../services/foodstock_api_client.dart';
 import '../services/outbox.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart';
-import 'widgets/waiting_bookings.dart' show countBookings;
+import 'widgets/waiting_bookings.dart' show countBookings, keptBookings;
 
 /// Anmeldung. Ist noch ein Token gespeichert, der Server aber nicht erreichbar,
 /// bietet die Seite stattdessen „Wiederverbinden“ an.
@@ -33,6 +33,12 @@ class _LoginPageState extends State<LoginPage> {
   late String? _error = widget.initial.message;
   bool _busy = false;
   bool _showPassword = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Outbox().load().catchError((Object e) => debugPrint('Warteschlange nicht lesbar: $e'));
+  }
 
   @override
   void dispose() {
@@ -153,6 +159,13 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 16),
                     if (_error != null) ...[MessageBox(_error!), const SizedBox(height: 16)],
                     if (_reconnect) ..._reconnectActions() else ..._loginFields(),
+                    ListenableBuilder(
+                      listenable: Outbox(),
+                      builder: (_, _) => Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Text(keptBookings(Outbox().waiting.length), textAlign: TextAlign.center),
+                      ),
+                    ),
                   ],
                 ),
               ),

@@ -14,6 +14,7 @@ import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/product_image.dart';
 import 'widgets/tab_loader.dart';
+import 'widgets/waiting_bookings.dart';
 
 /// Bestand, nach Produkt gruppiert, mit allen Chargen.
 class InventoryListPage extends StatefulWidget {
@@ -23,7 +24,16 @@ class InventoryListPage extends StatefulWidget {
   State<InventoryListPage> createState() => _InventoryListPageState();
 }
 
-typedef _Stock = (List<InventoryEntry>, List<StorageLocation>, Map<int, String> images);
+typedef _Stock = (
+  List<InventoryEntry>,
+  List<StorageLocation>,
+  Map<int, String> images,
+
+  /// Barcodes wartender Buchungen nach `stockId`. Ein Produkt, das der Server
+  /// noch nicht kennt, ist nur darüber zu finden. Beim Antippen kann es schon
+  /// angelegt sein, dann hat es dort eine andere Nummer.
+  Map<int, String> barcodes,
+);
 
 class _InventoryListPageState extends State<InventoryListPage> {
   final _outbox = Outbox();
@@ -35,7 +45,12 @@ class _InventoryListPageState extends State<InventoryListPage> {
     final stock = await InventoryService().getInventory();
     final locations = await StorageLocationService().getLocations();
     await version;
-    return (stockAfter(stock, _outbox.waiting), locations, await OfflineCache.readImageVersions());
+    return _withWaiting(stock, locations, await OfflineCache.readImageVersions());
+  }
+
+  _Stock _withWaiting(List<InventoryEntry> stock, List<StorageLocation> locations, Map<int, String> images) {
+    final waiting = _outbox.waiting;
+    return (stockAfter(stock, waiting), locations, images, {for (final b in waiting) b.stockId: ?b.barcode});
   }
 
   Future<(_Stock, DateTime)?> _offline() async {
@@ -44,11 +59,11 @@ class _InventoryListPageState extends State<InventoryListPage> {
     final locations = await OfflineCache.readLocations() ?? const <StorageLocation>[];
     await ServerVersion.load();
     final images = await OfflineCache.readImageVersions();
-    return ((stockAfter(saved.$1, _outbox.waiting), locations, images), saved.$2);
+    return (_withWaiting(saved.$1, locations, images), saved.$2);
   }
 
   /// [exact] nimmt aus genau dieser Packung, sonst aus der zuerst ablaufenden.
-  Future<void> _consume(InventoryEntry entry, Future<void> Function() reload,
+  Future<void> _consume(InventoryEntry entry, String? barcode, Future<void> Function() reload,
       {String? place, bool exact = false}) async {
     final id = entry.productId;
     setState(() => _booking.add(id));
@@ -60,7 +75,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
         takeId: const Uuid().v4(),
         // Negativ: Das Produkt wartet selbst noch darauf, angelegt zu werden.
         productId: id < 0 ? null : id,
-        barcode: _outbox.waiting.where((b) => b.stockId == id).firstOrNull?.barcode,
+        barcode: barcode,
         name: entry.productName,
         brand: entry.manufacturer,
         quantity: 1,
@@ -89,12 +104,13 @@ class _InventoryListPageState extends State<InventoryListPage> {
       body: Column(
         children: [
           SearchField(onChanged: (v) => setState(() => _search = v)),
+          const WaitingBookings(),
           Expanded(
             child: TabLoader(
               active: widget.active,
               load: _load,
               offline: _offline,
-              reloadOn: _outbox.sent,
+              reloadOn: _outbox.changed,
               builder: (context, data, reload) => _list(data, reload),
             ),
           ),
@@ -106,7 +122,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
   static String _title(InventoryEntry e) => brandedName(e.productName, e.manufacturer);
 
   Widget _list(_Stock stock, Future<void> Function() reload) {
-    final (entries, locations, images) = stock;
+    final (entries, locations, images, barcodes) = stock;
     final names = {for (final l in locations) l.id: l.name};
     final choice = ServerVersion.isRecent;
     final groups = <int, List<InventoryEntry>>{};
@@ -123,6 +139,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
       itemBuilder: (context, i) {
         final batches = products[i];
         final first = batches.first; // frühestes MHD, das Backend sortiert danach
+        final barcode = barcodes[first.productId];
         final total = batches.fold(0, (sum, e) => sum + e.quantity);
         return ExpansionTile(
           key: PageStorageKey(first.productId),
@@ -138,12 +155,13 @@ class _InventoryListPageState extends State<InventoryListPage> {
           subtitle: Text('$total ${first.unit}, ${expiryText(first.expirationDate)}'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: [
-            for (final e in batches) _batch(e, names[e.storageLocationId], choice ? reload : null, first: e == first),
+            for (final e in batches)
+              _batch(e, names[e.storageLocationId], barcode, choice ? reload : null, first: e == first),
             if (!choice)
               Align(
                 alignment: Alignment.centerRight,
                 child: FilledButton.tonalIcon(
-                  onPressed: _booking.contains(first.productId) ? null : () => _consume(first, reload),
+                  onPressed: _booking.contains(first.productId) ? null : () => _consume(first, barcode, reload),
                   icon: const Icon(Icons.restaurant),
                   label: const Text('1 verbraucht'),
                 ),
@@ -158,7 +176,9 @@ class _InventoryListPageState extends State<InventoryListPage> {
   ///
   /// Eine, die noch auf den Server wartet, hat keine Nummer. Als [first] trifft
   /// es sie trotzdem, weil der Server die zuerst ablaufende nimmt.
-  Widget _batch(InventoryEntry e, String? place, Future<void> Function()? reload, {required bool first}) => Padding(
+  Widget _batch(InventoryEntry e, String? place, String? barcode, Future<void> Function()? reload,
+          {required bool first}) =>
+      Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
           children: [
@@ -177,7 +197,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
                       style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
                       onPressed: _booking.contains(e.productId)
                           ? null
-                          : () => _consume(e, reload, place: place, exact: e.isStored),
+                          : () => _consume(e, barcode, reload, place: place, exact: e.isStored),
                       child: const Text('1 verbraucht'),
                     )
                   : Text('wartet noch', style: Theme.of(context).textTheme.bodySmall),

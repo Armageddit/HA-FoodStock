@@ -76,6 +76,8 @@ class FakeBackend {
   bool offline = false;
 
   /// Bucht, die Antwort geht aber verloren. Gilt für die nächste passende Anfrage.
+  /// Bucht, antwortet aber einmal mit 500.
+  String? failAfter;
   String? loseAnswerFor;
 
   /// Die nächste passende Anfrage kommt gar nicht erst an.
@@ -161,6 +163,10 @@ class FakeBackend {
       throw http.ClientException('Verbindung weg');
     }
     final result = _answer(r, path);
+    if (failAfter == path) {
+      failAfter = null;
+      return http.Response(jsonEncode({'detail': 'Interner Fehler'}), 500);
+    }
     if (loseAnswerFor == path) {
       loseAnswerFor = null;
       throw http.ClientException('Antwort verloren');

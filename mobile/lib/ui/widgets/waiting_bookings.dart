@@ -6,6 +6,13 @@ import 'tab_loader.dart' show formatDate;
 
 String countBookings(int n) => n == 1 ? '1 Buchung' : '$n Buchungen';
 
+/// Für alles rund ums Abmelden. Leer, wenn nichts wartet.
+String keptBookings(int n) => switch (n) {
+      0 => '',
+      1 => '1 Buchung wartet noch auf diesem Handy. Sie bleibt erhalten.',
+      _ => '$n Buchungen warten noch auf diesem Handy. Sie bleiben erhalten.',
+    };
+
 /// „3 Buchungen warten“, führt zur Liste. Unsichtbar, wenn nichts wartet.
 class WaitingBookings extends StatefulWidget {
   /// Meldung zur letzten Buchung, steht unter der Anzahl.
@@ -31,6 +38,7 @@ class _WaitingBookingsState extends State<WaitingBookings> {
           final waiting = _outbox.waiting, elsewhere = _outbox.elsewhere;
           if (waiting.isEmpty && elsewhere.isEmpty) return const SizedBox.shrink();
           final rejected = waiting.where((b) => b.rejected).length;
+          final failed = waiting.where((b) => b.error != null).length;
           final cs = Theme.of(context).colorScheme;
           final state = rejected > 0
               ? '$rejected abgelehnt, bitte ansehen'
@@ -38,7 +46,9 @@ class _WaitingBookingsState extends State<WaitingBookings> {
                   ? 'Wird synchronisiert …'
                   : waiting.isEmpty
                       ? 'Antippen zum Ansehen'
-                      : '${waiting.length == 1 ? 'Wird' : 'Werden'} gesendet, sobald der Server erreichbar ist';
+                      : failed > 0
+                          ? 'Beim Senden gab es einen Fehler. Es wird erneut versucht.'
+                          : '${waiting.length == 1 ? 'Wird' : 'Werden'} gesendet, sobald der Server erreichbar ist';
           return Card(
             margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             color: rejected > 0 ? cs.errorContainer : cs.secondaryContainer,

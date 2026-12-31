@@ -38,6 +38,11 @@ class PendingBooking {
   /// Die Entnahme ist bestätigt, nur das Zurückbuchen fehlt noch.
   bool taken;
 
+  /// Vom Server bestätigt, und der Bestand, den er dabei genannt hat. Beides
+  /// wird nicht gespeichert, danach ist die Buchung erledigt.
+  bool sent = false;
+  int? stock;
+
   /// Vom Server abgelehnt. Wird erst nach „Erneut senden“ wieder geschickt.
   bool rejected;
 

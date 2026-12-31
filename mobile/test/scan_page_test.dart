@@ -295,7 +295,7 @@ void main() {
   testWidgets('abgelehntes Speichern behält alle Eingaben und die Buchungs-ID', (t) async {
     backend
       ..addProduct(milk, 'Milch', location: 1)
-      ..answers['/inventory'] = (500, {'detail': 'Interner Fehler'});
+      ..answers['/inventory'] = (422, {'detail': 'Lagerort fehlt'});
     await open(t);
     ocr
       ..nextBarcode = milk
@@ -303,7 +303,7 @@ void main() {
     await run(t);
     await tap(t, 'Übernehmen');
     await tap(t, 'Einlagern');
-    expect(find.text('Interner Fehler'), findsOneWidget);
+    expect(find.text('Lagerort fehlt'), findsOneWidget);
     expect(find.text('MHD 12.05.2031'), findsOneWidget);
     expect(find.text('1 Buchung wartet'), findsNothing);
     backend.answers.clear();
@@ -319,7 +319,7 @@ void main() {
   testWidgets('Produkt schon angelegt, Buchung abgelehnt: der nächste Versuch nimmt das vorhandene', (t) async {
     backend
       ..suggestions[rice] = 'Basmatireis'
-      ..answers['/inventory'] = (500, {'detail': 'Interner Fehler'});
+      ..answers['/inventory'] = (422, {'detail': 'Lagerort fehlt'});
     await open(t);
     ocr.nextBarcode = rice;
     await run(t);
@@ -329,7 +329,7 @@ void main() {
     await run(t, 5);
     await tap(t, 'Keller');
     await tap(t, 'Einlagern');
-    expect(find.text('Interner Fehler'), findsOneWidget);
+    expect(find.text('Lagerort fehlt'), findsOneWidget);
     expect(backend.products, hasLength(1));
     backend.answers.clear();
     await tap(t, 'Einlagern');
@@ -499,6 +499,82 @@ void main() {
     await close(t);
   });
 
+  group('gespeicherte Buchung, während eine andere festhängt', () {
+    /// Milch wartet, dann wird Reis ohne Verbindung ausgelagert.
+    Future<PendingBooking> takeRice(WidgetTester t) async {
+      backend
+        ..addProduct(milk, 'Milch', location: 1)
+        ..addProduct(rice, 'Reis', location: 1)
+        ..stockUp(1, 1, null)
+        ..stockUp(2, 4, null);
+      await OfflineCache.refresh();
+      backend.offline = true;
+      final stuck = PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: 'a', productId: 1, barcode: milk, //
+          name: 'Milch', quantity: 1);
+      await Outbox().book(stuck);
+      await open(t);
+      await tap(t, 'Auslagern');
+      ocr.nextBarcode = rice;
+      await run(t);
+      ocr.nextBarcode = null;
+      await tap(t, 'Auslagern');
+      expect(find.textContaining('1 × Reis ausgelagert. Auf dem Handy gespeichert, wird später'), findsOneWidget);
+      backend.offline = false;
+      return stuck;
+    }
+
+    for (final status in [422, 500]) {
+      testWidgets('sie ist mit $status liegen geblieben: die neue ist trotzdem gebucht', (t) async {
+        final stuck = await takeRice(t);
+        backend.answers['/products/1/consume'] = (status, {'detail': 'geht nicht'});
+        await Outbox().flush();
+        await run(t, 2);
+        expect(Outbox().waiting, [stuck]);
+        expect(find.textContaining('wird später gesendet'), findsNothing);
+        expect(find.text('1 × Reis ausgelagert. Inzwischen gesendet.'), findsOneWidget);
+        expect(find.textContaining(status == 422 ? '1 abgelehnt' : 'Beim Senden gab es einen Fehler.'), findsOneWidget);
+        await close(t);
+      });
+    }
+
+    for (final discards in [false, true]) {
+      testWidgets('${discards ? 'verworfen' : 'selbst abgelehnt'} gilt sie nicht als gesendet', (t) async {
+        final stuck = await takeRice(t);
+        if (discards) await Outbox().discard(Outbox().waiting.last);
+        backend.answers['/products/2/consume'] = (422, {'detail': 'geht nicht'});
+        await Outbox().flush();
+        await run(t, 2);
+        expect(find.textContaining('wird später gesendet'), findsNothing);
+        expect(find.textContaining('1 abgelehnt'), discards ? findsNothing : findsOneWidget);
+        expect(find.textContaining('nzwischen gesendet'), findsNothing);
+        expect(find.textContaining('sind gesendet'), findsNothing);
+        expect(stuck.sent, isTrue);
+        await close(t);
+      });
+    }
+  });
+
+  testWidgets('sofort mit 500 beantwortet: gespeichert statt noch einmal tippen', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 1)
+      ..failAfter = '/inventory';
+    await open(t);
+    ocr.nextBarcode = milk;
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Ohne MHD');
+    await tap(t, 'Einlagern');
+    expect(find.textContaining('1 × Milch eingelagert. Auf dem Handy gespeichert'), findsOneWidget);
+    expect(find.textContaining('Grund: Interner Fehler'), findsOneWidget);
+    expect(find.textContaining('entnommen'), findsNothing);
+    await Outbox().flush();
+    await run(t, 2);
+    expect(backend.inventory.single['quantity'], 1);
+    expect(find.text('Alle wartenden Buchungen sind gesendet.'), findsOneWidget);
+    await close(t);
+  });
+
   testWidgets('Server beim Scannen weg: bekanntes Produkt wird später nicht neu angelegt', (t) async {
     backend
       ..addProduct(milk, 'Milch', location: 1)
@@ -549,14 +625,15 @@ void main() {
 
     for (final (gap, quantity, text, answer, settle, left, stock, done) in [
       (2, 6, '2 Stück wurden schon vorher entnommen. Waren sie aus diesen 6?', 'Ja, dann sind es noch 4', true, [4], 4,
-          '6 × Milch eingelagert, 2 davon schon entnommen'),
+          '6 × Milch eingelagert, jetzt 4 im Bestand'),
       (2, 6, '2 Stück wurden schon vorher entnommen. Waren sie aus diesen 6?', 'Nein, es sind 6', false, [6], 6,
-          '6 × Milch eingelagert'),
+          '6 × Milch eingelagert, jetzt 6 im Bestand'),
       (1, 1, '1 Stück wurde schon vorher entnommen. War es aus dieser Packung?', 'Ja, es ist nichts mehr da', true,
-          <int>[], 0, '1 × Milch eingelagert, 1 davon schon entnommen'),
+          <int>[], 0, '1 × Milch eingelagert, jetzt 0 im Bestand'),
       (8, 6, 'es fehlen weiter 2 Stück', 'Ja, es ist nichts mehr da', true, <int>[], -2,
-          '6 × Milch eingelagert, 6 davon schon entnommen'),
-      (8, 6, 'es fehlen weiter 2 Stück', 'Nein, es sind 6', false, [6], 6, '6 × Milch eingelagert'),
+          '6 × Milch eingelagert, jetzt -2 im Bestand'),
+      (8, 6, 'es fehlen weiter 2 Stück', 'Nein, es sind 6', false, [6], 6,
+          '6 × Milch eingelagert, jetzt 6 im Bestand'),
     ]) {
       testWidgets('-$gap und $quantity dazu: $answer', (t) async {
         missing(gap);
@@ -607,6 +684,16 @@ void main() {
       expect(backend.sent('POST', '/inventory'), isEmpty);
       await tap(t, 'Ja, dann sind es noch 3');
       expect(packages(), [3]);
+      await close(t);
+    });
+
+    testWidgets('bucht inzwischen jemand anders, zählt die Antwort des Servers', (t) async {
+      missing(2);
+      await open(t);
+      await store(t, 6);
+      missing(1);
+      await tap(t, 'Ja, dann sind es noch 4');
+      expect(find.text('6 × Milch eingelagert, jetzt 3 im Bestand'), findsOneWidget);
       await close(t);
     });
 

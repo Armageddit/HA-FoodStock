@@ -252,6 +252,72 @@ void main() {
     });
   });
 
+  testWidgets('Bestand: eine spätere Ablehnung ist zu sehen, und das Stück ist wieder da', (t) async {
+    backend
+      ..addProduct(code, 'Tee')
+      ..stockUp(1, 5, '2031-05-12');
+    await OfflineCache.refresh();
+    backend.offline = true;
+    await show(t, const InventoryListPage(active: true));
+    await tap(t, find.text('Tee'));
+    await tap(t, find.text('1 verbraucht'));
+    expect(find.text('1 Buchung wartet'), findsOneWidget);
+    expect(find.textContaining('4 Stück'), findsOneWidget);
+    backend
+      ..offline = false
+      ..answers['/products/1/consume'] = (422, {'detail': 'geht nicht'});
+    await Outbox().flush();
+    await t.pumpAndSettle();
+    expect(find.textContaining('1 abgelehnt, bitte ansehen'), findsOneWidget);
+    expect(find.textContaining('5 Stück'), findsOneWidget);
+    // Von hier geht es zur Liste. Nach „Erneut senden“ stimmt der Bestand wieder.
+    backend.answers.clear();
+    await tap(t, find.text('1 Buchung wartet'));
+    await tap(t, find.text('Erneut senden'));
+    await tap(t, find.byType(BackButton));
+    expect(find.textContaining('4 Stück'), findsOneWidget);
+    expect(find.textContaining('abgelehnt'), findsNothing);
+  });
+
+  testWidgets('Bestand: das Produkt ist inzwischen angelegt, die Liste noch die alte', (t) async {
+    const other = '0012345678905';
+    await OfflineCache.refresh();
+    backend.offline = true;
+    await Outbox().book(PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: const Uuid().v4(), barcode: other, //
+        name: 'Tee', quantity: 3, locationId: 1));
+    await show(t, const InventoryListPage(active: true));
+    await tap(t, find.text('Tee'));
+    backend
+      ..offline = false
+      ..answers['/inventory'] = (503, {'detail': 'Startet noch'});
+    await Outbox().flush();
+    expect(backend.products.single['barcode'], other);
+    await tap(t, find.text('1 verbraucht'));
+    expect(find.text('1 Stück Tee verbraucht. Gespeichert, wird später gesendet.'), findsOneWidget);
+    backend.answers.clear();
+    await Outbox().flush();
+    await t.pumpAndSettle();
+    expect(Outbox().waiting, isEmpty);
+    expect(backend.inventory.single['quantity'], 2);
+    expect(find.textContaining('2 Stück'), findsOneWidget);
+  });
+
+  testWidgets('Bestand: mit 500 beantwortet und trotzdem gebucht zählt nur einmal', (t) async {
+    backend
+      ..addProduct(code, 'Tee')
+      ..stockUp(1, 5, '2031-05-12')
+      ..failAfter = '/products/1/consume';
+    await show(t, const InventoryListPage(active: true));
+    await tap(t, find.text('Tee'));
+    await tap(t, find.text('1 verbraucht'));
+    expect(find.text('1 Stück Tee verbraucht. Gespeichert, wird später gesendet.'), findsOneWidget);
+    await Outbox().flush();
+    await t.pumpAndSettle();
+    expect(backend.inventory.single['quantity'], 4);
+    expect(find.textContaining('4 Stück'), findsOneWidget);
+  });
+
   testWidgets('Bestand ohne Verbindung: gemerkter Stand, Verbrauch zählt sofort, Rückkehr lädt neu', (t) async {
     backend
       ..addProduct(code, 'Tee')
@@ -262,6 +328,7 @@ void main() {
     expect(find.textContaining('Keine Verbindung. Stand von heute'), findsOneWidget);
     await tap(t, find.text('Tee'));
     await tap(t, find.text('1 verbraucht'));
+    await t.pump(const Duration(seconds: 5)); // Die Meldung verdeckt sonst den Knopf.
     await tap(t, find.text('1 verbraucht'));
     expect(find.textContaining('3 Stück'), findsOneWidget);
     await t.enterText(find.byType(TextField), 'tee');

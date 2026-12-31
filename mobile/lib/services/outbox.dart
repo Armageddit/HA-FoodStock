@@ -53,8 +53,9 @@ class Outbox extends ChangeNotifier {
   Future<void>? _loading, _running;
   Future<bool>? _saving;
 
-  /// Zählt hoch, wenn Buchungen nachträglich beim Server angekommen sind.
-  final sent = ValueNotifier(0);
+  /// Zählt hoch, wenn Wartendes angekommen, abgelehnt oder verworfen ist oder
+  /// erneut gesendet wird. Dann stimmt ein angezeigter Bestand nicht mehr.
+  final changed = ValueNotifier(0);
 
   /// Wird gerade gesendet.
   PendingBooking? current;
@@ -97,7 +98,8 @@ class Outbox extends ChangeNotifier {
   // ─── Buchen ──────────────────────────────────────────────────────────
 
   /// Speichert die Buchung und sendet sie. Ohne Verbindung wartet sie, auch
-  /// wenn der Server gerade keine Zeit hat (502 bis 504).
+  /// nach einem Fehler des Servers (5xx): Er kann trotzdem gebucht haben, und
+  /// nur mit derselben Kennung bucht er nicht doppelt.
   ///
   /// Lehnt der Server sie sofort ab, wird sie nicht aufbewahrt und die
   /// Ausnahme geht an den Aufrufer, der die Eingaben noch hat.
@@ -109,7 +111,9 @@ class Outbox extends ChangeNotifier {
     }
     b.user ??= AuthService.user.value?.username;
     _all.add(b);
-    final direct = _api.reachable && _sendable().every((o) => o == b || _direct.contains(o)) && !isBlocked(b);
+    // Was an einem Fehler hängt, hält nur denselben Artikel auf.
+    bool passes(PendingBooking o) => o == b || _direct.contains(o) || o.error != null && !o.sameProduct(b);
+    final direct = _api.reachable && _sendable().every(passes) && !isBlocked(b);
     if (direct) _direct.add(b);
     final saved = await _save();
     if (direct) {
@@ -117,10 +121,10 @@ class Outbox extends ChangeNotifier {
       _direct.remove(b);
       final failure = _failures.remove(b);
       if (!_all.contains(b)) return BookingResult.sent;
-      final refused =
-          failure != null && failure.statusCode >= 400 && failure.statusCode <= 500 && !failure.isUnauthorized;
-      if (refused && !b.taken) {
-        await discard(b);
+      if (failure != null && b.rejected && !b.taken) {
+        _all.remove(b);
+        await _save();
+        notifyListeners();
         throw failure;
       }
     }
@@ -139,6 +143,7 @@ class Outbox extends ChangeNotifier {
       ..rejected = false
       ..error = null;
     await _save();
+    changed.value++;
     await _running;
     await flush();
   }
@@ -147,6 +152,7 @@ class Outbox extends ChangeNotifier {
     _all.remove(b);
     await _save();
     notifyListeners();
+    changed.value++;
   }
 
   // ─── Senden ──────────────────────────────────────────────────────────
@@ -155,7 +161,7 @@ class Outbox extends ChangeNotifier {
   Future<void> flush() => _running ??= _run();
 
   Future<void> _run() async {
-    var late = 0;
+    var late = false;
     final failed = <PendingBooking>{};
     try {
       await load(); // Gibt immer erst ab, deshalb ist _running unten schon gesetzt.
@@ -167,8 +173,9 @@ class Outbox extends ChangeNotifier {
         notifyListeners();
         try {
           await _send(b);
+          b.sent = true;
           _all.remove(b);
-          if (!_direct.contains(b)) late++;
+          late |= !_direct.contains(b);
         } on FoodStockApiException catch (e) {
           _failures[b] = e;
           // Keine Antwort, keine Anmeldung oder gar kein FoodStock: später alles.
@@ -180,9 +187,11 @@ class Outbox extends ChangeNotifier {
           b
             ..error = e.message
             ..rejected = e.statusCode < 500;
+          late |= b.rejected && !_direct.contains(b);
         } catch (e) {
+          debugPrint('Buchung nicht gesendet: $e');
           failed.add(b);
-          b.error = 'Unerwarteter Fehler: $e';
+          b.error = 'Unerwarteter Fehler in der App. Bleibt das so, verwirf die Buchung und buche neu.';
         }
         await _save();
       }
@@ -193,7 +202,7 @@ class Outbox extends ChangeNotifier {
       current = null;
       _running = null;
       notifyListeners();
-      if (late > 0) sent.value++;
+      if (late) changed.value++;
     }
   }
 
@@ -230,6 +239,7 @@ class Outbox extends ChangeNotifier {
         settleMissing: b.alreadyTaken == null ? null : b.alreadyTaken! > 0,
         operationId: b.addId!,
       );
+      b.stock = total;
       await OfflineCache.apply(b, total, stockAfterAdding);
     }
   }
@@ -237,12 +247,16 @@ class Outbox extends ChangeNotifier {
   /// Legt ein neues Produkt an. Gibt es den Barcode schon, gilt das vorhandene.
   /// Auf ein entferntes wird nicht stillschweigend eingelagert.
   Future<int> _findProduct(PendingBooking b) async {
+    final barcode = b.barcode;
+    if (barcode == null) {
+      throw const FoodStockApiException(422, 'Zu dieser Buchung fehlt das Produkt. Bitte verwirf sie und buche neu.');
+    }
     ProductSuggestion? product;
     if (b.takeId == null) {
       try {
         _sameServer(b);
         final created = await _products.createProduct(
-          barcode: b.barcode!,
+          barcode: barcode,
           name: b.name,
           manufacturer: b.brand,
           category: b.category,
@@ -254,7 +268,7 @@ class Outbox extends ChangeNotifier {
       }
     }
     _sameServer(b);
-    product ??= (await _scan.lookup(b.barcode!)).product;
+    product ??= (await _scan.lookup(barcode)).product;
     final id = product?.id;
     if (id == null) throw const FoodStockApiException(404, 'Das Produkt gibt es auf dem Server nicht.');
     if (b.takeId == null && !product!.active) {

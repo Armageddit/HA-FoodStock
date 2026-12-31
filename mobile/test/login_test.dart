@@ -279,6 +279,28 @@ void main() {
     });
   });
 
+  testWidgets('Abmelden sagt, was noch wartet, und die Anmeldeseite auch', (t) async {
+    saved(token: 'alt');
+    backend.addProduct('96385074', 'Reis');
+    await start(t);
+    await tap(t, find.text('Optionen'));
+    await t.scrollUntilVisible(find.text('Abmelden'), 200, scrollable: find.byType(Scrollable).hitTestable().first);
+    await tap(t, find.text('Abmelden'));
+    expect(find.text('Du kommst zurück zur Anmeldung.'), findsOneWidget);
+    await tap(t, find.text('Abbrechen'));
+    await t.pump(const Duration(seconds: 1)); // Der Dialog blendet aus.
+    backend.answers['/inventory'] = (503, {'detail': 'Startet noch'});
+    await bookRice('12121212-1212-4212-8212-121212121212');
+    await tap(t, find.text('Abmelden'));
+    const kept = '1 Buchung wartet noch auf diesem Handy. Sie bleibt erhalten.';
+    expect(find.text('Du kommst zurück zur Anmeldung.\n\n$kept'), findsOneWidget);
+    await tap(t, find.text('Abmelden').last);
+    expect(find.text(kept), findsOneWidget);
+    backend.answers.clear();
+    await logIn(t, 'test');
+    expect(backend.inventory, hasLength(1));
+  });
+
   group('eigenes Passwort ändern', () {
     Future<void> openOwnPassword(WidgetTester t) async {
       saved(token: 'alt');

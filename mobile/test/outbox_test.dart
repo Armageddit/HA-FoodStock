@@ -227,7 +227,7 @@ void main() {
   test('eine erfolgreiche Anfrage schickt Wartendes von selbst los', () async {
     await bookOffline([add(milk, product: 1)]);
     var reported = 0;
-    Outbox().sent.addListener(() => reported++);
+    Outbox().changed.addListener(() => reported++);
     await ProductService().getProducts();
     await pumpEventQueue();
     expect(stock(1), 1);
@@ -637,7 +637,7 @@ void main() {
     }
   });
 
-  for (final status in [422, 500]) {
+  for (final status in [403, 422]) {
     test('sofort mit $status beantwortet: Fehler an die Seite, nichts in der Warteschlange', () async {
       backend.answers['/inventory'] = (status, {'detail': 'geht nicht'});
       await expectLater(Outbox().book(add(milk, product: 1)),
@@ -647,10 +647,10 @@ void main() {
     });
   }
 
-  for (final path in ['/inventory', '/products/1/consume']) {
-    test('gerade beschäftigt ($path): wartet und geht mit derselben Kennung noch einmal', () async {
+  for (final (path, status) in [('/inventory', 503), ('/products/1/consume', 503), ('/inventory', 500)]) {
+    test('$status bei $path: wartet und geht mit derselben Kennung noch einmal', () async {
       backend.stockUp(1, 1, '2031-05-01');
-      backend.answers[path] = (503, {'detail': 'Das Produkt wird gerade an anderer Stelle geändert.'});
+      backend.answers[path] = (status, {'detail': 'Das Produkt wird gerade an anderer Stelle geändert.'});
       final b = path == '/inventory' ? add(milk, product: 1) : take(milk, product: 1);
       expect(await Outbox().book(b), BookingResult.queued);
       expect((b.rejected, b.error), (false, 'Das Produkt wird gerade an anderer Stelle geändert.'));
@@ -663,6 +663,64 @@ void main() {
       expect(ids, [b.addId ?? b.takeId, b.addId ?? b.takeId]);
     });
   }
+
+  test('gebucht und trotzdem mit 500 beantwortet: am Ende steht es einmal da', () async {
+    backend.failAfter = '/inventory';
+    expect(await Outbox().book(add(milk, product: 1, quantity: 2)), BookingResult.queued);
+    await Outbox().flush();
+    expect((stock(1), Outbox().waiting.length), (2, 0));
+  });
+
+  test('dauerhaft 500: andere Artikel gehen sofort raus, verwerfen geht', () async {
+    backend.answers['/products/1/consume'] = (500, {'detail': 'Interner Fehler'});
+    final stuck = take(milk, product: 1);
+    expect(await Outbox().book(stuck), BookingResult.queued);
+    expect(await Outbox().book(add(rice, product: 2)), BookingResult.sent);
+    // Derselbe Artikel wartet dahinter, sonst stimmt die Reihenfolge nicht.
+    expect(await Outbox().book(add(milk, product: 1)), BookingResult.queued);
+    await Outbox().flush();
+    expect((stock(1), stock(2)), (0, 1));
+    expect((stuck.rejected, stuck.error), (false, 'Interner Fehler'));
+    await Outbox().discard(stuck);
+    await Outbox().flush();
+    expect((stock(1), Outbox().waiting.length), (1, 0));
+  });
+
+  test('ohne Produkt und Barcode: verständlich abgelehnt, der Rest geht weiter', () async {
+    final broken = PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: id(), name: 'Tee', quantity: 1);
+    await bookOffline([add(rice, product: 2), broken, add(milk, product: 1)]);
+    await Outbox().flush();
+    expect((broken.rejected, broken.error),
+        (true, 'Zu dieser Buchung fehlt das Produkt. Bitte verwirf sie und buche neu.'));
+    expect(stock(1), 1);
+    expect(Outbox().waiting, [broken]);
+  });
+
+  test('ein Fehler in der App steht nicht im Wortlaut in der Liste', () async {
+    final b = take(tea);
+    await bookOffline([b]);
+    backend.answers['/scan/$tea'] = (200, {'found': true, 'source': 'local', 'product': 'kaputt'});
+    await Outbox().flush();
+    expect((b.rejected, b.error),
+        (false, 'Unerwarteter Fehler in der App. Bleibt das so, verwirf die Buchung und buche neu.'));
+  });
+
+  test('meldet auch Ablehnen, Verwerfen und erneutes Senden', () async {
+    final b = take(milk, product: 1);
+    await bookOffline([b]);
+    var reported = 0;
+    Outbox().changed.addListener(() => reported++);
+    backend.answers['/products/1/consume'] = (422, {'detail': 'geht nicht'});
+    await Outbox().flush();
+    expect(reported, 1);
+    await Outbox().flush();
+    expect(reported, 1, reason: 'nichts Neues');
+    await Outbox().retry(b);
+    expect(reported, 3, reason: 'erst zählt sie wieder mit, dann wieder nicht');
+    await Outbox().discard(b);
+    expect(reported, 4);
+  });
 
   test('nur was gespeichert ist, gilt als eingereiht', () async {
     SharedPreferencesStorePlatform.instance = FullStorage();

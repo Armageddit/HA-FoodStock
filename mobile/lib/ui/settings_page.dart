@@ -8,12 +8,14 @@ import '../models/user.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/outbox.dart';
 import '../services/storage_location_service.dart';
 import 'history_page.dart';
 import 'ocr_testbench_page.dart';
 import 'users_page.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart';
+import 'widgets/waiting_bookings.dart' show keptBookings;
 
 class SettingsPage extends StatefulWidget {
   final bool active;
@@ -229,7 +231,8 @@ class _SettingsPageState extends State<SettingsPage> {
           const Divider(height: 40),
           OutlinedButton.icon(
             onPressed: () async {
-              if (await confirm(context, 'Abmelden?', 'Du kommst zurück zur Anmeldung.', 'Abmelden')) widget.onLogout();
+              final text = ['Du kommst zurück zur Anmeldung.', keptBookings(Outbox().waiting.length)].join('\n\n');
+              if (await confirm(context, 'Abmelden?', text.trim(), 'Abmelden')) widget.onLogout();
             },
             icon: const Icon(Icons.logout),
             label: const Text('Abmelden'),

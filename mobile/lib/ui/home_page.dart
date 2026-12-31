@@ -43,7 +43,7 @@ class HomePage extends StatelessWidget {
             child: TabLoader(
               active: active,
               load: DashboardService().loadMetrics,
-              reloadOn: Outbox().sent,
+              reloadOn: Outbox().changed,
               builder: (context, m, _) => ListView(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                 children: [

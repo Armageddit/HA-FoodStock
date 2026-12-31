@@ -124,6 +124,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// gilt statt [_done], wenn sie nur auf dem Handy gespeichert ist, und steht
   /// oben bei der Anzahl wartender Buchungen.
   String? _done, _queued;
+  (PendingBooking, String)? _late; // die Buchung zu [_queued] und ihre Bestätigung
   bool _busy = false;
   bool _shooting = false;
   bool _showDateHint = false;
@@ -143,7 +144,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _lifecycle = AppLifecycleListener(onResume: _refresh);
-    _outbox.sent.addListener(_lateSent);
+    _outbox.changed.addListener(_lateSent);
     _engine
       ..onBarcode = _barcodeFound
       ..onBarcodeChoice = _severalBarcodes
@@ -175,7 +176,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
-    _outbox.sent.removeListener(_lateSent);
+    _outbox.changed.removeListener(_lateSent);
     _hintTimer?.cancel();
     _engine.dispose();
     _ean.dispose();
@@ -194,12 +195,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   void _lateSent() {
-    if (_queued == null || _outbox.waiting.isNotEmpty) return;
+    final (booking, done) = _late ?? (null, '');
+    if (booking == null || (_outbox.waiting.contains(booking) && !booking.rejected)) return;
     setState(() {
-      _queued = null;
-      _done = 'Alle wartenden Buchungen sind gesendet.';
+      _queued = _late = null;
+      if (!booking.sent) return; // Abgelehnt steht es oben, verworfen hat sie der Nutzer selbst.
+      _done = _outbox.waiting.isEmpty
+          ? 'Alle wartenden Buchungen sind gesendet.'
+          : '${_confirmed(booking, done)}. Inzwischen gesendet.';
     });
   }
+
+  /// Nach der Frage zum Minus zählt, was der Server verrechnet hat, nicht die Vorschau.
+  static String _confirmed(PendingBooking b, String done) =>
+      b.alreadyTaken == null || b.stock == null ? done : '$done, jetzt ${b.stock} im Bestand';
 
   /// Nach der Rückkehr in die App kann der Bestand ein anderer sein. Eingaben
   /// bleiben stehen.
@@ -255,7 +264,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _packageId = null;
       _asOf = null;
       _error = null;
-      _done = _queued = null;
+      _done = _queued = _late = null;
       _busy = false;
       _shooting = false;
       // Der Lagerort bleibt stehen: beim Auspacken landet oft vieles am selben Ort.
@@ -626,14 +635,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _reset();
       setState(() {
         if (result == BookingResult.sent || !_outbox.waiting.contains(booking)) {
-          _done = done;
-        } else if (booking.error != null) {
+          _done = _confirmed(booking, done);
+        } else if (booking.taken && booking.error != null) {
           // Nur bei „Geöffnet“: Die Entnahme ist gebucht und lässt sich nicht zurücknehmen.
           _error = '1 × ${booking.title} ist entnommen, aber noch nicht mit neuem MHD zurückgebucht: '
               '${booking.error} Du findest es bei den wartenden Buchungen.';
         } else {
-          _queued = '$done. Auf dem Handy gespeichert, wird '
-              '${_outbox.isBlocked(booking) ? 'nach der abgelehnten Buchung davor' : 'später'} gesendet.';
+          _late = (booking, done);
+          final already = booking.alreadyTaken ?? 0;
+          _queued = '$done${already > 0 ? ', $already davon schon entnommen' : ''}. Auf dem Handy gespeichert, wird '
+              '${_outbox.isBlocked(booking) ? 'nach der abgelehnten Buchung davor' : 'später'} gesendet.'
+              '${booking.error == null ? '' : ' Grund: ${booking.error}'}';
         }
       });
     } on FoodStockApiException catch (e) {
@@ -694,7 +706,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         alreadyTaken: already,
         locationId: _locationId,
       ),
-      '$_quantity × $_title eingelagert${already == null || already == 0 ? '' : ', $already davon schon entnommen'}',
+      '$_quantity × $_title eingelagert',
     );
   }
 

@@ -64,8 +64,9 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
 | andere 4xx | bleibt mit Grund stehen, bis der Nutzer sie erneut sendet oder verwirft |
 
 - Bei 4xx und 5xx warten nur spätere Buchungen desselben Artikels. Bekommt der Nutzer den Fehler
-  sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt. Bei 502 bis 504
-  wartet sie wie ohne Verbindung: Der Server ist nur gerade beschäftigt oder nicht zu erreichen.
+  sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt. Das gilt nur für 4xx.
+  Bei 5xx kann der Server trotzdem gebucht haben, deshalb wartet sie und behält ihre Kennung.
+- `Outbox.changed` meldet alles, was den angezeigten Bestand ändert, auch Ablehnen und Verwerfen.
 - „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
 - Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
   vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
