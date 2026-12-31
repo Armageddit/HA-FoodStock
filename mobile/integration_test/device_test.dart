@@ -116,7 +116,7 @@ void main() {
       ]) {
         final cut = (await textFrame(text, style)).crop(area);
         final watch = Stopwatch()..start();
-        final read = await kit.text(cut);
+        final read = (await kit.text(cut)).text;
         times.add(watch.elapsedMilliseconds);
         final date = parseBestBefore(read)?.date;
         final verdict = date == expected ? 'OK' : (date == null ? 'FEHLT' : 'FALSCH $date');
@@ -135,7 +135,8 @@ void main() {
         final wanted = DateTime(2027, 2, text.startsWith('1') ? 14 : 4);
         final seen = <String, int>{};
         for (var shift = -460.0; shift <= 460; shift += 20) {
-          final raw = await kit.text((await textFrame(text, PrintStyle(size: size, angle: angle), shift)).crop(area));
+          final shifted = (await textFrame(text, PrintStyle(size: size, angle: angle), shift)).crop(area);
+          final raw = (await kit.text(shifted)).text;
           final reading = parseBestBefore(raw);
           final key = reading == null ? 'nichts' : '${reading.date.day}.${reading.date.month}.${reading.monthOnly ? ' (nur Monat)' : ''}';
           seen[key] = (seen[key] ?? 0) + 1;

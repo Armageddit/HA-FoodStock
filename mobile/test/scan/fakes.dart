@@ -6,6 +6,7 @@ import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/frame_recognizer.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
+import 'package:foodstockmobile/scan/still_watch.dart';
 
 final blankFrame = CameraFrame(nv21: Uint8List(80 * 160 * 3 ~/ 2), width: 160, height: 80, rotation: 90);
 
@@ -79,6 +80,7 @@ class FakeRecognizer implements FrameRecognizer {
   String? nextBarcode; // liegt in der Bildmitte
   List<BarcodeHit>? nextHits;
   String nextText = '';
+  List<Spot> nextSpots = const [];
   bool hang = false;
   int calls = 0;
 
@@ -91,7 +93,7 @@ class FakeRecognizer implements FrameRecognizer {
   Future<List<BarcodeHit>> barcodes(CameraFrame frame) => _answer(
       nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
   @override
-  Future<String> text(CameraFrame frame) => _answer(nextText);
+  Future<({String text, List<Spot> spots})> text(CameraFrame frame) => _answer((text: nextText, spots: nextSpots));
   @override
   Future<String> textFromFile(String path) => _answer(nextText);
   @override
