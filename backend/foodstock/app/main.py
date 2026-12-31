@@ -28,7 +28,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app import homeassistant
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 
@@ -208,6 +208,7 @@ def startup():
     if len(JWT_SECRET) < 32 or JWT_SECRET == DEFAULT_JWT_SECRET:
         raise RuntimeError("JWT_SECRET muss ein eigener geheimer Wert mit mindestens 32 Zeichen sein.")
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
+    wait_until_ready()
     Base.metadata.create_all(engine)
     username, password = os.getenv("INITIAL_ADMIN_USERNAME"), os.getenv("INITIAL_ADMIN_PASSWORD")
     with SessionLocal() as db:

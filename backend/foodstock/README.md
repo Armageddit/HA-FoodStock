@@ -25,6 +25,12 @@ Erzeuge den `jwt_secret` zum Beispiel auf dem Windows-Entwicklungsrechner mit `p
 
 Version 1.0.2 verwendet für neue Passwörter den sicheren, in Python enthaltenen `scrypt`-Algorithmus. Dadurch besteht keine Abhängigkeit von `passlib`/`bcrypt`, die mit dem aktuellen Python-3.14-Image nicht kompatibel sind. Da der bisherige Add-on-Start beim ersten Administrator fehlgeschlagen ist, wurden dabei noch keine alten Benutzerpasswörter angelegt.
 
+## Start und Überwachung
+
+Ist PostgreSQL beim Start noch nicht bereit, etwa nach einem Neustart des ganzen Rechners, wartet das Add-on bis zu zwei Minuten. Lehnt die Datenbank die Anmeldung ab oder fehlt sie, bricht der Start sofort ab. Der Grund steht als letzte Zeile der Fehlermeldung im Protokoll.
+
+Ist beim Add-on der Schalter **Watchdog** eingeschaltet, startet Home Assistant es neu, wenn es nicht mehr antwortet. Ein Ausfall der Datenbank allein löst keinen Neustart aus, FoodStock verbindet sich von selbst wieder.
+
 ## Anzeige in Home Assistant
 
 Das Add-on legt vier Sensoren an und hält sie aktuell: wenige Sekunden nach jeder Buchung und zusätzlich jede Minute. Nach einem Neustart von Home Assistant sind sie deshalb spätestens nach gut einer Minute wieder da.
