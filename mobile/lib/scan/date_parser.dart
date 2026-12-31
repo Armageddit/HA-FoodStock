@@ -614,7 +614,7 @@ class DateVote {
   static const _hold = {
     MaybeMade.no: Duration.zero,
     MaybeMade.unlikely: Duration(milliseconds: 500),
-    MaybeMade.likely: Duration(milliseconds: 1200),
+    MaybeMade.likely: Duration(milliseconds: 1500),
   };
   static const _monthOnlyFor = Duration(milliseconds: 400);
   static const _maxGap = Duration(milliseconds: 500);

@@ -123,6 +123,54 @@ void main() {
     await close(t);
   });
 
+  testWidgets('altes Datum ohne „MHD“: ruhig halten, dann mit Rückfrage', (t) async {
+    backend.addProduct(milk, 'Milch', location: 2);
+    final year = DateTime.now().year - 1, print = '28.06.${year % 100}';
+    final question = find.textContaining('vielleicht das Herstelldatum');
+    void show(String text, double x) => ocr
+      ..nextText = text
+      ..nextSpots = [(text: print, at: Offset(x, 0.15))];
+    await open(t);
+    ocr.nextBarcode = milk;
+    show('… Zucker 28,5 % …\n$print\n… 440 kcal …', 0.5);
+    await run(t, 10);
+    expect(find.text('Ruhig halten'), findsOneWidget);
+    expect(find.text('Datum weiter in die Mitte halten'), findsNothing);
+    expect(find.text('Erkanntes Datum'), findsNothing);
+    // Beim Schwenken zählt es nicht, danach schon.
+    for (var x = 0.2; x < 0.8; x += 0.015) {
+      show('… Zucker 28,5 % …\n$print\n… 440 kcal …', x);
+      await run(t, 1);
+    }
+    expect(find.text('Erkanntes Datum'), findsNothing);
+    await run(t, 18);
+    expect(find.text('28.06.$year'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'seit \d+ Tagen abgelaufen')), findsOneWidget);
+    expect(question, findsOneWidget);
+
+    show('… Zucker 28,5 % …\nMindestens haltbar bis:\n$print', 0.5);
+    await tap(t, 'Neu aufnehmen');
+    await run(t, 8);
+    expect(find.text('28.06.$year'), findsOneWidget);
+    expect(question, findsNothing);
+    await close(t);
+  });
+
+  testWidgets('„Foto auswerten“ nimmt ein altes Datum sofort', (t) async {
+    backend.addProduct(milk, 'Milch', location: 2);
+    final year = DateTime.now().year - 1, print = '28.06.${year % 100}';
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = '… Zucker 28,5 % …\n$print\n… 440 kcal …';
+    await run(t, 6);
+    expect(find.text('Erkanntes Datum'), findsNothing);
+    await tap(t, 'Foto auswerten');
+    expect(find.text('28.06.$year'), findsOneWidget);
+    expect(find.textContaining('vielleicht das Herstelldatum'), findsOneWidget);
+    await close(t);
+  });
+
   testWidgets('zwei Barcodes im Bild: die Mitte zählt, sonst wird gefragt', (t) async {
     backend
       ..addProduct(milk, 'Milch', location: 1)

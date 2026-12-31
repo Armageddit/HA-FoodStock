@@ -270,15 +270,44 @@ void main() {
     '3.35\n09/27': '2027-09-30',
   });
 
-  prints('altes Datum am Bildrand: Das MHD könnte noch fehlen', const {
-    '… 12.10.26\n… …': '-',
-    '… üllt 12.10.26\n… …': '-',
+  // Ob ein altes Datum sofort zählt oder erst, wenn das Bild ruhig steht
+  group('altes Datum: Könnte es das Herstelldatum sein?', () {
+    for (final (maybeMade, texts) in const [
+      (MaybeMade.likely, [
+        '12.10.26', '… 12.10.26\n… …', '12.10.26 …', '12.10.26\n… erpackt', '12.10.26\nL6231 04:17',
+        // Zutaten, Nährwerte und Adresse passen selten ganz ins Bild.
+        '… Zucker 28,5 %, Palmöl, Salz 1,2 …\n12.10.26\n… Brennwert 1840 kJ, 440 …',
+        '… Musterstraße 12, 12345 Must…\n… 12.10.26\n… 400 g, Abtropf…',
+      ]),
+      (MaybeMade.unlikely, [
+        'MHD\n12.10.26', 'MHD\n… 12.10.26', 'MHD: 12.10.26 …', '… 28,5 %, Salz …\nMindestens haltbar bis:\n12.10.26',
+        // „…datum“ in der Zeile darüber ist hier kein Herstelldatum.
+        'Mindesthaltbarkeitsdatum:\n12.10.26', 'Haltbarkeitsdatum\n12.10.26', 'Verfallsdatum\n12.10.26',
+        'Verbrauchsdatum:\n12.10.26', 'Verbr.-Datum\n12.10.26', 'EXP DATE\n12.10.26', 'EXPIRY DATE:\n12.10.26',
+        'USE BY DATE\n12.10.26', 'BEST BEFORE DATE:\n12.10.26',
+      ]),
+      (MaybeMade.no, [
+        'MHD 12.10.26', '… haltbar bis: 12.10.26', '… Zucker 28,5 %, Salz …\nMHD: 12.10.26\n… 440 kcal …',
+        'Mindesthaltbarkeitsdatum: 12.10.26', '12.10.27', '… 12.10.27\n… …', // liegt in der Zukunft
+      ]),
+    ]) {
+      for (final text in texts) {
+        test('${maybeMade.name}: ${text.replaceAll('\n', ' / ')}', () {
+          final reading = parseBestBefore(text, now: now);
+          expect(reading?.date, DateTime(text.contains('27') ? 2027 : 2026, 10, 12));
+          expect(reading?.maybeMade, maybeMade);
+        });
+      }
+    }
+  });
+
+  prints('altes Datum, zu dem das MHD fehlt', const {
     'efüllt 12.10.26': '-',
     'stellt: 31.12.2026': '-',
-    '12.10.26 …': '-',
+    'edatum 22.12.26': '-',
+    'Legedatum\n22.12.26': '-',
+    'Backdatum:\n31.12.26': '-',
     '12.10.26\nMHD …': '-',
-    '12.10.26\n… erpackt': '-',
-    'MHD\n… 12.10.26': '-',
     'PROD/EXP: 19.08.26 …': '-',
     'PROD/EXP: 19.08.26': '-',
     'PROD/EXP: 19.08.26 /\n19. 08.\n27': '-',
@@ -286,25 +315,15 @@ void main() {
     'MHD\n30.12.26\nVerpackt am': '-',
     '30.12.26\nMHD\n04. 01.\n27': '-',
     'MHD 190826 190827': '-',
-    // Heute hergestellt, das Schlüsselwort steht nicht mit im Bild.
-    '… 31.12.26\n… …': '-',
-    '… 12/2026\n… …': '-',
+    // Heute hergestellt
     '31.12.26\n04.01.27': '2027-01-04',
     '12/2026\n12/2027': '2027-12-31',
     'Verpackt am / Verbrauchen bis\n31.12.26 / 04.01.27': '2027-01-04',
     'EXP\n12/26\n09.27': '-',
-    // Abgelaufene Ware mit nur einem Datum, auch zwischen Fließtext
-    '12.10.26': '2026-10-12',
+    // Abgelaufene Ware mit nur einem Datum
     '10/2026': '2026-10-31',
     '31.12.26': '2026-12-31',
-    'MHD 12.10.26': '2026-10-12',
-    '… haltbar bis: 12.10.26': '2026-10-12',
-    '… Weizenmehl, Zucker\nMHD: 12.10.26\ntrocken lagern …': '2026-10-12',
-    '… Weizenmehl, Zucker …\n12.10.26\ntrocken lagern …': '2026-10-12',
-    'Mindestens haltbar bis:\n12.10.26': '2026-10-12',
     'Abgefüllt 12.10.25\nMHD 12.10.26': '2026-10-12',
-    // Ein MHD in der Zukunft zählt wie bisher sofort.
-    '… 12.10.27\n… …': '2027-10-12',
   });
 
   prints('Funde aus der dritten Prüfung', const {

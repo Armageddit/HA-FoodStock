@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
@@ -236,6 +238,31 @@ void main() {
     expect(feed(DateVote(), [for (var t = 0; t <= 350; t += 50) (t, month), (380, day), (420, month), (460, month)]), isNull);
     // Zwei kurze Blicke mit Pause dazwischen zählen nicht zusammen.
     expect(feed(DateVote(), [(0, month), (50, month), (700, month), (750, month)]), isNull);
+  });
+
+  test('was das Herstelldatum sein könnte, zählt erst bei ruhigem Bild', () {
+    DateReading old(MaybeMade maybeMade) => DateReading(DateTime(2026, 10, 12), confidence: 3, maybeMade: maybeMade);
+    final best = DateReading(DateTime(2027, 5, 12), confidence: 3);
+    // Zehn Bilder pro Sekunde. [stillFrom]: seit wann das Bild ruhig steht
+    int? firstAt(DateReading reading, {int stillFrom = 0, Map<int, DateReading?> instead = const {}}) {
+      final vote = DateVote();
+      for (var ms = 0; ms <= 4000; ms += 100) {
+        final still = Duration(milliseconds: math.max(0, ms - stillFrom));
+        final result = withClock(Clock.fixed(now.add(Duration(milliseconds: ms))),
+            () => vote.add(instead.containsKey(ms) ? instead[ms] : reading, still: still));
+        if (result != null) return ms;
+      }
+      return null;
+    }
+
+    expect(firstAt(old(MaybeMade.no)), 100);
+    expect(firstAt(old(MaybeMade.unlikely)), 500);
+    expect(firstAt(old(MaybeMade.likely)), 1500);
+    expect(firstAt(old(MaybeMade.likely), stillFrom: 2000), 3500);
+    expect(firstAt(old(MaybeMade.likely), stillFrom: 5000), isNull, reason: 'Das Bild bewegt sich noch.');
+    expect(firstAt(old(MaybeMade.likely), instead: {600: null}), 1500, reason: 'ein unlesbares Bild');
+    expect(firstAt(old(MaybeMade.likely), instead: {600: best}), 2200, reason: 'ein anderes Datum');
+    expect(firstAt(old(MaybeMade.likely), instead: {600: best, 700: best}), 700);
   });
 
   test('DateVote gibt eindeutige Daten nach zwei Bildern frei', () {
