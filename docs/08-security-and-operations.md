@@ -59,7 +59,7 @@ Database credentials and JWT secrets must be supplied through protected configur
 
 The default placeholder JWT secret must never be used for a real installation.
 
-A future hardening step should explicitly reject known placeholder secrets during startup.
+The add-on refuses to start with this placeholder or with a secret shorter than 32 characters.
 
 ## Home Assistant Access
 
@@ -79,9 +79,7 @@ The upload size is limited to 10 MB.
 
 Files are stored under the FoodStock data directory using generated product-based filenames.
 
-The current implementation validates the declared MIME type.
-
-Content-level image validation is a future hardening improvement.
+The declared type and the file signature must both belong to one of these formats. The signature decides how the file is stored and delivered. Larger uploads are stopped while they are being received.
 
 ## Database Security
 
