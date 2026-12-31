@@ -40,15 +40,46 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
+### Buchen ohne Verbindung
+
+Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart`), nie direkt über
+`InventoryService`.
+
+- Eine Buchung wird erst auf dem Handy gespeichert, dann gesendet und nach der Bestätigung des
+  Servers entfernt. Ihre `client_operation_id` bleibt gleich, deshalb bucht der Server sie nur
+  einmal, auch wenn die Antwort verloren geht oder die App beendet wird.
+- Gesendet wird der Reihe nach und nie zweimal gleichzeitig: beim Start, bei der Rückkehr in die
+  App, nach jeder erfolgreichen Anfrage und mit „Jetzt senden“.
+
+| Antwort | Was passiert |
+| --- | --- |
+| keine, fremde Seite | bleibt in der Warteschlange, später alles erneut |
+| 401 | wie oben, weiter nach der Anmeldung |
+| 5xx | später erneut, andere Artikel gehen weiter |
+| andere 4xx | bleibt mit Grund stehen, bis der Nutzer sie erneut sendet oder verwirft |
+
+- Bei 4xx und 5xx warten nur spätere Buchungen desselben Artikels. Bekommt der Nutzer den Fehler
+  sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt.
+- „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
+- Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
+  vorhandene.
+- Jede Buchung gehört zu ihrer Serveradresse und geht nie an eine andere.
+- `OfflineCache` merkt sich Produkte, Lagerorte und Bestand des eingestellten Servers. Angezeigt
+  wird dieser Stand immer mit Uhrzeit, wartende Buchungen sind eingerechnet (`stockAfter`).
+- Beides liegt in `shared_preferences`. `SharedPreferences.getInstance` muss bleiben: Dort kehrt
+  `setString` unter Android erst nach dem Schreiben der Datei zurück, bei `SharedPreferencesAsync`
+  nicht.
+
 ## Test gegen ein echtes Backend
 
 `test/backend_contract_test.dart` prüft alle Aufrufe der App gegen ein lokal gestartetes Backend
-mit leerer Testdatenbank. Ohne die Variablen wird er übersprungen. Er schreibt Testdaten und
-lehnt deshalb alles außer `localhost` ab.
+mit leerer Testdatenbank, `test/outbox_contract_test.dart` die Warteschlange mit verlorenen
+Antworten. Ohne die Variablen werden sie übersprungen. Sie schreiben Testdaten und lehnen deshalb
+alles außer `localhost` ab.
 
 ```bash
 FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_PASSWORD=... \
-  flutter test test/backend_contract_test.dart
+  flutter test test/backend_contract_test.dart test/outbox_contract_test.dart
 ```
 
 ## Gerätetest

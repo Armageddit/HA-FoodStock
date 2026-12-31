@@ -14,6 +14,7 @@ import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
 import 'package:foodstockmobile/services/shopping_service.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 /// Läuft gegen ein echtes, lokal gestartetes Backend mit leerer Testdatenbank:
@@ -25,6 +26,7 @@ void main() {
   test('alle Aufrufe der App passen zum echten Backend', () async {
     expect(Uri.parse(url!).host, anyOf('127.0.0.1', 'localhost'));
     FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
     await ApiConfig.setBaseUrl(url);
     final api = FoodStockApiClient();
     expect((await checkConnection(url)).ok, isTrue);

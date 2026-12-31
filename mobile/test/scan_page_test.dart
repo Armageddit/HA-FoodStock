@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -229,7 +231,7 @@ void main() {
     await close(t);
   });
 
-  testWidgets('fehlgeschlagenes Speichern behält alles und bucht beim zweiten Mal nicht doppelt', (t) async {
+  testWidgets('Antwort verloren: die Buchung wartet und wird nicht doppelt gebucht', (t) async {
     await open(t);
     ocr
       ..nextBarcode = milk
@@ -245,18 +247,233 @@ void main() {
 
     // Das Backend bucht, aber die Antwort kommt nicht an.
     backend.loseAnswerFor = '/inventory';
-    await tap(t, 'Einlagern');
-    expect(find.textContaining('Eingaben sind noch da'), findsOneWidget);
-    expect(find.text('Hafermilch'), findsOneWidget);
-    expect(find.text('MHD 12.05.2031'), findsOneWidget);
-
     ocr.nextBarcode = null;
     await tap(t, 'Einlagern');
+    expect(find.textContaining('Auf dem Handy gespeichert, wird später gesendet'), findsOneWidget);
+    expect(find.text('1 Buchung wartet'), findsOneWidget);
+    expect(find.text('EAN von Hand eingeben'), findsOneWidget, reason: 'bereit für den nächsten Artikel');
+
+    await tap(t, '1 Buchung wartet');
+    await t.pumpAndSettle();
+    expect(find.text('1 × Hafermilch einlagern'), findsOneWidget);
+    await tap(t, 'Jetzt senden');
+    expect(find.textContaining('Alles gesendet'), findsOneWidget);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    expect(find.text('Alle wartenden Buchungen sind gesendet.'), findsOneWidget);
+    expect(find.textContaining('wird später gesendet'), findsNothing);
     expect(backend.sent('POST', '/products'), hasLength(1));
     final sent = backend.sent('POST', '/inventory').map(bodyOf).toList();
     expect(sent, hasLength(2));
     expect(sent[0]['client_operation_id'], sent[1]['client_operation_id']);
     expect(backend.inventory, hasLength(1));
+    await close(t);
+  });
+
+  testWidgets('abgelehntes Speichern behält alle Eingaben und die Buchungs-ID', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 1)
+      ..answers['/inventory'] = (500, {'detail': 'Interner Fehler'});
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 12.05.2031';
+    await run(t);
+    await tap(t, 'Übernehmen');
+    await tap(t, 'Einlagern');
+    expect(find.text('Interner Fehler'), findsOneWidget);
+    expect(find.text('MHD 12.05.2031'), findsOneWidget);
+    expect(find.text('1 Buchung wartet'), findsNothing);
+    backend.answers.clear();
+    ocr.nextBarcode = null;
+    await tap(t, 'Einlagern');
+    final sent = backend.sent('POST', '/inventory').map(bodyOf).toList();
+    expect(sent, hasLength(2));
+    expect(sent[0]['client_operation_id'], sent[1]['client_operation_id']);
+    expect(find.text('1 × Milch eingelagert'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('Produkt schon angelegt, Buchung abgelehnt: der nächste Versuch nimmt das vorhandene', (t) async {
+    backend
+      ..suggestions[rice] = 'Basmatireis'
+      ..answers['/inventory'] = (500, {'detail': 'Interner Fehler'});
+    await open(t);
+    ocr.nextBarcode = rice;
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Ohne MHD');
+    await t.tap(find.byType(DropdownButton<int>));
+    await run(t, 5);
+    await tap(t, 'Keller');
+    await tap(t, 'Einlagern');
+    expect(find.text('Interner Fehler'), findsOneWidget);
+    expect(backend.products, hasLength(1));
+    backend.answers.clear();
+    await tap(t, 'Einlagern');
+    expect(find.text('1 × Basmatireis eingelagert'), findsOneWidget);
+    expect(find.textContaining('existiert bereits'), findsNothing);
+    expect((backend.products.length, backend.inventory.length), (1, 1));
+    await close(t);
+  });
+
+  testWidgets('nicht geladene Lagerorte sind nicht „keine“ und werden nachgeladen', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 2)
+      ..answers['/storage-locations'] = (500, {'detail': 'Interner Fehler'});
+    await open(t);
+    expect(find.text('Lagerorte nicht geladen: Interner Fehler'), findsOneWidget);
+    ocr.nextBarcode = milk;
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Ohne MHD');
+    expect(find.text('Nicht geladen'), findsOneWidget);
+    expect(find.text('Keine vorhanden'), findsNothing);
+    expect(find.text('Es fehlt noch: Lagerorte vom Server'), findsOneWidget);
+    await tap(t, 'Einlagern');
+    expect(backend.inventory, isEmpty);
+
+    backend.answers.clear();
+    await t.ensureVisible(find.byTooltip('Lagerorte neu laden'));
+    await t.tap(find.byTooltip('Lagerorte neu laden'));
+    await run(t, 5);
+    expect(find.text('Kühlschrank'), findsOneWidget, reason: 'der übliche Lagerort');
+    await tap(t, 'Einlagern');
+    expect(backend.inventory.single['storage_location_id'], 2);
+    await close(t);
+  });
+
+  testWidgets('Lagerorte kommen mit der nächsten Suche von selbst', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 2)
+      ..failFor = '/storage-locations'
+      ..offline = true;
+    await open(t);
+    backend
+      ..failFor = null
+      ..offline = false;
+    ocr.nextBarcode = milk;
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Ohne MHD');
+    expect(find.text('Kühlschrank'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('im Keller ohne WLAN: bekannte und neue Artikel, danach alles senden', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 2, brand: 'Hof')
+      ..stockUp(1, 2, '2031-05-01', location: 2);
+    await OfflineCache.refresh();
+    backend.offline = true;
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 12.05.2031';
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Übernehmen');
+    expect(find.text('Hof Milch'), findsOneWidget);
+    expect(find.text('Bekannt, aktuell 2 im Bestand'), findsOneWidget);
+    expect(find.textContaining('Keine Verbindung. Stand von heute'), findsOneWidget);
+    expect(find.text('Kühlschrank'), findsOneWidget, reason: 'üblicher Lagerort vom Handy');
+    await tap(t, 'Einlagern');
+    expect(find.textContaining('1 × Hof Milch eingelagert. Auf dem Handy gespeichert'), findsOneWidget);
+    expect(find.text('1 Buchung wartet'), findsOneWidget);
+
+    // Unbekannter Barcode: Marke und Name von Hand.
+    ocr.nextBarcode = rice;
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Übernehmen');
+    expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Marke'), 'Reishof');
+    await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Basmati');
+    await run(t, 2);
+    await tap(t, 'Einlagern');
+    expect(find.text('2 Buchungen warten'), findsOneWidget);
+
+    // Auslagern: Die wartenden Buchungen zählen schon mit, auch beim neuen Artikel.
+    await tap(t, 'Auslagern');
+    ocr.nextBarcode = milk;
+    await run(t);
+    ocr.nextBarcode = null;
+    expect(find.text('3 Stück im Bestand'), findsOneWidget);
+    expect(find.textContaining('Keine Verbindung. Stand von heute'), findsOneWidget);
+    await tap(t, 'Geöffnet');
+    await tap(t, 'OK');
+    expect(find.textContaining('Hof Milch geöffnet, haltbar bis'), findsOneWidget);
+    ocr.nextBarcode = rice;
+    await run(t);
+    ocr.nextBarcode = null;
+    expect(find.text('Reishof Basmati'), findsOneWidget);
+    expect(find.text('1 Stück im Bestand'), findsOneWidget);
+    await tap(t, 'Auslagern');
+    expect(find.text('4 Buchungen warten'), findsOneWidget);
+    ocr.nextBarcode = rice;
+    await run(t);
+    ocr.nextBarcode = null;
+    expect(find.text('Dieses Produkt ist aktuell nicht eingelagert.'), findsOneWidget);
+    expect(backend.inventory, hasLength(1), reason: 'noch nichts angekommen');
+
+    // Wieder oben: Der nächste Scan schickt alles los.
+    backend.offline = false;
+    await tap(t, 'Nächstes Produkt');
+    ocr.nextBarcode = milk;
+    await run(t);
+    ocr.nextBarcode = null;
+    expect(find.textContaining('warten'), findsNothing);
+    expect(find.text('3 Stück im Bestand'), findsOneWidget);
+    expect(find.textContaining('Keine Verbindung'), findsNothing);
+    final stock = {for (final i in backend.inventory) (i['product_id'], i['expiration_date']): i['quantity']};
+    final now = DateTime.now(), opened = DateTime(now.year, now.month, now.day + 3).toIso8601String().substring(0, 10);
+    expect(stock, {(1, '2031-05-01'): 1, (1, '2031-05-12'): 1, (1, opened): 1, (2, '2031-05-12'): 0});
+    expect(backend.products.last, allOf(containsPair('name', 'Basmati'), containsPair('manufacturer', 'Reishof')));
+    await close(t);
+  });
+
+  testWidgets('abgelehnte Buchung steht mit Grund in der Liste, senden oder verwerfen', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 1)
+      ..stockUp(1, 3, '2031-05-01');
+    await OfflineCache.refresh();
+    backend.offline = true;
+    await open(t);
+    await tap(t, 'Auslagern');
+    for (var i = 0; i < 2; i++) {
+      ocr.nextBarcode = milk;
+      await run(t);
+      ocr.nextBarcode = null;
+      await tap(t, 'Auslagern');
+    }
+    backend
+      ..offline = false
+      ..answers['/products/1/consume'] = (422, {'detail': 'Menge ungültig'});
+    await tap(t, '2 Buchungen warten');
+    await t.pumpAndSettle();
+    await tap(t, 'Jetzt senden');
+    expect(find.text('Abgelehnt: Menge ungültig'), findsOneWidget);
+    expect(find.text('Wartet auf die abgelehnte Buchung davor'), findsOneWidget);
+    expect(find.text('Jetzt senden'), findsNothing, reason: 'es gibt nichts, was so gesendet würde');
+    await tap(t, 'Verwerfen');
+    await t.pumpAndSettle();
+    await tap(t, 'Behalten');
+    await t.pumpAndSettle();
+    expect(Outbox().waiting, hasLength(2));
+    await tap(t, 'Erneut senden');
+    expect(find.text('Abgelehnt: Menge ungültig'), findsOneWidget);
+    await tap(t, 'Verwerfen');
+    await t.pumpAndSettle();
+    await tap(t, 'Verwerfen');
+    await t.pumpAndSettle();
+    expect(Outbox().waiting, hasLength(1));
+    backend.answers.clear();
+    await tap(t, 'Jetzt senden');
+    expect(find.textContaining('Alles gesendet'), findsOneWidget);
+    expect(backend.inventory.single['quantity'], 2);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    expect(find.textContaining('abgelehnt'), findsNothing);
     await close(t);
   });
 
@@ -312,13 +529,46 @@ void main() {
       await close(t);
     });
 
-    testWidgets('Geöffnet: Abbruch zwischen den Buchungen wird sauber fortgesetzt', (t) async {
+    testWidgets('Rückkehr in die App: neuer Bestand, gewählte Menge bleibt', (t) async {
+      await scanOut(t);
+      await t.tap(find.byTooltip('Mehr'));
+      await t.pump();
+      Future<void> comeBack() async {
+        for (final s in [
+          AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
+          AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+        ]) {
+          t.binding.handleAppLifecycleStateChanged(s);
+        }
+        await run(t, 5);
+      }
+
+      backend.stockUp(1, 4, '2031-04-01');
+      await comeBack();
+      expect(find.text('7 Stück im Bestand'), findsOneWidget);
+      expect(find.textContaining('2 × 01.04.2031'), findsOneWidget);
+
+      // Ohne Verbindung bleibt das Formular stehen, gekennzeichnet als älterer Stand.
+      backend.offline = true;
+      await comeBack();
+      expect(find.text('7 Stück im Bestand'), findsOneWidget);
+      expect(find.textContaining('Keine Verbindung. Stand von heute'), findsOneWidget);
+      expect(find.textContaining('2 × 01.04.2031'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('Geöffnet: scheitert das Zurückbuchen, geht es aus der Warteschlange weiter', (t) async {
       await scanOut(t);
       await tap(t, 'Geöffnet');
-      backend.failFor = '/inventory';
+      backend.answers['/inventory'] = (422, {'detail': 'Lagerort fehlt'});
       await tap(t, 'OK');
-      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht'), findsOneWidget);
-      await tap(t, 'Abschließen');
+      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht: Lagerort fehlt'), findsOneWidget);
+      expect(find.text('1 abgelehnt, bitte ansehen'), findsOneWidget);
+      backend.answers.clear();
+      await tap(t, '1 Buchung wartet');
+      await t.pumpAndSettle();
+      await tap(t, 'Erneut senden');
+      expect(find.textContaining('Alles gesendet'), findsOneWidget);
       final now = DateTime.now(), until = DateTime(now.year, now.month, now.day + 3);
       final active = backend.inventory.where((i) => (i['quantity'] as int) > 0).toList();
       expect(active.fold<int>(0, (s, i) => s + (i['quantity'] as int)), 3);

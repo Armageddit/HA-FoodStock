@@ -3,9 +3,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/core/app_theme.dart';
 import 'package:foodstockmobile/main.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
@@ -122,6 +124,89 @@ void main() {
     AppTheme.mode.value = ThemeMode.system;
     await AppTheme.load();
     expect(AppTheme.mode.value, ThemeMode.dark);
+  });
+
+  testWidgets('App-Start ohne Verbindung: Buchungen warten sichtbar und gehen bei der Rückkehr raus', (t) async {
+    saved(token: 'alt');
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    backend
+      ..addProduct('96385074', 'Reis')
+      ..offline = true;
+    for (final id in ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']) {
+      await Outbox().book(PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id, productId: 1, barcode: '96385074', //
+          name: 'Reis', quantity: 1));
+    }
+    SharedPreferences.resetStatic();
+    Outbox.restart();
+    await start(t);
+    expect(find.text('Wiederverbinden'), findsOneWidget);
+    await tap(t, find.text('Ohne Verbindung weiter'));
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('2 Buchungen warten'), findsOneWidget);
+    expect(backend.inventory, isEmpty);
+
+    backend.offline = false;
+    for (final s in [
+      AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
+      AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('2 Buchungen warten'), findsNothing);
+    expect(backend.inventory, hasLength(2));
+    expect(find.text('2'), findsOneWidget, reason: 'Startseite zählt neu');
+  });
+
+  testWidgets('abgelaufene Anmeldung: Wartendes geht nach dem Anmelden raus', (t) async {
+    saved(token: 'alt');
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    backend
+      ..addProduct('96385074', 'Reis')
+      ..offline = true;
+    await Outbox().book(PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: '44444444-4444-4444-8444-444444444444', //
+        productId: 1, barcode: '96385074', name: 'Reis', quantity: 1));
+    await start(t);
+    await tap(t, find.text('Ohne Verbindung weiter'));
+    expect(find.text('1 Buchung wartet'), findsOneWidget);
+    backend
+      ..offline = false
+      ..meStatus = 401;
+    await tap(t, find.text('1 Buchung wartet'));
+    await t.pumpAndSettle();
+    await tap(t, find.text('Jetzt senden'));
+    await t.pumpAndSettle();
+    expect(find.text('Anmeldung abgelaufen. Bitte neu anmelden.'), findsOneWidget);
+    expect(find.text('Wartende Buchungen'), findsNothing, reason: 'die Liste verdeckt die Anmeldung nicht');
+    expect(backend.inventory, isEmpty);
+    backend.meStatus = 200;
+    await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), 'test');
+    await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'geheim');
+    await tap(t, find.text('Anmelden'));
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(backend.inventory, hasLength(1));
+    expect(find.text('1 Buchung wartet'), findsNothing);
+  });
+
+  testWidgets('App-Start mit Verbindung sendet, was noch wartet', (t) async {
+    saved(token: 'alt');
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    backend
+      ..addProduct('96385074', 'Reis')
+      ..offline = true;
+    await Outbox().book(PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: '33333333-3333-4333-8333-333333333333', //
+        productId: 1, barcode: '96385074', name: 'Reis', quantity: 1));
+    SharedPreferences.resetStatic();
+    Outbox.restart();
+    FoodStockApiClient().reachable = true;
+    backend.offline = false;
+    await start(t);
+    expect(backend.inventory, hasLength(1));
+    expect(find.textContaining('wartet'), findsNothing);
   });
 
   test('der Token geht nicht an eine andere, nur geprüfte Adresse', () async {

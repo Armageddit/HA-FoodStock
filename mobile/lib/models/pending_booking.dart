@@ -1,0 +1,103 @@
+import 'brand.dart';
+
+/// Eine Buchung, die der Server noch nicht bestätigt hat.
+///
+/// Einlagern hat nur [addId], Auslagern nur [takeId]. „Geöffnet“ hat beide:
+/// erst entnehmen, dann mit neuem MHD zurückbuchen. Diese IDs gehen als
+/// `client_operation_id` an den Server und ändern sich nie, deshalb darf eine
+/// Buchung beliebig oft gesendet werden.
+class PendingBooking {
+  /// Die Buchung gehört zu diesem Server und geht nie an einen anderen.
+  final String server;
+  final DateTime createdAt;
+  final String? takeId, addId;
+
+  /// null, solange das Produkt auf dem Server noch fehlt. Dann zählt [barcode].
+  int? productId;
+  final String? barcode;
+  final String name;
+  final String? brand, category;
+  final int quantity;
+  final DateTime? expirationDate;
+  final int? locationId;
+  final String? locationName; // für die Anzeige
+
+  /// Die Entnahme ist bestätigt, nur das Zurückbuchen fehlt noch.
+  bool taken;
+
+  /// Vom Server abgelehnt. Wird erst nach „Erneut senden“ wieder geschickt.
+  bool rejected;
+
+  /// Grund, aus dem der letzte Versuch gescheitert ist.
+  String? error;
+
+  PendingBooking({
+    required this.server,
+    required this.createdAt,
+    this.takeId,
+    this.addId,
+    this.productId,
+    this.barcode,
+    required this.name,
+    this.brand,
+    this.category,
+    required this.quantity,
+    this.expirationDate,
+    this.locationId,
+    this.locationName,
+    this.taken = false,
+    this.rejected = false,
+    this.error,
+  }) : assert(takeId != null || addId != null);
+
+  bool get isOpening => takeId != null && addId != null;
+  String get title => brandedName(name, brand);
+
+  /// Um so viel ändert die Buchung den Bestand noch.
+  int get change => (addId == null ? 0 : quantity) - (takeId == null || taken ? 0 : quantity);
+
+  /// Produktnummer im angezeigten Bestand. Ein Produkt, das der Server noch
+  /// nicht kennt, bekommt vorläufig seinen Barcode mit Minus davor.
+  int get stockId => productId ?? -(int.tryParse(barcode ?? '') ?? 1);
+
+  bool sameProduct(PendingBooking other) =>
+      (productId != null && productId == other.productId) || (barcode != null && barcode == other.barcode);
+
+  factory PendingBooking.fromJson(Map<String, dynamic> json) => PendingBooking(
+    server: json['server'] as String,
+    createdAt: DateTime.parse(json['created_at'] as String),
+    takeId: json['take_id'] as String?,
+    addId: json['add_id'] as String?,
+    productId: json['product_id'] as int?,
+    barcode: json['barcode'] as String?,
+    name: json['name'] as String,
+    brand: json['brand'] as String?,
+    category: json['category'] as String?,
+    quantity: json['quantity'] as int,
+    expirationDate: json['expiration_date'] == null ? null : DateTime.parse(json['expiration_date'] as String),
+    locationId: json['location_id'] as int?,
+    locationName: json['location_name'] as String?,
+    taken: json['taken'] as bool? ?? false,
+    rejected: json['rejected'] as bool? ?? false,
+    error: json['error'] as String?,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'server': server,
+    'created_at': createdAt.toIso8601String(),
+    'take_id': takeId,
+    'add_id': addId,
+    'product_id': productId,
+    'barcode': barcode,
+    'name': name,
+    'brand': brand,
+    'category': category,
+    'quantity': quantity,
+    'expiration_date': expirationDate?.toIso8601String(),
+    'location_id': locationId,
+    'location_name': locationName,
+    'taken': taken,
+    'rejected': rejected,
+    'error': error,
+  };
+}

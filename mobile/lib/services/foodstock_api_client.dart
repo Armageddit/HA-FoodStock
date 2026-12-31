@@ -33,6 +33,12 @@ class FoodStockApiClient {
   /// Wird aufgerufen, wenn der Server eine laufende Anmeldung ablehnt.
   void Function()? onUnauthorized;
 
+  /// Wird nach jeder erfolgreichen Anfrage aufgerufen.
+  void Function()? onSuccess;
+
+  /// Ob der eingestellte Server zuletzt geantwortet hat.
+  bool reachable = true;
+
   String? _accessToken;
   String? get accessToken => _accessToken;
   bool get hasToken => _accessToken != null && _accessToken!.isNotEmpty;
@@ -50,7 +56,9 @@ class FoodStockApiClient {
   Future<dynamic> _json(String method, String path, {Map<String, dynamic>? body}) async {
     final response = await send(method, path, json: body);
     if (response.statusCode == 401 && hasToken) onUnauthorized?.call();
-    return _decode(response);
+    final data = _decode(response);
+    onSuccess?.call();
+    return data;
   }
 
   dynamic _decode(http.Response response) {
@@ -76,7 +84,13 @@ class FoodStockApiClient {
     String? baseUrl,
     Duration? timeout,
   }) async {
+    final own = baseUrl == null || baseUrl == ApiConfig.baseUrl;
     final uri = Uri.parse('${baseUrl ?? ApiConfig.baseUrl}$path');
+    FoodStockApiException noAnswer(String message) {
+      if (own) reachable = false;
+      return FoodStockApiException(0, message);
+    }
+
     Future<http.Response> attempt() async {
       final request = http.Request(method, uri);
       // Der Token geht nur an den eingestellten Server, nie an eine Adresse,
@@ -90,7 +104,9 @@ class FoodStockApiClient {
       } else if (form != null) {
         request.bodyFields = form;
       }
-      return http.Response.fromStream(await httpClient.send(request));
+      final response = await http.Response.fromStream(await httpClient.send(request));
+      if (own) reachable = true;
+      return response;
     }
 
     final limit = timeout ?? this.timeout;
@@ -104,13 +120,13 @@ class FoodStockApiClient {
         return await attempt().timeout(limit);
       }
     } on TimeoutException {
-      throw FoodStockApiException(0, 'Der Server antwortet nicht (${limit.inSeconds} s gewartet).');
+      throw noAnswer('Der Server antwortet nicht (${limit.inSeconds} s gewartet).');
     } on SocketException {
-      throw const FoodStockApiException(0, 'Server nicht erreichbar. WLAN oder VPN prüfen.');
+      throw noAnswer('Server nicht erreichbar. WLAN oder VPN prüfen.');
     } on http.ClientException {
-      throw const FoodStockApiException(0, 'Server nicht erreichbar. WLAN oder VPN prüfen.');
+      throw noAnswer('Server nicht erreichbar. WLAN oder VPN prüfen.');
     } on HandshakeException {
-      throw const FoodStockApiException(0, 'Sichere Verbindung fehlgeschlagen (Zertifikat prüfen).');
+      throw noAnswer('Sichere Verbindung fehlgeschlagen (Zertifikat prüfen).');
     }
   }
 

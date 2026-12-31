@@ -3,9 +3,13 @@ import 'package:uuid/uuid.dart';
 
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
+import '../models/pending_booking.dart';
 import '../models/storage_location.dart';
+import '../services/api_config.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
+import '../services/offline_cache.dart';
+import '../services/outbox.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/tab_loader.dart';
 
@@ -17,33 +21,48 @@ class InventoryListPage extends StatefulWidget {
   State<InventoryListPage> createState() => _InventoryListPageState();
 }
 
+typedef _Stock = (List<InventoryEntry>, List<StorageLocation>);
+
 class _InventoryListPageState extends State<InventoryListPage> {
-  final _inventory = InventoryService();
+  final _outbox = Outbox();
   String _search = '';
   final _booking = <int>{};
 
-  /// Buchungen mit unklarem Ausgang behalten ihre ID, damit ein zweiter Versuch
-  /// nicht doppelt bucht.
-  final _pendingIds = <int, String>{};
+  Future<_Stock> _load() async {
+    final stock = await InventoryService().getInventory();
+    return (stockAfter(stock, _outbox.waiting), await StorageLocationService().getLocations());
+  }
 
-  Future<(List<InventoryEntry>, List<StorageLocation>)> _load() async =>
-      (await _inventory.getInventory(), await StorageLocationService().getLocations());
+  Future<(_Stock, DateTime)?> _offline() async {
+    final saved = await OfflineCache.readInventory();
+    if (saved == null) return null;
+    final locations = await OfflineCache.readLocations() ?? const <StorageLocation>[];
+    return ((stockAfter(saved.$1, _outbox.waiting), locations), saved.$2);
+  }
 
   Future<void> _consume(InventoryEntry entry, Future<void> Function() reload) async {
     final id = entry.productId;
     setState(() => _booking.add(id));
-    String message;
+    String message = '1 ${entry.unit} ${_title(entry)} verbraucht';
     try {
-      await _inventory.consume(
-        productId: id,
+      final result = await _outbox.book(PendingBooking(
+        server: ApiConfig.baseUrl,
+        createdAt: DateTime.now(),
+        takeId: const Uuid().v4(),
+        // Negativ: Das Produkt wartet selbst noch darauf, angelegt zu werden.
+        productId: id < 0 ? null : id,
+        barcode: _outbox.waiting.where((b) => b.stockId == id).firstOrNull?.barcode,
+        name: entry.productName,
+        brand: entry.manufacturer,
         quantity: 1,
-        operationId: _pendingIds.putIfAbsent(id, const Uuid().v4),
-      );
-      _pendingIds.remove(id);
-      message = '1 ${entry.unit} ${_title(entry)} verbraucht';
-      await reload();
+      ));
+      final reloaded = reload();
+      if (result == BookingResult.queued) {
+        message = '$message. Gespeichert, wird später gesendet.';
+      } else {
+        await reloaded;
+      }
     } on FoodStockApiException catch (e) {
-      if (!e.isOffline) _pendingIds.remove(id);
       message = e.message;
     }
     if (!mounted) return;
@@ -62,6 +81,8 @@ class _InventoryListPageState extends State<InventoryListPage> {
             child: TabLoader(
               active: widget.active,
               load: _load,
+              offline: _offline,
+              reloadOn: _outbox.sent,
               builder: (context, data, reload) => _list(data.$1, data.$2, reload),
             ),
           ),

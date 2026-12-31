@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/ui/home_page.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
@@ -108,6 +110,54 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Meßmer Cold Tea'), findsOneWidget);
     expect(find.text('DM Bio Kekse'), findsNothing);
+  });
+
+  testWidgets('Bestand: Antwort verloren, danach zählt jedes weitere Stück', (t) async {
+    backend
+      ..addProduct(code, 'Tee')
+      ..stockUp(1, 5, '2031-05-12')
+      ..loseAnswerFor = '/products/1/consume';
+    await show(t, const InventoryListPage(active: true));
+    await tap(t, find.text('Tee'));
+    await tap(t, find.text('1 verbraucht'));
+    expect(find.text('1 Stück Tee verbraucht. Gespeichert, wird später gesendet.'), findsOneWidget);
+    expect(find.textContaining('4 Stück'), findsOneWidget);
+    await tap(t, find.text('1 verbraucht'));
+    await tap(t, find.text('1 verbraucht'));
+    expect(backend.inventory.single['quantity'], 2);
+    expect(find.textContaining('2 Stück'), findsOneWidget);
+    expect(Outbox().waiting, isEmpty);
+  });
+
+  testWidgets('Bestand ohne Verbindung: gemerkter Stand, Verbrauch zählt sofort, Rückkehr lädt neu', (t) async {
+    backend
+      ..addProduct(code, 'Tee')
+      ..stockUp(1, 5, '2031-05-12');
+    await OfflineCache.refresh();
+    backend.offline = true;
+    await show(t, const InventoryListPage(active: true));
+    expect(find.textContaining('Keine Verbindung. Stand von heute'), findsOneWidget);
+    await tap(t, find.text('Tee'));
+    await tap(t, find.text('1 verbraucht'));
+    await tap(t, find.text('1 verbraucht'));
+    expect(find.textContaining('3 Stück'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'tee');
+    await t.pumpAndSettle();
+
+    backend
+      ..offline = false
+      ..stockUp(1, 10, '2031-06-01');
+    for (final s in [
+      AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
+      AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await t.pumpAndSettle();
+    expect(find.textContaining('Keine Verbindung'), findsNothing);
+    expect(find.textContaining('13 Stück'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'tee'), findsOneWidget, reason: 'die Suche bleibt stehen');
+    expect(backend.inventory.map((i) => i['quantity']), [3, 10]);
   });
 
   testWidgets('klare Meldungen: unbekannt, alter Server, keine Rechte, Barcode vergeben', (t) async {

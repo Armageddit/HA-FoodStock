@@ -1,12 +1,13 @@
 import '../models/storage_location.dart';
 import 'foodstock_api_client.dart';
+import 'offline_cache.dart';
 
 /// Lagerorte. Anlegen, Umbenennen und Entfernen verlangt Administratorrechte.
 class StorageLocationService {
   final FoodStockApiClient _api = FoodStockApiClient();
 
   Future<List<StorageLocation>> getLocations() async {
-    final list = await _api.getJson('/storage-locations') as List<dynamic>;
+    final list = await OfflineCache.fetch(OfflineCache.locations);
     return list.map((e) => StorageLocation.fromJson(e as Map<String, dynamic>)).toList();
   }
 

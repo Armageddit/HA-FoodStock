@@ -10,10 +10,12 @@ import 'widgets/server_address.dart';
 /// bietet die Seite stattdessen „Wiederverbinden“ an.
 class LoginPage extends StatefulWidget {
   final AuthService auth;
-  final VoidCallback onLoggedIn;
+
+  /// Öffnet die App, angemeldet oder vorerst ohne Verbindung.
+  final VoidCallback onEnter;
   final SessionCheck initial;
 
-  const LoginPage({super.key, required this.auth, required this.onLoggedIn, required this.initial});
+  const LoginPage({super.key, required this.auth, required this.onEnter, required this.initial});
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -58,13 +60,13 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _login() => _run(() async {
         await widget.auth.login(_user.text.trim(), _password.text);
         _password.clear();
-        widget.onLoggedIn();
+        widget.onEnter();
       });
 
   Future<void> _tryReconnect() => _run(() async {
         final session = await widget.auth.checkSession();
         if (session.state == SessionState.valid) {
-          widget.onLoggedIn();
+          widget.onEnter();
         } else {
           _error = session.message;
           _reconnect = session.state == SessionState.unreachable;
@@ -101,7 +103,8 @@ class _LoginPageState extends State<LoginPage> {
                     Text('Version $appVersion', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
                     const SizedBox(height: 24),
                     if (_reconnect) ...[
-                      Text('Du bist noch angemeldet. Sobald der Server erreichbar ist, geht es hier weiter.',
+                      Text('Du bist noch angemeldet. Sobald der Server erreichbar ist, geht es hier weiter. '
+                          'Ein- und Auslagern geht auch ohne Verbindung.',
                           textAlign: TextAlign.center, style: theme.textTheme.bodyLarge),
                       const SizedBox(height: 16),
                     ],
@@ -129,6 +132,12 @@ class _LoginPageState extends State<LoginPage> {
           onPressed: _busy ? null : _tryReconnect,
           icon: _busy ? const SmallSpinner() : const Icon(Icons.refresh),
           label: const Text('Wiederverbinden'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : widget.onEnter,
+          icon: const Icon(Icons.cloud_off),
+          label: const Text('Ohne Verbindung weiter'),
         ),
         const SizedBox(height: 8),
         TextButton(onPressed: _busy ? null : _forget, child: const Text('Mit anderem Benutzer anmelden')),

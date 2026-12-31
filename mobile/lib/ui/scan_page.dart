@@ -9,20 +9,24 @@ import 'package:uuid/uuid.dart';
 
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
+import '../models/pending_booking.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
 import '../scan/barcode_vote.dart';
 import '../scan/fefo.dart';
 import '../scan/scan_engine.dart';
+import '../services/api_config.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
-import '../services/product_service.dart';
+import '../services/offline_cache.dart';
+import '../services/outbox.dart';
 import '../services/scan_service.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart';
 import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate;
+import 'widgets/waiting_bookings.dart';
 
 enum _Mode { stockIn, stockOut }
 
@@ -50,8 +54,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   late final ScanEngine _engine = widget.engine ?? ScanEngine();
   final _scan = ScanService();
-  final _products = ProductService();
   final _inventory = InventoryService();
+  final _outbox = Outbox();
+  final _api = FoodStockApiClient();
   final _locationService = StorageLocationService();
 
   final _ean = TextEditingController();
@@ -68,7 +73,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int _run = 0; // Zählt je Artikel hoch, verspätete Antworten werden verworfen.
 
   ProductSuggestion? _product;
-  int? _productId;
+  int _stock = 0; // im Bestand, samt wartender Buchungen
   int _quantity = 1;
   DateTime? _date;
   bool _noDate = false;
@@ -82,14 +87,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Änderung am Zoomknopf bleibt je Schritt erhalten.
   final _zoom = {_Step.barcode: 1.0, _Step.date: 2.0};
   int? _locationId;
-  List<StorageLocation> _locations = [];
+
+  /// null, solange sie nicht geladen sind. Dann wird nicht gebucht, sonst
+  /// ginge der Lagerort stillschweigend verloren.
+  List<StorageLocation>? _locations;
+  bool _hasLocation(int? id) => _locations?.any((l) => l.id == id) ?? false;
+
+  /// Chargen beim Auslagern, wartende Buchungen sind schon eingerechnet.
   List<InventoryEntry> _entries = [];
+
+  /// Wann der Server den angezeigten Bestand zuletzt genannt hat. [_asOf] ist
+  /// nur gesetzt, wenn er gerade nicht antwortet.
+  DateTime? _seen, _asOf;
 
   String? _error;
 
   /// Bestätigung der letzten Buchung. Steht auf der Seite statt in einer
-  /// Snackbar, die beim nächsten Artikel den Knopf verdecken würde.
-  String? _done;
+  /// Snackbar, die beim nächsten Artikel den Knopf verdecken würde. [_queued]
+  /// gilt statt [_done], wenn sie nur auf dem Handy gespeichert ist, und steht
+  /// oben bei der Anzahl wartender Buchungen.
+  String? _done, _queued;
   bool _busy = false;
   bool _shooting = false;
   bool _showDateHint = false;
@@ -98,19 +115,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   bool _foreground = true;
   bool _phoneCamera = false;
+  late final AppLifecycleListener _lifecycle;
 
   // Eine Buchung behält ihre ID, bis sie bestätigt ist oder sich ihr Inhalt ändert.
   final _operationIds = <String, String>{};
-
-  /// Gesetzt, solange ein geöffnetes Stück entnommen, aber noch nicht mit dem
-  /// neuen MHD zurückgebucht ist.
-  DateTime? _reopenUntil;
   String _operationId(String booking) => _operationIds.putIfAbsent(booking, const Uuid().v4);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _outbox.sent.addListener(_lateSent);
     _engine
       ..onBarcode = _barcodeFound
       ..onBarcodeChoice = _severalBarcodes
@@ -141,6 +157,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _lifecycle.dispose();
+    _outbox.sent.removeListener(_lateSent);
     _hintTimer?.cancel();
     _engine.dispose();
     _ean.dispose();
@@ -155,6 +173,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     SharedPreferences.getInstance().then((prefs) {
       if (mounted) setState(() => _debug = prefs.getBool('show_ocr_debug') ?? false);
     });
+  }
+
+  void _lateSent() {
+    if (_queued == null || _outbox.waiting.isNotEmpty) return;
+    setState(() {
+      _queued = null;
+      _done = 'Alle wartenden Buchungen sind gesendet.';
+    });
+  }
+
+  /// Nach der Rückkehr in die App kann der Bestand ein anderer sein. Eingaben
+  /// bleiben stehen.
+  void _refresh() {
+    if (!widget.active) return;
+    _loadLocations();
+    if (!_busy && (_lookup == _Lookup.known || _lookup == _Lookup.failed)) _lookUp(quiet: true);
   }
 
   /// Kamera und Erkennung folgen immer dem Zustand der Seite.
@@ -190,20 +224,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   void _reset({_Mode? mode}) {
     _run++;
     _operationIds.clear();
-    _reopenUntil = null;
     setState(() {
       _mode = mode ?? _mode;
       _lookup = _Lookup.none;
       _product = null;
-      _productId = null;
       _quantity = 1;
       _date = null;
       _noDate = false;
       _capture = null;
       _choices = [];
       _entries = [];
+      _asOf = null;
       _error = null;
-      _done = null;
+      _done = _queued = null;
       _busy = false;
       _shooting = false;
       // Der Lagerort bleibt stehen: beim Auspacken landet oft vieles am selben Ort.
@@ -235,13 +268,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _goTo(_Step.choose);
     final run = _run;
     for (final hit in hits) {
-      _scan.lookup(hit.value).then((r) {
-        final product = r.product ?? r.suggestion;
-        final name = product?.name ?? '';
-        return name.isEmpty ? 'Unbekanntes Produkt' : brandedName(name, product?.manufacturer);
-      }).catchError((Object _) => 'Name nicht abrufbar').then((name) {
+      _nameOf(hit.value).then((name) {
         if (mounted && run == _run) setState(() => _choiceNames[hit.value] = name);
       });
+    }
+  }
+
+  Future<String> _nameOf(String code) async {
+    final known = _api.reachable ? null : await _findOffline(code);
+    try {
+      final result = known == null ? await _scan.lookup(code) : null;
+      final product = known?.$1 ?? result?.product ?? result?.suggestion;
+      final name = product?.name ?? '';
+      return name.isEmpty ? 'Unbekanntes Produkt' : brandedName(name, product?.manufacturer);
+    } on FoodStockApiException {
+      final product = (await _findOffline(code))?.$1;
+      return product == null ? 'Name nicht abrufbar' : brandedName(product.name ?? '', product.manufacturer);
     }
   }
 
@@ -255,62 +297,121 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _barcodeFound(code);
   }
 
-  Future<void> _lookUp() async {
-    final run = _run;
-    setState(() {
-      _lookup = _Lookup.loading;
-      _error = null;
-    });
+  /// Mit [quiet] bleibt das Formular beim Suchen stehen.
+  Future<void> _lookUp({bool quiet = false}) async {
+    final run = _run, code = _ean.text;
+    if (!quiet) {
+      setState(() {
+        _lookup = _Lookup.loading;
+        _asOf = null;
+        _error = null;
+      });
+    }
+    // Ohne Verbindung dauert die Anfrage bis zum Zeitlimit. Gleich zeigen, was
+    // auf dem Handy bekannt ist, und nebenher trotzdem nachfragen.
+    if (!_api.reachable) await _showOffline(run);
     try {
-      final result = await _scan.lookup(_ean.text);
+      // Erst senden, was zu diesem Artikel wartet, sonst fehlt es im Bestand.
+      if (_waitingFor(code).isNotEmpty) {
+        await _outbox.flush();
+        if (!_api.reachable) await _showOffline(run);
+      }
+      final result = await _scan.lookup(code);
       final id = result.product?.id;
       final entries =
           _mode == _Mode.stockOut && id != null ? await _inventory.getInventoryForProduct(id) : <InventoryEntry>[];
-      if (!mounted || run != _run) return;
-      setState(() => _apply(result, entries));
+      if (!mounted || run != _run || _busy) return;
+      _seen = DateTime.now();
+      setState(() => _apply(result.product ?? result.suggestion, entries, known: id != null));
+      if (_locations == null) await _loadLocations();
     } on FoodStockApiException catch (e) {
-      if (!mounted || run != _run) return;
+      if (!mounted || run != _run || _busy) return;
+      if (e.isOffline) return _showOffline(run, e.message);
       setState(() {
-        _lookup = _Lookup.failed;
+        if (_lookup != _Lookup.known) _lookup = _Lookup.failed;
         _error = e.message;
       });
     }
   }
 
-  void _apply(ScanResult result, List<InventoryEntry> entries) {
-    _product = result.product ?? result.suggestion;
-    _productId = result.product?.id;
-    _entries = entries;
-    _lookup = _productId != null
+  /// Zeigt, was auf dem Handy bekannt ist. Steht es schon da, ändert sich nichts.
+  Future<void> _showOffline(int run, [String message = 'Server nicht erreichbar. WLAN oder VPN prüfen.']) async {
+    final found = await _findOffline(_ean.text);
+    if (!mounted || run != _run || _busy || _asOf != null) return;
+    setState(() {
+      if (found == null) {
+        if (_lookup == _Lookup.known) {
+          _asOf = _seen;
+          return;
+        }
+        _lookup = _Lookup.failed;
+        _error = message;
+      } else {
+        _apply(found.$1, found.$2, known: true, asOf: found.$3);
+      }
+    });
+  }
+
+  /// Der gemerkte Stand des Servers oder ein Produkt, das selbst noch wartet.
+  Future<(ProductSuggestion, List<InventoryEntry>, DateTime)?> _findOffline(String code) async {
+    final known = await OfflineCache.find(code);
+    if (known != null) return known;
+    final own = _waitingFor(code).firstOrNull;
+    if (own == null) return null;
+    final product = ProductSuggestion(
+        id: own.productId, name: own.name, manufacturer: own.brand, defaultStorageLocationId: own.locationId);
+    return (product, const <InventoryEntry>[], own.createdAt);
+  }
+
+  List<PendingBooking> _waitingFor(String code) =>
+      [for (final b in _outbox.waiting) if (b.barcode == code && !b.rejected) b];
+
+  void _apply(ProductSuggestion? product, List<InventoryEntry> entries, {required bool known, DateTime? asOf}) {
+    final again = _lookup == _Lookup.known;
+    final waiting = _waitingFor(_ean.text);
+    _product = product;
+    _entries = stockAfter(entries, waiting);
+    if (_quantity > _available && _entries.isNotEmpty) _quantity = _available;
+    _asOf = asOf;
+    _error = null;
+    final server = asOf == null ? product?.stock ?? 0 : entries.fold(0, (sum, e) => sum + e.quantity);
+    _stock = waiting.fold(server, (sum, b) => sum + b.change);
+    final name = product?.name ?? '';
+    _lookup = known
         ? _Lookup.known
-        : (_product?.name ?? '').isNotEmpty
+        : name.isNotEmpty
             ? _Lookup.suggestion
             : _Lookup.unknown;
-    final name = _product?.name ?? '';
-    if (_productId != null) {
-      _name.text = brandedName(name, _product?.manufacturer);
+    if (known) {
+      _name.text = brandedName(name, product?.manufacturer);
       _brand.clear();
     } else {
       if (_name.text.trim().isEmpty) _name.text = name;
-      if (_brand.text.trim().isEmpty) _brand.text = firstEntry(_product?.manufacturer) ?? '';
+      if (_brand.text.trim().isEmpty) _brand.text = firstEntry(product?.manufacturer) ?? '';
     }
-    final standard = _product?.defaultStorageLocationId;
-    if (standard != null && _locations.any((l) => l.id == standard)) _locationId = standard;
+    if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
+    final standard = product?.defaultStorageLocationId;
+    if (_hasLocation(standard)) _locationId = standard;
   }
 
   Future<void> _loadLocations() async {
+    if (_locations == null && !_api.reachable) _setLocations(await OfflineCache.readLocations());
     try {
-      final locations = await _locationService.getLocations();
-      if (!mounted) return;
-      setState(() {
-        _locations = locations;
-        if (!locations.any((l) => l.id == _locationId)) _locationId = null;
-        final standard = _product?.defaultStorageLocationId;
-        if (_locationId == null && locations.any((l) => l.id == standard)) _locationId = standard;
-      });
+      _setLocations(await _locationService.getLocations());
     } on FoodStockApiException catch (e) {
-      if (mounted) setState(() => _error = 'Lagerorte nicht geladen: ${e.message}');
+      if (_locations == null) _setLocations(await OfflineCache.readLocations());
+      if (mounted && _locations == null) setState(() => _error = 'Lagerorte nicht geladen: ${e.message}');
     }
+  }
+
+  void _setLocations(List<StorageLocation>? locations) {
+    if (!mounted || locations == null) return;
+    setState(() {
+      _locations = locations;
+      if (!_hasLocation(_locationId)) _locationId = null;
+      final standard = _product?.defaultStorageLocationId;
+      if (_locationId == null && _hasLocation(standard)) _locationId = standard;
+    });
   }
 
   Future<void> _addLocation() async {
@@ -418,89 +519,93 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   List<String> get _missing => [
         if (_name.text.trim().length < 2) 'Produktname',
         if (_date == null && !_noDate) 'MHD',
-        if (_locationId == null && _locations.isNotEmpty) 'Lagerort',
+        if (_locations == null)
+          'Lagerorte vom Server'
+        else if (_locationId == null && _locations!.isNotEmpty)
+          'Lagerort',
       ];
 
   int get _available => _entries.fold(0, (sum, e) => sum + e.quantity);
-  bool get _canTake => !_busy && _productId != null && _quantity <= _available;
+  bool get _canTake => !_busy && _lookup == _Lookup.known && _quantity <= _available;
 
-  /// Führt eine Buchung aus. Bei einem Fehler bleiben alle Eingaben stehen.
-  Future<void> _book(Future<String> Function() action) async {
+  /// Der Server bestätigt die Buchung, oder sie wartet auf dem Handy. Lehnt er
+  /// sie ab, bleiben alle Eingaben stehen.
+  Future<void> _book(PendingBooking booking, String done) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final message = await action();
+      final result = await _outbox.book(booking);
       if (!mounted) return;
       _reset();
-      setState(() => _done = message);
+      setState(() {
+        if (result == BookingResult.sent || !_outbox.waiting.contains(booking)) {
+          _done = done;
+        } else if (booking.error != null) {
+          // Nur bei „Geöffnet“: Die Entnahme ist gebucht und lässt sich nicht zurücknehmen.
+          _error = '1 × ${booking.title} ist entnommen, aber noch nicht mit neuem MHD zurückgebucht: '
+              '${booking.error} Du findest es bei den wartenden Buchungen.';
+        } else {
+          _queued = '$done. Auf dem Handy gespeichert, wird '
+              '${_outbox.isBlocked(booking) ? 'nach der abgelehnten Buchung davor' : 'später'} gesendet.';
+        }
+      });
     } on FoodStockApiException catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = e.isOffline ? '${e.message} Deine Eingaben sind noch da, tippe einfach erneut.' : e.message;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.isOffline ? '${e.message} Deine Eingaben sind noch da.' : e.message;
+      });
     }
   }
 
-  Future<void> _store() => _book(() async {
-        final name = _name.text.trim();
-        if (_productId == null && _lookup == _Lookup.failed) {
-          // Der Server war beim Scannen weg: erst nachsehen, ob es das Produkt schon gibt.
-          _productId = (await _scan.lookup(_ean.text)).product?.id;
-        }
-        _productId ??= (await _products.createProduct(
-          barcode: _ean.text,
-          name: name,
-          manufacturer: _brand.text,
-          category: _product?.category,
-          defaultStorageLocationId: _locationId,
-        ))
-            .id;
-        await _inventory.add(
-          productId: _productId!,
-          quantity: _quantity,
-          expirationDate: _date,
-          storageLocationId: _locationId,
-          operationId: _operationId('add $_productId $_quantity $_date $_locationId'),
-        );
-        return '$_quantity × $_title eingelagert';
-      });
+  PendingBooking _booking({String? takeId, String? addId, int? quantity, DateTime? until, int? locationId}) {
+    final known = _lookup == _Lookup.known;
+    return PendingBooking(
+      server: ApiConfig.baseUrl,
+      createdAt: DateTime.now(),
+      takeId: takeId,
+      addId: addId,
+      productId: known ? _product?.id : null,
+      barcode: _ean.text,
+      name: known ? _product?.name ?? '' : _name.text.trim(),
+      brand: known ? _product?.manufacturer : _brand.text.trim(),
+      category: known ? null : _product?.category,
+      quantity: quantity ?? _quantity,
+      expirationDate: until,
+      locationId: locationId,
+      locationName: _locations?.where((l) => l.id == locationId).firstOrNull?.name,
+    );
+  }
 
-  Future<void> _take() => _book(() async {
-        await _inventory.consume(
-          productId: _productId!,
-          quantity: _quantity,
-          operationId: _operationId('take $_productId $_quantity'),
-        );
-        return '$_quantity × $_title ausgelagert';
-      });
+  Future<void> _store() => _book(
+        _booking(
+          addId: _operationId('add $_quantity $_date $_locationId'),
+          until: _date,
+          locationId: _locationId,
+        ),
+        '$_quantity × $_title eingelagert',
+      );
+
+  Future<void> _take() =>
+      _book(_booking(takeId: _operationId('take $_quantity')), '$_quantity × $_title ausgelagert');
 
   /// Geöffnet: ein Stück entnehmen und mit kürzerem MHD wieder einlagern.
   Future<void> _open() async {
     final source = fefoPlan(_entries, 1).first.$1;
-    // Nach einem Abbruch mit demselben Datum weitermachen, nicht neu fragen.
-    final until = _reopenUntil ?? await askOpenedUntil(context, original: source.expirationDate);
+    final until = await askOpenedUntil(context, original: source.expirationDate);
     if (until == null || !mounted) return;
-    await _book(() async {
-      await _inventory.consume(
-        productId: _productId!,
+    await _book(
+      _booking(
+        takeId: _operationId('open-take'),
+        addId: _operationId('open-add'),
         quantity: 1,
-        reason: 'geöffnet',
-        operationId: _operationId('open-take $_productId'),
-      );
-      if (mounted) setState(() => _reopenUntil = until);
-      await _inventory.add(
-        productId: _productId!,
-        quantity: 1,
-        expirationDate: until,
-        storageLocationId: source.storageLocationId,
-        operationId: _operationId('open-add $_productId'),
-      );
-      return '$_title geöffnet, haltbar bis ${formatDate(until)}';
-    });
+        until: until,
+        locationId: source.storageLocationId,
+      ),
+      '$_title geöffnet, haltbar bis ${formatDate(until)}',
+    );
   }
 
   // ─── Oberfläche ──────────────────────────────────────────────────────
@@ -543,6 +648,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                       onSelectionChanged: _busy ? null : (s) => _reset(mode: s.first),
                     ),
                   ),
+                  WaitingBookings(note: _queued),
                   if (_step == _Step.barcode)
                     SizedBox(
                       height: height * 0.46,
@@ -739,6 +845,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ),
       ),
       if (_done != null) ...[gap, MessageBox(_done!, ok: true)],
+      if (_asOf != null) ...[gap, OfflineNote.asOf(_asOf!)],
       if (_error != null) ...[gap, MessageBox(_error!)],
       if (_lookup == _Lookup.failed)
         Align(
@@ -761,8 +868,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         if (_lookup != _Lookup.known) ...[
           TextField(
             controller: _brand,
-            readOnly: _productId != null || _busy,
-            canRequestFocus: _productId == null,
+            readOnly: _busy,
             maxLength: 255,
             decoration: const InputDecoration(
               labelText: 'Marke',
@@ -774,19 +880,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ],
         TextField(
           controller: _name,
-          readOnly: _productId != null || _busy,
-          canRequestFocus: _productId == null,
-          maxLength: _productId == null ? 255 : null,
+          readOnly: _lookup == _Lookup.known || _busy,
+          canRequestFocus: _lookup != _Lookup.known,
+          maxLength: _lookup == _Lookup.known ? null : 255,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             labelText: 'Produkt',
             counterText: '',
             helperText: switch (_lookup) {
-              _Lookup.known => 'Bekannt, aktuell ${_product?.stock ?? 0} im Bestand',
+              _Lookup.known => 'Bekannt, aktuell $_stock im Bestand',
               _Lookup.suggestion => 'Neu. Vorschlag von Open Food Facts, bitte prüfen',
               _Lookup.unknown => 'Neues Produkt, bitte Namen eingeben',
-              _ => null,
+              _ => 'Bitte Marke und Namen eingeben. Kennt der Server den Barcode schon, gilt das vorhandene Produkt.',
             },
+            helperMaxLines: 3,
             border: const OutlineInputBorder(),
           ),
         ),
@@ -823,25 +930,44 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     value: _locationId,
                     isDense: true,
                     isExpanded: true,
-                    hint: Text(_locations.isEmpty ? 'Keine vorhanden' : 'Bitte wählen'),
-                    items: [for (final l in _locations) DropdownMenuItem(value: l.id, child: Text(l.name))],
+                    hint: Text(switch (_locations) {
+                      null => 'Nicht geladen',
+                      [] => 'Keine vorhanden',
+                      _ => 'Bitte wählen',
+                    }),
+                    items: [
+                      for (final l in _locations ?? const <StorageLocation>[])
+                        DropdownMenuItem(value: l.id, child: Text(l.name)),
+                    ],
                     onChanged: _busy ? null : (v) => setState(() => _locationId = v),
                   ),
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            IconButton.filledTonal(
-              tooltip: 'Lagerort hinzufügen',
-              onPressed: _busy ? null : _addLocation,
-              icon: const Icon(Icons.add_location_alt),
-            ),
+            if (_locations == null)
+              IconButton.filledTonal(
+                tooltip: 'Lagerorte neu laden',
+                onPressed: _busy ? null : _loadLocations,
+                icon: const Icon(Icons.refresh),
+              )
+            else
+              IconButton.filledTonal(
+                tooltip: 'Lagerort hinzufügen',
+                onPressed: _busy ? null : _addLocation,
+                icon: const Icon(Icons.add_location_alt),
+              ),
           ],
         ),
       ];
 
   List<Widget> _stockOutFields(Widget gap) {
-    if (_lookup == _Lookup.failed) return const [];
+    if (_lookup == _Lookup.failed) {
+      return [
+        if (!_api.reachable)
+          const Text('Ohne Verbindung lassen sich nur Artikel auslagern, die auf dem Handy bekannt sind.'),
+      ];
+    }
     final theme = Theme.of(context);
     if (_entries.isEmpty) {
       return [
@@ -851,14 +977,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         FilledButton.tonal(onPressed: _reset, child: const Text('Nächstes Produkt')),
       ];
     }
-    final places = {for (final l in _locations) l.id: l.name};
+    final places = {for (final l in _locations ?? const <StorageLocation>[]) l.id: l.name};
     return [
       Text(_name.text, style: theme.textTheme.titleLarge),
       Text('$_available ${_entries.first.unit} im Bestand'),
-      if (_reopenUntil != null) ...[
-        gap,
-        const MessageBox('Ein Stück ist entnommen, aber noch nicht mit neuem MHD zurückgebucht. Bitte „Abschließen“ antippen.'),
-      ],
       gap,
       _quantityRow(_available),
       gap,
@@ -912,13 +1034,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                     onPressed: _canTake ? _open : null,
-                    child: Text(_reopenUntil == null ? 'Geöffnet' : 'Abschließen'),
+                    child: const Text('Geöffnet'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 2,
-                  child: button('Auslagern', Icons.north, Colors.orange.shade900, _canTake && _reopenUntil == null ? _take : null),
+                  child: button('Auslagern', Icons.north, Colors.orange.shade900, _canTake ? _take : null),
                 ),
               ],
             ),

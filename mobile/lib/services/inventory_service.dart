@@ -1,5 +1,6 @@
 import '../models/inventory_entry.dart';
 import 'foodstock_api_client.dart';
+import 'offline_cache.dart';
 
 /// Bestandsbuchungen. Jede Buchung trägt eine `client_operation_id`: Wird
 /// dieselbe ID nach einem Verbindungsabbruch erneut geschickt, bucht das
@@ -9,7 +10,7 @@ class InventoryService {
 
   /// Alle aktiven Bestände, frühestes MHD zuerst.
   Future<List<InventoryEntry>> getInventory() async {
-    final list = await _api.getJson('/inventory') as List<dynamic>;
+    final list = await OfflineCache.fetch(OfflineCache.inventory);
     return list.map((e) => InventoryEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -24,13 +25,13 @@ class InventoryService {
     DateTime? expirationDate,
     int? storageLocationId,
   }) async {
-    await _api.postJson('/inventory', {
+    _confirm(await _api.postJson('/inventory', {
       'product_id': productId,
       'quantity': quantity,
       'expiration_date': expirationDate == null ? null : isoDate(expirationDate),
       'storage_location_id': storageLocationId,
       'client_operation_id': operationId,
-    });
+    }));
   }
 
   /// Entnimmt Bestand. Das Backend nimmt immer das früheste MHD zuerst (FEFO).
@@ -40,11 +41,19 @@ class InventoryService {
     required String operationId,
     String reason = 'verbraucht',
   }) async {
-    await _api.postJson('/products/$productId/consume', {
+    _confirm(await _api.postJson('/products/$productId/consume', {
       'quantity': quantity,
       'reason': reason,
       'client_operation_id': operationId,
-    });
+    }));
+  }
+
+  /// Gebucht ist erst, was FoodStock bestätigt. Ein fremdes WLAN kann auf jede
+  /// Anfrage mit einer eigenen Seite antworten.
+  static void _confirm(dynamic answer) {
+    if (answer is! Map || answer['status'] is! String) {
+      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+    }
   }
 }
 

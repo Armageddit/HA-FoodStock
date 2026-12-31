@@ -1,0 +1,486 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
+import 'package:foodstockmobile/services/api_config.dart';
+import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/inventory_service.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/product_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:uuid/uuid.dart';
+
+import 'fake_backend.dart';
+
+/// Ein Handy, dessen Speicher voll ist.
+class FullStorage extends InMemorySharedPreferencesStore {
+  FullStorage() : super.empty();
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async => false;
+}
+
+void main() {
+  const milk = '4006381333931', rice = '96385074', tea = '4002221050136';
+  const home = 'http://zuhause:8002';
+  late FakeBackend backend;
+
+  setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    await ApiConfig.setBaseUrl(home);
+    backend = FakeBackend()
+      ..addProduct(milk, 'Milch')
+      ..addProduct(rice, 'Reis');
+    FoodStockApiClient().onUnauthorized = null;
+  });
+
+  String id() => const Uuid().v4();
+
+  PendingBooking add(String barcode, {int? product, int quantity = 1, DateTime? until, String name = 'Artikel', String? brand}) =>
+      PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id(), productId: product, barcode: barcode, //
+          name: name, brand: brand, quantity: quantity, expirationDate: until, locationId: 1);
+
+  PendingBooking take(String barcode, {int? product, int quantity = 1}) => PendingBooking(
+      server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: id(), productId: product, barcode: barcode, //
+      name: 'Artikel', quantity: quantity);
+
+  PendingBooking opened(String barcode, {int? product, required DateTime until}) => PendingBooking(
+      server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: id(), addId: id(), productId: product, //
+      barcode: barcode, name: 'Artikel', quantity: 1, expirationDate: until, locationId: 2);
+
+  /// Bucht ohne Verbindung und wartet, bis der erfolglose Versuch vorbei ist.
+  Future<void> bookOffline(List<PendingBooking> bookings) async {
+    backend.offline = true;
+    for (final b in bookings) {
+      expect(await Outbox().book(b), BookingResult.queued);
+    }
+    await Outbox().flush();
+    backend
+      ..offline = false
+      ..requests.clear();
+  }
+
+  /// Die App startet neu und liest nur, was wirklich gespeichert ist.
+  Future<void> restart() async {
+    SharedPreferences.resetStatic();
+    Outbox.restart();
+    await Outbox().load();
+  }
+
+  /// IDs in der Reihenfolge, in der sie beim Server ankamen.
+  List<Object?> sentIds() => [
+        for (final r in backend.requests)
+          if (r.method == 'POST' && r.body.contains('client_operation_id'))
+            (jsonDecode(r.body) as Map)['client_operation_id'],
+      ];
+
+  int stock(int product) =>
+      backend.inventory.where((i) => i['product_id'] == product).fold(0, (sum, i) => sum + (i['quantity'] as int));
+
+  Future<List<dynamic>> stored() async {
+    SharedPreferences.resetStatic();
+    return jsonDecode((await SharedPreferences.getInstance()).getString('outbox') ?? '[]') as List;
+  }
+
+  test('mit Verbindung wird sofort gebucht und nichts bleibt liegen', () async {
+    expect(await Outbox().book(add(milk, product: 1, quantity: 2)), BookingResult.sent);
+    expect(stock(1), 2);
+    expect(Outbox().waiting, isEmpty);
+    expect(await stored(), isEmpty);
+  });
+
+  test('schon vor dem Senden liegt die Buchung auf dem Handy', () async {
+    backend.hold = Completer();
+    final b = add(milk, product: 1);
+    final result = Outbox().book(b);
+    await pumpEventQueue();
+    expect(backend.sent('POST', '/inventory'), hasLength(1));
+    expect((await stored()).single, containsPair('add_id', b.addId));
+    expect(Outbox().waiting, isEmpty, reason: 'wird nicht als wartend angezeigt, solange die Seite noch wartet');
+    backend.hold!.complete();
+    expect(await result, BookingResult.sent);
+  });
+
+  test('Neustart mit voller Warteschlange: alles genau einmal und in der richtigen Reihenfolge', () async {
+    final bookings = [
+      add(milk, product: 1, quantity: 3, until: DateTime(2031, 5, 1)),
+      add(rice, product: 2),
+      take(milk, product: 1, quantity: 2),
+      add(milk, product: 1, until: DateTime(2031, 4, 1)),
+      take(rice, product: 2),
+    ];
+    await bookOffline(bookings);
+    await restart();
+    expect(Outbox().waiting, hasLength(5));
+    await Outbox().flush();
+    expect(sentIds(), [for (final b in bookings) b.takeId ?? b.addId]);
+    expect((stock(1), stock(2)), (2, 0));
+    expect(backend.inventory.last, containsPair('expiration_date', '2031-04-01'));
+    expect(await stored(), isEmpty);
+    await restart();
+    await Outbox().flush();
+    expect(sentIds(), hasLength(5));
+  });
+
+  test('verlorene Antwort: gleiche ID, nur einmal gebucht', () async {
+    backend.loseAnswerFor = '/inventory';
+    final b = add(milk, product: 1, quantity: 2);
+    expect(await Outbox().book(b), BookingResult.queued);
+    expect(stock(1), 2);
+    await restart();
+    await Outbox().flush();
+    expect(sentIds(), [b.addId, b.addId]);
+    expect(stock(1), 2);
+    expect(Outbox().waiting, isEmpty);
+  });
+
+  test('App beendet, nachdem der Server gebucht hat: nach dem Neustart nicht doppelt', () async {
+    backend.hold = Completer();
+    final result = Outbox().book(take(milk, product: 1));
+    await pumpEventQueue();
+    final before = (await SharedPreferences.getInstance()).getString('outbox')!;
+    backend
+      ..stockUp(1, 5, null)
+      ..hold!.complete()
+      ..hold = null;
+    await result;
+    expect(stock(1), 4);
+    await (await SharedPreferences.getInstance()).setString('outbox', before);
+    await restart();
+    expect(Outbox().waiting, hasLength(1));
+    await Outbox().flush();
+    expect(stock(1), 4);
+    expect(Outbox().waiting, isEmpty);
+  });
+
+  test('Ablehnung in der Mitte hält nur denselben Artikel auf', () async {
+    final first = add(milk, product: 1), rejected = take(rice, product: 2), after = add(rice, product: 2);
+    final last = take(milk, product: 1);
+    await bookOffline([first, rejected, after, last]);
+    backend.answers['/products/2/consume'] = (422, {'detail': 'Menge ungültig'});
+    await Outbox().flush();
+    expect(sentIds(), [first.addId, rejected.takeId, last.takeId]);
+    await restart();
+    final left = Outbox().waiting;
+    expect(left.map((b) => (b.rejected, b.error)), [(true, 'Menge ungültig'), (false, null)]);
+    expect(Outbox().isBlocked(left[1]), isTrue);
+
+    // Von selbst wird die abgelehnte nicht wieder geschickt.
+    backend.requests.clear();
+    await Outbox().flush();
+    expect(sentIds(), isEmpty);
+    // Andere Artikel gehen weiter direkt durch, derselbe reiht sich dahinter ein.
+    expect(await Outbox().book(add(milk, product: 1)), BookingResult.sent);
+    final third = add(rice, product: 2);
+    expect(await Outbox().book(third), BookingResult.queued);
+
+    backend
+      ..answers.clear()
+      ..requests.clear();
+    await Outbox().retry(Outbox().waiting.first);
+    expect(sentIds(), [rejected.takeId, after.addId, third.addId]);
+    expect(await stored(), isEmpty);
+  });
+
+  test('Verwerfen gibt die folgenden Buchungen frei und bleibt nach Neustart verworfen', () async {
+    final rejected = add(milk, product: 77), after = add(milk, product: 1);
+    await bookOffline([rejected, after]);
+    await Outbox().flush();
+    expect(Outbox().waiting.first.error, 'Produkt nicht gefunden');
+    await Outbox().discard(rejected);
+    await restart();
+    await Outbox().flush();
+    expect(sentIds(), [rejected.addId, after.addId]);
+    expect(stock(1), 1);
+  });
+
+  test('gleichzeitige Auslöser senden nie doppelt oder nebeneinander', () async {
+    final bookings = [add(milk, product: 1), add(rice, product: 2), take(milk, product: 1)];
+    await bookOffline(bookings);
+    backend.hold = Completer();
+    final runs = [Outbox().flush(), Outbox().flush()];
+    await pumpEventQueue();
+    // Eine erfolgreiche Anfrage löst ebenfalls aus, und währenddessen kommt noch eine Buchung.
+    await ProductService().getProducts();
+    final late = add(rice, product: 2);
+    expect(await Outbox().book(late), BookingResult.queued);
+    backend.hold!.complete();
+    await Future.wait([...runs, Outbox().flush()]);
+    expect(backend.maxWriting, 1);
+    expect(sentIds(), [for (final b in [...bookings, late]) b.takeId ?? b.addId]);
+    expect(Outbox().waiting, isEmpty);
+  });
+
+  test('eine erfolgreiche Anfrage schickt Wartendes von selbst los', () async {
+    await bookOffline([add(milk, product: 1)]);
+    var reported = 0;
+    Outbox().sent.addListener(() => reported++);
+    await ProductService().getProducts();
+    await pumpEventQueue();
+    expect(stock(1), 1);
+    expect(reported, 1);
+  });
+
+  group('Serveradresse', () {
+    test('nach einem Wechsel geht nichts an den anderen Server', () async {
+      await bookOffline([add(milk, product: 1), add(tea, name: 'Tee')]);
+      await ApiConfig.setBaseUrl('http://woanders:8002');
+      await Outbox().flush();
+      await ProductService().getProducts();
+      await pumpEventQueue();
+      expect(backend.requests.map((r) => r.method), ['GET']);
+      expect((Outbox().waiting.length, Outbox().elsewhere.length), (0, 2));
+      expect(await Outbox().book(add(rice, product: 2)), BookingResult.sent);
+      expect(backend.sent('POST', '/inventory').single.url.host, 'woanders');
+
+      backend.requests.clear();
+      await ApiConfig.setBaseUrl(home);
+      await restart();
+      await Outbox().flush();
+      expect(backend.requests.map((r) => r.url.host).toSet(), {'zuhause'});
+      expect(Outbox().elsewhere, isEmpty);
+      expect(await stored(), isEmpty);
+    });
+
+    test('Wechsel mitten in „Geöffnet“: der zweite Teil wartet auf den alten Server', () async {
+      backend.stockUp(1, 1, '2031-05-01');
+      await bookOffline([opened(milk, product: 1, until: DateTime(2031, 1, 1))]);
+      backend.hold = Completer();
+      final run = Outbox().flush();
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl('http://woanders:8002');
+      backend.hold!.complete();
+      await run;
+      expect(backend.requests.map((r) => (r.url.host, r.url.path)), [('zuhause', '/products/1/consume')]);
+      await ApiConfig.setBaseUrl(home);
+      await Outbox().flush();
+      expect(backend.requests.last.url.toString(), '$home/inventory');
+      expect(stock(1), 1);
+    });
+  });
+
+  group('unbekanntes Produkt', () {
+    test('wird beim Senden einmal angelegt, auch für die folgenden Buchungen', () async {
+      await bookOffline([
+        add(tea, name: 'Cold Tea', brand: 'Meßmer', quantity: 3),
+        take(tea),
+        add(tea, name: 'Cold Tea', brand: 'Meßmer', until: DateTime(2031)),
+      ]);
+      await restart();
+      // Angelegt, aber die Antwort geht verloren: Beim nächsten Mal gibt es den Barcode schon.
+      backend.loseAnswerFor = '/products';
+      await Outbox().flush();
+      expect(Outbox().waiting, hasLength(3));
+      await restart();
+      await Outbox().flush();
+      expect(backend.products.where((p) => p['barcode'] == tea).single,
+          allOf(containsPair('name', 'Cold Tea'), containsPair('manufacturer', 'Meßmer')));
+      expect(stock(3), 3);
+      expect(Outbox().waiting, isEmpty);
+    });
+
+    test('hat es inzwischen jemand angelegt, gilt das vorhandene', () async {
+      await bookOffline([add(tea, name: 'Irgendein Tee', quantity: 2)]);
+      backend.addProduct(tea, 'Cold Tea', brand: 'Meßmer');
+      await Outbox().flush();
+      expect(backend.products, hasLength(3));
+      expect(stock(3), 2);
+    });
+
+    test('Auslagern legt nie ein Produkt an', () async {
+      final b = take(tea);
+      await bookOffline([b]);
+      await Outbox().flush();
+      expect(backend.products, hasLength(2));
+      expect((b.rejected, b.error), (true, 'Das Produkt gibt es auf dem Server nicht.'));
+    });
+  });
+
+  group('Geöffnet', () {
+    final until = DateTime(2031, 1, 1);
+    setUp(() => backend.stockUp(1, 2, '2031-05-01', location: 1));
+
+    test('entnimmt zuerst und bucht dann zurück', () async {
+      final b = opened(milk, product: 1, until: until);
+      await bookOffline([b]);
+      await Outbox().flush();
+      expect(sentIds(), [b.takeId, b.addId]);
+      expect(backend.inventory.map((i) => (i['quantity'], i['expiration_date'])), [(1, '2031-05-01'), (1, '2031-01-01')]);
+    });
+
+    for (final (name, lose) in [('Abbruch vor', false), ('verlorene Antwort bei', true)]) {
+      test('$name der zweiten Hälfte und Neustart', () async {
+        lose ? backend.loseAnswerFor = '/inventory' : backend.failFor = '/inventory';
+        expect(await Outbox().book(opened(milk, product: 1, until: until)), BookingResult.queued);
+        await restart();
+        expect(Outbox().waiting.single.taken, isTrue);
+        await Outbox().flush();
+        expect(backend.sent('POST', '/products/1/consume'), hasLength(1));
+        expect(backend.inventory.map((i) => i['quantity']), [1, 1]);
+      });
+    }
+
+    test('läuft die Anmeldung vor der zweiten Hälfte ab, geht kein Stück verloren', () async {
+      backend.answers['/inventory'] = (401, {'detail': 'Ungültiges oder abgelaufenes Token'});
+      expect(await Outbox().book(opened(milk, product: 1, until: until)), BookingResult.queued);
+      expect(stock(1), 1);
+      await restart();
+      backend.answers.clear();
+      await Outbox().flush();
+      expect(stock(1), 2);
+    });
+
+    test('wird die zweite Hälfte abgelehnt, bleibt sie mit Grund stehen', () async {
+      backend.answers['/inventory'] = (422, {'detail': 'Lagerort fehlt'});
+      final b = opened(milk, product: 1, until: until);
+      expect(await Outbox().book(b), BookingResult.queued);
+      expect((b.taken, b.rejected, b.error), (true, true, 'Lagerort fehlt'));
+      expect(Outbox().waiting, [b]);
+      backend.answers.clear();
+      await Outbox().retry(b);
+      expect(stock(1), 2);
+    });
+  });
+
+  test('401 verwirft nichts, nach der Anmeldung geht es weiter', () async {
+    var logins = 0;
+    FoodStockApiClient()
+      ..setAccessToken('alt')
+      ..onUnauthorized = () => logins++;
+    await bookOffline([add(milk, product: 1), add(rice, product: 2)]);
+    backend.meStatus = 401;
+    await Outbox().flush();
+    expect(logins, 1);
+    expect(backend.requests, hasLength(1), reason: 'nach 401 nicht weiter probieren');
+    expect(await Outbox().book(add(milk, product: 1)), BookingResult.queued);
+    await restart();
+    expect(Outbox().waiting.map((b) => b.rejected), [false, false, false]);
+    backend.meStatus = 200;
+    await Outbox().flush();
+    expect((stock(1), stock(2)), (2, 1));
+  });
+
+  test('läuft die Anmeldung beim Buchen ab, wartet die Buchung', () async {
+    backend.meStatus = 401;
+    expect(await Outbox().book(add(milk, product: 1)), BookingResult.queued);
+    expect(await stored(), hasLength(1));
+  });
+
+  test('Serverfehler: später erneut, andere Artikel gehen weiter', () async {
+    final b = take(milk, product: 1);
+    await bookOffline([b, add(milk, product: 1), add(rice, product: 2)]);
+    backend.answers['/products/1/consume'] = (500, {'detail': 'Interner Fehler'});
+    await Outbox().flush();
+    expect((b.rejected, b.error), (false, 'Interner Fehler'));
+    expect((Outbox().waiting.length, stock(1), stock(2)), (2, 0, 1));
+    backend.answers.clear();
+    await Outbox().flush();
+    expect(stock(1), 1);
+    expect(Outbox().waiting, isEmpty);
+  });
+
+  test('fremde Antworten gelten nicht als gebucht', () async {
+    await bookOffline([add(milk, product: 1)]);
+    for (final page in ['<html>Hotel-WLAN</html>', '', '{}']) {
+      FoodStockApiClient().httpClient = _AlwaysAnswers(page);
+      await Outbox().flush();
+      expect(Outbox().waiting.single.rejected, isFalse, reason: page);
+    }
+  });
+
+  for (final status in [422, 500]) {
+    test('sofort mit $status beantwortet: Fehler an die Seite, nichts in der Warteschlange', () async {
+      backend.answers['/inventory'] = (status, {'detail': 'geht nicht'});
+      await expectLater(Outbox().book(add(milk, product: 1)),
+          throwsA(isA<FoodStockApiException>().having((e) => e.message, 'Grund', 'geht nicht')));
+      expect(await stored(), isEmpty);
+      expect(Outbox().waiting, isEmpty);
+    });
+  }
+
+  test('nur was gespeichert ist, gilt als eingereiht', () async {
+    SharedPreferencesStorePlatform.instance = FullStorage();
+    await restart();
+    backend.offline = true;
+    final b = add(milk, product: 1);
+    for (final reachable in [true, false]) {
+      FoodStockApiClient().reachable = reachable;
+      await expectLater(Outbox().book(b), throwsA(isA<FoodStockApiException>().having((e) => e.isOffline, '0', isTrue)));
+      expect(Outbox().waiting, isEmpty);
+    }
+    // Mit Verbindung stört der volle Speicher nicht.
+    backend.offline = false;
+    FoodStockApiClient().reachable = true;
+    expect(await Outbox().book(b), BookingResult.sent);
+    expect(stock(1), 1);
+  });
+
+  test('beschädigte Warteschlange wird aufgehoben und blockiert nicht', () async {
+    SharedPreferences.setMockInitialValues({'outbox': '[{"kaputt":'});
+    await restart();
+    expect(await Outbox().book(add(milk, product: 1)), BookingResult.sent);
+    expect((await SharedPreferences.getInstance()).getString('outbox_beschaedigt'), '[{"kaputt":');
+  });
+
+  group('Zwischenspeicher', () {
+    test('kennt Produkte und Bestand ohne Verbindung und rechnet Bestätigtes ein', () async {
+      backend
+        ..stockUp(1, 2, '2031-05-01')
+        ..stockUp(1, 1, null);
+      await OfflineCache.refresh();
+      expect(await Outbox().book(take(milk, product: 1)), BookingResult.sent);
+      expect(await Outbox().book(add(milk, product: 1, until: DateTime(2031, 4, 1))), BookingResult.sent);
+      expect(await Outbox().book(add(tea, name: 'Tee', quantity: 4)), BookingResult.sent);
+      backend.offline = true;
+      final (product, entries, _) = (await OfflineCache.find(milk))!;
+      expect(product.name, 'Milch');
+      expect(entries.map((e) => (e.quantity, e.expirationDate)),
+          [(1, DateTime(2031, 4, 1)), (1, DateTime(2031, 5, 1)), (1, null)]);
+      // Genau das steht auch auf dem Server.
+      backend.offline = false;
+      final (fresh, known) = (await InventoryService().getInventoryForProduct(1), await OfflineCache.find(tea));
+      expect(fresh.map((e) => (e.quantity, e.expirationDate)), entries.map((e) => (e.quantity, e.expirationDate)));
+      expect((known!.$1.id, known.$2.single.quantity), (3, 4));
+      expect(await OfflineCache.find('12345678'), isNull);
+    });
+
+    test('gilt nur für den Server, von dem er stammt', () async {
+      await OfflineCache.refresh();
+      expect((await OfflineCache.readLocations())!.map((l) => l.name), ['Keller', 'Kühlschrank']);
+      await ApiConfig.setBaseUrl('http://woanders:8002');
+      expect(await OfflineCache.find(milk), isNull);
+      expect(await OfflineCache.readLocations(), isNull);
+    });
+
+    test('wartende Buchungen ändern den angezeigten Bestand, abgelehnte nicht', () async {
+      backend
+        ..stockUp(1, 2, '2031-05-01')
+        ..stockUp(2, 5, '2031-06-01');
+      final server = await InventoryService().getInventory();
+      final rejected = take(rice, product: 2)..rejected = true;
+      final shown = stockAfter(server, [
+        opened(milk, product: 1, until: DateTime(2031, 1, 1)),
+        take(milk, product: 1),
+        rejected,
+        opened(rice, product: 2, until: DateTime(2031, 5, 30))..taken = true,
+      ]);
+      expect(shown.map((e) => (e.productId, e.quantity, e.expirationDate)),
+          [(1, 1, DateTime(2031, 5, 1)), (2, 1, DateTime(2031, 5, 30)), (2, 5, DateTime(2031, 6, 1))]);
+    });
+  });
+}
+
+class _AlwaysAnswers extends http.BaseClient {
+  _AlwaysAnswers(this.body);
+  final String body;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(Stream.value(utf8.encode(body)), 200);
+}

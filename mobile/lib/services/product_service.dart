@@ -3,6 +3,7 @@ import '../models/brand.dart';
 import '../models/product.dart';
 import '../models/scan_result.dart';
 import 'foodstock_api_client.dart';
+import 'offline_cache.dart';
 
 /// Angaben aus Open Food Facts, passend gekürzt. Fehlendes ist null.
 typedef PublicProductData = ({String? name, String? manufacturer, String? category});
@@ -11,7 +12,7 @@ class ProductService {
   final FoodStockApiClient _api = FoodStockApiClient();
 
   Future<List<Product>> getProducts() async {
-    final list = await _api.getJson('/products') as List<dynamic>;
+    final list = await OfflineCache.fetch(OfflineCache.products);
     return list.map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
   }
 

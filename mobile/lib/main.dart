@@ -6,6 +6,8 @@ import 'core/app_theme.dart';
 import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'services/foodstock_api_client.dart';
+import 'services/offline_cache.dart';
+import 'services/outbox.dart';
 import 'ui/expiring_list.dart';
 import 'ui/home_page.dart';
 import 'ui/inventory_list.dart';
@@ -113,7 +115,7 @@ class _AuthGateState extends State<AuthGate> {
     return LoginPage(
       auth: _auth,
       initial: session,
-      onLoggedIn: () => setState(() => _session = const SessionCheck(SessionState.valid)),
+      onEnter: () => setState(() => _session = const SessionCheck(SessionState.valid)),
     );
   }
 }
@@ -127,6 +129,27 @@ class MainNavigation extends StatefulWidget {
 
 class _MainNavigationState extends State<MainNavigation> {
   int _index = 0;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _sync);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// Beim Start und bei jeder Rückkehr: senden, was wartet, und den Stand für
+  /// die Zeit ohne Verbindung auffrischen.
+  Future<void> _sync() async {
+    await Outbox().flush();
+    await OfflineCache.refresh();
+  }
 
   static const _tabs = [
     (Icons.home_outlined, 'Start'),

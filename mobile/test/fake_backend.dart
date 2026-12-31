@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -9,7 +11,9 @@ class FakeBackend {
   FakeBackend() {
     FoodStockApiClient()
       ..httpClient = MockClient(_handle)
+      ..reachable = true
       ..clearAccessToken();
+    Outbox.restart();
   }
 
   final requests = <http.Request>[];
@@ -40,6 +44,13 @@ class FakeBackend {
   String? failFor;
   int meStatus = 200;
 
+  /// Feste Antwort für einen Pfad, z. B. eine Ablehnung.
+  final answers = <String, (int, Object)>{};
+
+  /// Solange gesetzt, bleiben Buchungen beim Server hängen.
+  Completer<void>? hold;
+  int _writing = 0, maxWriting = 0;
+
   Map<String, dynamic> addProduct(String barcode, String name, {int? location, String? brand}) {
     final p = {
       'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
@@ -65,6 +76,17 @@ class FakeBackend {
 
   Future<http.Response> _handle(http.Request r) async {
     requests.add(r);
+    if (r.method == 'GET') return _respond(r);
+    if (++_writing > maxWriting) maxWriting = _writing;
+    try {
+      await hold?.future;
+      return await _respond(r);
+    } finally {
+      _writing--;
+    }
+  }
+
+  Future<http.Response> _respond(http.Request r) async {
     if (offline) throw http.ClientException('offline');
     final path = r.url.path;
     if (failFor == path) {
@@ -90,6 +112,7 @@ class FakeBackend {
           ? (200, {'id': 1, 'username': 'test', 'role': 'admin', 'active': true, 'created_at': '2026-01-01T00:00:00'})
           : (meStatus, {'detail': 'Fehler'});
     }
+    if (answers[path] case final fixed?) return fixed;
     if (meStatus == 401) return (401, {'detail': 'Ungültiges oder abgelaufenes Token'});
     if (path == '/dashboard') {
       return (200, {
@@ -130,7 +153,9 @@ class FakeBackend {
         return (200, active);
       }
       final b = body();
-      if (!_applied.add(b['client_operation_id'] as String)) return (201, {'status': 'already_applied'});
+      if (_applied.contains(b['client_operation_id'])) return (201, {'status': 'already_applied'});
+      if (!products.any((p) => p['id'] == b['product_id'])) return (404, {'detail': 'Produkt nicht gefunden'});
+      _applied.add(b['client_operation_id'] as String);
       stockUp(b['product_id'] as int, b['quantity'] as int, b['expiration_date'] as String?,
           location: b['storage_location_id'] as int?);
       return (201, {'status': 'created'});
