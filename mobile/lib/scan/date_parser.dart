@@ -4,6 +4,13 @@ import 'package:clock/clock.dart';
 
 import 'text_layout.dart' show cutMark;
 
+/// Ob ein gelesenes Datum auch das Herstelldatum sein könnte, während das MHD
+/// noch nicht im Bild ist. [no]: Es liegt in der Zukunft, oder „MHD“ steht direkt
+/// davor. [unlikely]: Es ist erreicht oder vorbei, „MHD“ steht in der Zeile
+/// darüber. [likely]: Es ist erreicht oder vorbei, und ein Schlüsselwort fehlt,
+/// oder am Bildrand ist zu sehen, dass noch ein Datum folgt.
+enum MaybeMade { no, unlikely, likely }
+
 /// Ein aus OCR-Text gelesenes Mindesthaltbarkeitsdatum.
 class DateReading {
   final DateTime date;
@@ -14,7 +21,9 @@ class DateReading {
   /// Verlässlichkeit von 1 (mehrdeutig) bis 3 (Schlüsselwort oder volles Jahr).
   final int confidence;
 
-  const DateReading(this.date, {this.monthOnly = false, required this.confidence});
+  final MaybeMade maybeMade;
+
+  const DateReading(this.date, {this.monthOnly = false, required this.confidence, this.maybeMade = MaybeMade.no});
 
   @override
   bool operator ==(Object other) => other is DateReading && other.date == date && other.monthOnly == monthOnly;
@@ -41,6 +50,8 @@ const _bestBefore = 2, _until = 1, _produced = -1, _otherDate = -2;
 const _bestBeforeWords =
     r'MHD|HALTB(?:AR)?|VERBR(?:AUCH(?!ER)|\b|(?=DAT))|MINDESTH\b|HOUDB(?:AAR)?|VERFALL|ABLAUFDAT(?:UM)?|BEST(?!E|\.|AND|IMM)|'
     r'BBE?\b|BBD|EXP(?![EOR])|USE BY|\bE:';
+// „edatum“ ist ein abgeschnittenes „Legedatum“, „sdatum“ könnte alles sein.
+const _wordEnd = '[A-ZÄÖÜ]?[A-RT-ZÄÖÜ]';
 final _labelWords = {
   // „Siehe Deckel“ heißt: Das Datum steht woanders. „3 Tage haltbar“ ist keins.
   RegExp('(?<!\\d\\s*TAGE?\\s+)(?:$_bestBeforeWords)(?![^\\d#]*\\b(?:SIEHE|SEE)\\b)'): _bestBefore,
@@ -54,7 +65,7 @@ final _labelWords = {
       r'(?:\bHERST(?:ELL(?:UNGS?)?)?|\bPROD(?:U[KC]TIONS?)?|VERPACKUNGS|\bVERP|ABPACK|ABF.LL)'
       r'[\s.\-]*(?:DAT(?:UM|E)\b|[:\d#]|$)|'
       // Röstdatum, Legedatum, Pack.Dat. und alle anderen außer dem Haltbarkeitsdatum
-      '(?<![A-ZÄÖÜ.\\-])(?!\\S*(?:$_bestBeforeWords|KEITS)|ENDDAT)[A-ZÄÖÜ]{3,}[.\\-]*DAT(?:UM)?\\b|'
+      '(?<![A-ZÄÖÜ.\\-])(?!\\S*(?:$_bestBeforeWords|KEITS)|ENDDAT)(?:[A-ZÄÖÜ]{3,}|$_wordEnd)[.\\-]*DAT(?:UM)?\\b|'
       r'\b(?:EINSENDE|TEILNAHME|AKTIONS|ANNAHME)SCHLUSS|\bPACK(?:ING)? DATE|\bMF[GD]\b(?!\.? BY)|\bPKD\b'): _produced,
   RegExp(r'AKTION|ANGEBOT|COUPON|EINL.S|EINSENDE|G.LTIG|GEWINN|GUTSCHEIN|RABATT|TEILNAHME|ZEITRAUM|\bERNTE|\bREZEPT|'
       // „Code eingeben bis“, aber nicht „Lot Code 1234“
@@ -148,15 +159,17 @@ const _oneOfPair = r'(?:\d{1,2}([.,/\-])\d{1,2}\#(?:20\d{2}|(?!20)\d{2})|\d{2}[.
 final _pair = RegExp('$_start(${_oneOfPair.replaceFirst('#', '2')})\\s*([/&+|\\-–])\\s*'
     '(${_oneOfPair.replaceFirst('#', '5')})$_end$_noPrice');
 // Hinter einem alten Datum geht es weiter, vielleicht mit dem MHD.
-final _moreBehind = RegExp('$cutMark|[/&+|\\-–]\\s*(?:\$|\\d)|(?<!\\d)20\\d{2}(?!\\d)|(?:$_bestBeforeWords)\\D*\\d|'
+final _moreBehind = RegExp('[/&+|\\-–]\\s*(?:\$|\\d)|(?<!\\d)20\\d{2}(?!\\d)|(?:$_bestBeforeWords)\\D*[\\d$cutMark]|'
     '${_maybeDate.pattern}');
-// Abgeschnittener Fließtext, in dem kein Datum fehlt. Bei „MHD …“ und „… erpackt“
-// fehlt vielleicht eins.
-final _onlyTextCut = RegExp('^\\s*(?:$cutMark\\s*)?(?!.*(?:$_bestBeforeWords|\\bBIS\\b|MINDEST|\\bAM\\b).*$cutMark)'
-    '(?!.*(?:LLT|CKT)\\b)'
-    '[^\\d#$cutMark]*[A-ZÄÖÜ]{3,}[^\\d#$cutMark]*(?:$cutMark\\s*)?\$');
+// „04.01. …“: Am Bildrand steht noch ein Datum. „… ROD/EXP: 19.08.26“ und
+// „… EXP: 19.08.26“: Vielleicht folgen zwei.
+final _cutDate = RegExp('\\d{1,2}[./\\-]\\s*(?:\\d{1,2}[./\\-]\\s*)?$cutMark');
+final _cutPair = RegExp('$cutMark\\s*(?:[A-ZÄÖÜ.]*\\s*[/&+]|EXP)');
+// Ein Stück Datum hinter „MHD“ und eine Zeile darunter ganz ohne Buchstaben
+final _pieceBehind = RegExp('\\d\\s?[./\\-]|$cutMark');
+final _pieceBelow = RegExp('^(?=.*[\\d$cutMark])[^A-ZÄÖÜ]*\$');
 // „Verpackt am“ oder „PROD/EXP“, ohne dass gleich ein Datum folgt
-final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)\\s*:|DAT(?:UM|E)?\\b)[\\s.:]*'
+final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)\\s*:)[\\s.:]*'
     '(?:\$|$cutMark|[/&+\\-–]\\s*[^\\s\\d#])');
 
 /// Sucht im OCR-Text das wahrscheinlichste Mindesthaltbarkeitsdatum.
@@ -166,8 +179,8 @@ final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)
 /// könnte, werden deshalb verworfen. Stehen mehrere Daten im Bild, zählt zuerst
 /// ein Schlüsselwort wie „MHD“, dann die Eindeutigkeit des Formats, dann das spätere
 /// Datum. Bleibt offen, welches das Herstelldatum ist, gibt es kein Ergebnis.
-/// Abgelaufene Daten werden als solche zurückgegeben, nie umgedeutet. Solange am
-/// Bildrand noch das MHD fehlen könnte, zählen sie nicht.
+/// Abgelaufene Daten werden als solche zurückgegeben, nie umgedeutet. Ob es auch
+/// das Herstelldatum sein könnte, sagt [DateReading.maybeMade].
 DateReading? parseBestBefore(String text, {DateTime? now}) {
   final time = now ?? DateTime.now(), today = DateTime(time.year, time.month, time.day);
   final readable = [
@@ -175,18 +188,20 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       if (line.trim().isNotEmpty) _fixDigits(line.replaceAllMapped(_gluedLetter, (m) => '${m[1]} ')),
   ];
   final lines = readable.map(_hideOthers).toList();
-  final cutOff = lines.any((line) => line.contains(cutMark) && !_onlyTextCut.hasMatch(line));
   final maybeLot = readable.any(_dateAsLot.hasMatch), yearAlone = lines.any(_yearAlone.hasMatch);
+  final cutDate = lines.any(_cutDate.hasMatch);
   final dayNearby = lines.any(_loneDayWithSign.hasMatch);
   final candidates = <_Candidate>[];
   DateReading? digitsOnly;
   // Schlüsselwörter, deren Datum noch fehlt. Oft steht „MHD:“ in der Zeile darüber,
   // bei zwei Spalten auch „Hergestellt am“ und „Haltbar bis“ hintereinander.
   final open = <int>[];
+  var openCut = false; // Hinter dem Schlüsselwort darüber fehlt am Bildrand etwas.
   final columns = <_Candidate>[]; // Daten, deren Spalte noch nicht feststeht
   var unsure = false; // Am MHD steht etwas, das nicht sicher zu lesen ist.
   _Candidate? below; // zuletzt gelesenes Datum unter einem Schlüsselwort
-  var keyword = false; // Irgendwo steht „MHD“ oder Ähnliches.
+  var waiting = false, missed = false; // Hinter oder unter „MHD“ steht nur ein Stück Datum.
+  var madeAlone = lines.any(_madeAlone.hasMatch); // „Verpackt am“ ohne Datum in der Zeile
   var count = 0; // ganz gelesene Daten, auch Herstelldaten
   var dateAtEnd = false; // Die Zeile davor endet mit einem ganzen Datum.
 
@@ -196,6 +211,7 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
     if (labels.firstOrNull?.kind == _until && open.lastOrNull == _bestBefore) {
       labels[0] = (at: labels[0].at, kind: open.removeLast());
     }
+    madeAlone |= labels.any((l) => l.kind == _produced && !line.contains(RegExp(r'[\d#]'), l.at));
     final pair = _readPair(line, labels, open, today);
     final found = switch (pair) {
       != null => [pair.found],
@@ -239,18 +255,22 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       // Bei „4.02.“ kann die OCR eine Ziffer übersehen haben. Das zeigt erst der
       // Vergleich mehrerer Bilder, auch mit Schlüsselwort.
       final reading = f.reading, sure = label == _bestBefore && (reading.monthOnly || !f.short);
-      // Ein altes Datum neben etwas, das ein neueres sein könnte, oder am Bildrand
-      // ist noch etwas abgeschnitten. Hinter dem eigenen „MHD“ stört nur, was folgt.
-      final made = _maybeMade(reading, today);
-      if (made &&
-          (_moreBehind.hasMatch(f.rest.substring(f.at)) ||
-              (own == null || label == 0) && cutOff ||
-              label == 0 && _maybeDate.hasMatch(f.rest))) {
+      // Ein altes Datum neben etwas, das ein neueres sein könnte
+      final made = _reached(reading, today), behind = f.rest.substring(f.at);
+      if (made && (_moreBehind.hasMatch(behind) || label == 0 && _maybeDate.hasMatch(f.rest))) {
         unsure |= label == _bestBefore;
         continue;
       }
+      final maybeMade = switch (label) {
+        _ when !made => MaybeMade.no,
+        _ when label == 0 || cutDate => MaybeMade.likely,
+        _ when own != null && !_cutPair.hasMatch(line.substring(0, f.at)) =>
+          behind.contains(cutMark) ? MaybeMade.unlikely : MaybeMade.no,
+        _ => fromAbove && !openCut || pair != null ? MaybeMade.unlikely : MaybeMade.likely,
+      };
       final candidate = (
-        reading: DateReading(reading.date, monthOnly: reading.monthOnly, confidence: sure ? 3 : reading.confidence),
+        reading: DateReading(reading.date,
+            monthOnly: reading.monthOnly, confidence: sure ? 3 : reading.confidence, maybeMade: maybeMade),
         label: label,
         rank: _recent(reading.date, today) ? f.rank : 0,
         beside: own != null,
@@ -265,14 +285,13 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       // Herstelldatum. Oder darunter „10.31“ und „12.05.27“: Das erste ist eine Uhrzeit.
       if (below != null && labels.isEmpty &&
           (reading.date.isAfter(below.reading.date)
-              ? f.rank >= below.rank || _maybeMade(below.reading, today)
+              ? f.rank >= below.rank || _reached(below.reading, today)
               : !made && (f.rank > below.rank || f.rank == 1))) {
         unsure = true;
         candidates.remove(below);
       }
     }
     below = first;
-    keyword |= labels.any((l) => l.kind == _bestBefore);
 
     final last = labels.where((l) => l.kind == _bestBefore).lastOrNull;
     // Hinter „MHD“ steht etwas, das ein Datum sein könnte.
@@ -286,6 +305,10 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       digitsOnly ??= _readCompact(line, today);
     }
 
+    waiting = found.isEmpty && (waiting || last != null);
+    missed |= waiting &&
+        (last != null ? _pieceBehind.hasMatch(line.substring(last.at)) : _pieceBelow.hasMatch(line));
+
     if (used > 0) open.removeRange(0, math.min(used, open.length));
     if (open.isEmpty) {
       candidates.addAll(columns);
@@ -296,6 +319,7 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
         open.clear();
         columns.clear();
       }
+      if (labels.isNotEmpty) openCut = line.contains(cutMark, labels.last.at);
       for (final label in labels) {
         if (!unread && label.kind != _otherDate && label.kind.sign != open.lastOrNull?.sign) open.add(label.kind);
       }
@@ -307,14 +331,12 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
   if (candidates.isEmpty) return digitsOnly ?? (unsure ? null : _readGaps(lines, today));
   final best = _choose(candidates, today);
   if (best == null) return null;
-  final made = _maybeMade(best, today);
+  final made = _reached(best, today);
   // „Verpackt am / Haltbar bis“, aber nur ein Datum, und das ist schon vorbei.
   // Oder das MHD ist nicht zu lesen, und das alte Datum steht ohne Schlüsselwort.
-  if (made && (count == 1 && lines.any(_madeAlone.hasMatch) || keyword && candidates.every((c) => c.label == 0))) {
-    return null;
-  }
+  if (made && (count == 1 && madeAlone || missed && candidates.every((c) => c.label == 0))) return null;
   // „MHD/L 19.08.26“ und in einer anderen Zeile „12.03.2027“
-  final other = others.any((c) => (made || c.rank > 1) && c.reading.date != best.date && !_maybeMade(c.reading, today));
+  final other = others.any((c) => (made || c.rank > 1) && c.reading.date != best.date && !_reached(c.reading, today));
   return (made || maybeLot) && other ? null : best;
 }
 
@@ -329,14 +351,14 @@ DateReading? _choose(List<_Candidate> candidates, DateTime today) {
   // Mehrere Zahlen wie „05.27“ und „12.30“: Eine davon ist eine Uhrzeit oder ein Preis.
   if (best.rank == 1 && top.any((c) => c.reading.date != latest.reading.date)) return null;
   if (best.reading.date == latest.reading.date) return best.reading;
-  if (!_maybeMade(best.reading, today)) return best.reading;
+  if (!_reached(best.reading, today)) return best.reading;
   // „05.07.26“ und „10/2027“: Das ältere ist das Herstelldatum, auch wenn sein
   // Format eindeutiger ist. „10.27“ könnte dagegen auch ein Preis sein.
   return latest.beside || latest.rank > 1 ? latest.reading : null;
 }
 
-/// Ob [reading] auch das Herstelldatum sein kann, also nicht in der Zukunft liegt.
-bool _maybeMade(DateReading reading, DateTime today) {
+/// Ob [reading] erreicht oder vorbei ist. Dann könnte es auch das Herstelldatum sein.
+bool _reached(DateReading reading, DateTime today) {
   final date = reading.date;
   return !(reading.monthOnly ? DateTime(date.year, date.month) : date).isAfter(today);
 }
@@ -352,8 +374,8 @@ bool _maybeMade(DateReading reading, DateTime today) {
   _Found? read(String date) => _readLine(date, const [], const [_bestBefore], today, labelAbove: true).firstOrNull;
   final first = read(m[1]!), second = read(m[4]!);
   if (first == null || second == null) return null;
-  final firstMade = _maybeMade(first.reading, today);
-  if (firstMade == _maybeMade(second.reading, today)) return null;
+  final firstMade = _reached(first.reading, today);
+  if (firstMade == _reached(second.reading, today)) return null;
   final kinds = {...open, ...labels.map((l) => l.kind)};
   final rest = line.replaceRange(m.start, m.end, '#' * m[0]!.length);
   final alone = !RegExp(r'[^\s#]').hasMatch(rest);
@@ -548,9 +570,10 @@ DateReading? _readCompact(String line, DateTime today) {
     final reversed = m[3]!.length == 2 ? _date(_year(m[1]!), _int(m, 2), _int(m, 3)) : null;
     if (date == null || !_plausible(date, today)) continue;
     if (reversed != null && reversed != date && _plausible(reversed, today)) continue;
-    final reading = DateReading(date, confidence: 2);
+    final made = !date.isAfter(today);
     // „PROD/EXP 190826 / 190827“
-    return _maybeMade(reading, today) && line.contains(RegExp('[\\d$cutMark]'), m.end) ? null : reading;
+    if (made && line.contains(RegExp('[\\d$cutMark]'), m.end)) return null;
+    return DateReading(date, confidence: 2, maybeMade: made ? MaybeMade.unlikely : MaybeMade.no);
   }
   return null;
 }
@@ -562,7 +585,7 @@ DateReading? _readGaps(List<String> lines, DateTime today) {
     final before = text.substring(0, m.start).split('\n').last;
     final date = _date(_int(m, 4), int.parse(m[2] ?? m[3]!), _int(m, 1));
     if (_onlyLabelBefore.hasMatch(before) && date != null && _plausible(date, today)) {
-      return DateReading(date, confidence: 1);
+      return DateReading(date, confidence: 1, maybeMade: date.isAfter(today) ? MaybeMade.no : MaybeMade.likely);
     }
   }
   return null;
@@ -597,7 +620,16 @@ bool _recent(DateTime date, DateTime today) => date.isAfter(DateTime(today.year 
 /// Nur Monat und Jahr zählen erst, wenn sie [_monthOnlyFor] lang ohne Tag zu
 /// lesen waren, falls die OCR den Tag in einzelnen Bildern übersieht. Ein Tag
 /// außerhalb des Bildes ist schon durch den Schutzrahmen ausgeschlossen.
+///
+/// Was auch das Herstelldatum sein könnte, zählt erst, wenn das Bild so lange
+/// ruhig steht wie in [_hold]. Beim Schwenken kommt oft erst das Herstelldatum
+/// ins Bild und dann das MHD.
 class DateVote {
+  static const _hold = {
+    MaybeMade.no: Duration.zero,
+    MaybeMade.unlikely: Duration(milliseconds: 500),
+    MaybeMade.likely: Duration(milliseconds: 1500),
+  };
   static const _monthOnlyFor = Duration(milliseconds: 400);
   static const _maxGap = Duration(milliseconds: 500);
   static const _needed = 5;
@@ -606,21 +638,28 @@ class DateVote {
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);
 
-  DateReading? add(DateReading? reading) {
+  /// [still] ist die Zeit, seit der das Bild ruhig steht, siehe [StillWatch].
+  DateReading? add(DateReading? reading, {Duration still = const Duration(days: 1)}) {
     _recent.add(reading);
     if (_recent.length > _window) _recent.removeAt(0);
     if (reading == null) return null;
     final now = clock.now();
-    if (reading != _pending || now.difference(_lastSeen) > _maxGap) {
+    final hold = _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
+    // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
+    if (reading != _pending || gap > _maxGap && (hold == Duration.zero || still < gap)) {
       _pending = reading;
       _since = now;
     }
     _lastSeen = now;
-    if (reading.monthOnly && now.difference(_since) < _monthOnlyFor) return null;
+    final seen = now.difference(_since);
+    if (reading.monthOnly && seen < _monthOnlyFor || seen < hold || still < hold) return null;
     final same = _recent.where((r) => r == reading).cast<DateReading>();
     final weight = same.fold(0, (sum, r) => sum + r.confidence);
     return same.length >= 2 && weight >= _needed ? reading : null;
   }
+
+  /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
+  bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGap;
 
   void reset() {
     _recent.clear();

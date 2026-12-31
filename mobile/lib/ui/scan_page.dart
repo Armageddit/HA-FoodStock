@@ -14,6 +14,7 @@ import '../models/pending_booking.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
 import '../scan/barcode_vote.dart';
+import '../scan/date_parser.dart' show MaybeMade;
 import '../scan/fefo.dart';
 import '../scan/scan_engine.dart';
 import '../services/api_config.dart';
@@ -881,6 +882,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 DateHint.none => 'MHD mittig in den Rahmen halten',
                 DateHint.nearEdge => 'Datum weiter in die Mitte halten',
                 DateHint.sideways => 'Packung oder Handy drehen',
+                DateHint.holdStill => 'Ruhig halten',
               },
               windowHeight: 96,
             ),
@@ -973,6 +975,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               if (daysUntil(reading.date) <= 0)
                 Text(expiryText(reading.date),
                     textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
+              if (reading.maybeMade == MaybeMade.likely)
+                const Text(
+                  'Ist das vielleicht das Herstelldatum? Dann bitte das MHD neu aufnehmen.',
+                  textAlign: TextAlign.center,
+                ),
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: () => _acceptDate(reading.date),

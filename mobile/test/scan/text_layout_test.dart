@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
+import 'package:foodstockmobile/scan/still_watch.dart';
 import 'package:foodstockmobile/scan/text_layout.dart';
 
 void main() {
@@ -181,6 +182,7 @@ void main() {
     ('Verpackt am 31.12.26\nMHD 04.01.27', DateTime(2027, 1, 4)),
     ('PROD 12/2026\nEXP 12/2027', DateTime(2027, 12, 31)),
     ('PROD/EXP: 19.08.26 / 19.08.27', DateTime(2027, 8, 19)),
+    ('12.10.26 12.10.27', DateTime(2027, 10, 12)),
     ('Haltbar bis\n12.10.26\ntrocken lagern', DateTime(2026, 10, 12)),
   ]) {
     for (final (name, dx, dy) in [('von links', 3.0, 0.0), ('von rechts', -3.0, 0.0), ('von oben', 0.0, 3.0), ('von unten', 0.0, -3.0)]) {
@@ -188,7 +190,7 @@ void main() {
         const w = 14.0, h = 24.0;
         final rows = print.split('\n');
         final width = rows.map((row) => row.length).reduce(math.max) * w;
-        final vote = DateVote();
+        final vote = DateVote(), watch = StillWatch();
         DateReading? result;
         var time = now;
         for (var step = -200; step <= 200 && result == null; step++) {
@@ -211,7 +213,13 @@ void main() {
             if (words.isNotEmpty) lines.add(words);
           }
           time = time.add(const Duration(milliseconds: 45));
-          withClock(Clock.fixed(time), () => result = vote.add(parseBestBefore(joinWords(lines, image), now: now)));
+          final spots = [
+            for (final line in lines)
+              for (final e in line) (text: e.text, at: e.box.center / image.longestSide),
+          ];
+          withClock(Clock.fixed(time), () {
+            result = vote.add(parseBestBefore(joinWords(lines, image), now: now), still: watch.add(spots));
+          });
         }
         expect(result?.date, expected);
       });

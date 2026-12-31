@@ -9,13 +9,15 @@ import 'date_parser.dart';
 import 'frame_recognizer.dart';
 import 'plugin_camera_driver.dart';
 import 'scan_camera.dart';
+import 'still_watch.dart';
 import 'text_layout.dart' show cutMark, sidewaysMark;
 
 enum ScanTarget { none, barcode, date }
 
-/// Warum gerade kein Datum zu lesen ist: Am Bildrand könnte etwas fehlen, oder
-/// die Schrift läuft hochkant und passt nicht in den Rahmen.
-enum DateHint { none, nearEdge, sideways }
+/// Warum es noch kein Ergebnis gibt: Am Bildrand könnte etwas fehlen, die Schrift
+/// läuft hochkant und passt nicht in den Rahmen, oder ein altes Datum ist
+/// gelesen und zählt erst, wenn das Bild ruhig steht.
+enum DateHint { none, nearEdge, sideways, holdStill }
 
 /// Ergebnis einer MHD-Erfassung. [reading] ist null, wenn kein Datum lesbar war.
 class DateCapture {
@@ -60,11 +62,13 @@ class ScanEngine {
     _round++;
     _barcodeVote.reset();
     _vote.reset();
+    _still.reset();
     rawText.value = '';
     dateHint.value = DateHint.none;
   }
 
   final _vote = DateVote();
+  final _still = StillWatch();
   final _barcodeVote = BarcodeVote();
   bool _busy = false;
   int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
@@ -93,18 +97,21 @@ class ScanEngine {
       target = ScanTarget.none;
       decided.length == 1 ? onBarcode?.call(decided.single.value) : onBarcodeChoice?.call(decided);
     } else {
-      final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
+      final (:text, :spots) = await _recognizer.text(cut).timeout(_recognitionTimeout);
       if (round != _round) return;
       rawText.value = text;
       final read = parseBestBefore(text);
+      final reading = _vote.add(read, still: _still.add(spots));
       if (text.isNotEmpty) {
-        dateHint.value = read != null
-            ? DateHint.none
-            : text.contains(sidewaysMark)
-                ? DateHint.sideways
-                : (text.contains(cutMark) ? DateHint.nearEdge : DateHint.none);
+        dateHint.value = switch (read?.maybeMade) {
+          MaybeMade.no => DateHint.none,
+          MaybeMade.unlikely || MaybeMade.likely => DateHint.holdStill,
+          // Ein einzelnes unlesbares Bild lässt den Hinweis nicht flackern.
+          null when _vote.waiting => dateHint.value,
+          null when text.contains(sidewaysMark) => DateHint.sideways,
+          null => text.contains(cutMark) ? DateHint.nearEdge : DateHint.none,
+        };
       }
-      final reading = _vote.add(read);
       if (reading == null) return;
       target = ScanTarget.none;
       onDate?.call(DateCapture(reading: reading, text: text, preview: cut.toPng()));
@@ -112,7 +119,7 @@ class ScanEngine {
   }
 
   /// Auslöser: wertet die nächsten Bilder sofort aus, ohne auf mehrere
-  /// übereinstimmende Lesungen zu warten.
+  /// übereinstimmende Lesungen oder ein ruhiges Bild zu warten.
   Future<DateCapture> captureDate() async {
     target = ScanTarget.none;
     final round = _round;
@@ -126,7 +133,7 @@ class ScanEngine {
         if (_nextFrame == waiting) _nextFrame = null;
       }
       final cut = frame.crop(area);
-      final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
+      final (:text, spots: _) = await _recognizer.text(cut).timeout(_recognitionTimeout);
       final reading = parseBestBefore(text);
       // Ein früheres „Monat und Jahr“ nicht durch ein leeres Bild ersetzen.
       if (i == 0 || reading != null) last = DateCapture(reading: reading, text: text, preview: cut.toPng());

@@ -6,14 +6,16 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'barcode_vote.dart';
 import 'camera_frame.dart';
 import 'ean.dart';
+import 'still_watch.dart';
 import 'text_layout.dart';
 
 /// Barcode- und Texterkennung. In Tests durch eine Attrappe ersetzt.
 abstract class FrameRecognizer {
   /// Alle gültigen Barcodes im Bild, mit ihrer Lage im aufrechten Bild.
   Future<List<BarcodeHit>> barcodes(CameraFrame frame);
-  /// Text im Bild. Angeschnittene Zahlen sind durch [cutMark] ersetzt, siehe [joinWords].
-  Future<String> text(CameraFrame frame);
+  /// Text im Bild und die Lage der Wörter. Angeschnittene Zahlen sind im Text durch
+  /// [cutMark] ersetzt, siehe [joinWords].
+  Future<({String text, List<Spot> spots})> text(CameraFrame frame);
   Future<String> textFromFile(String path);
   Future<void> close();
 }
@@ -43,14 +45,15 @@ class MlKitRecognizer implements FrameRecognizer {
   }
 
   @override
-  Future<String> text(CameraFrame frame) async {
+  Future<({String text, List<Spot> spots})> text(CameraFrame frame) async {
     final sideways = frame.rotation % 180 != 0;
     final size = Size(
       (sideways ? frame.height : frame.width).toDouble(),
       (sideways ? frame.width : frame.height).toDouble(),
     );
     final read = await _text.processImage(_input(frame));
-    return joinLines([for (final block in read.blocks) ...block.lines], size);
+    final lines = [for (final block in read.blocks) ...block.lines];
+    return (text: joinLines(lines, size), spots: spots(lines, size));
   }
 
   @override
@@ -62,6 +65,11 @@ class MlKitRecognizer implements FrameRecognizer {
     await _barcodes.close();
     await _text.close();
   }
+
+  static List<Spot> spots(List<TextLine> lines, Size image) => [
+        for (final line in lines)
+          for (final e in line.elements) (text: e.text, at: e.boundingBox.center / image.longestSide),
+      ];
 
   /// Text und Lage der erkannten Zeilen, wie [joinWords] sie braucht.
   static String joinLines(List<TextLine> lines, Size image) {
