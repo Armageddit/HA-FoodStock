@@ -106,6 +106,8 @@ class ScanEngine {
         dateHint.value = switch (read?.maybeMade) {
           MaybeMade.no => DateHint.none,
           MaybeMade.unlikely || MaybeMade.likely => DateHint.holdStill,
+          // Ein einzelnes unlesbares Bild lässt den Hinweis nicht flackern.
+          null when _vote.waiting => dateHint.value,
           null when text.contains(sidewaysMark) => DateHint.sideways,
           null => text.contains(cutMark) ? DateHint.nearEdge : DateHint.none,
         };

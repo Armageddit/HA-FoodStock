@@ -7,7 +7,8 @@ import 'text_layout.dart' show cutMark;
 /// Ob ein gelesenes Datum auch das Herstelldatum sein könnte, während das MHD
 /// noch nicht im Bild ist. [no]: Es liegt in der Zukunft, oder „MHD“ steht direkt
 /// davor. [unlikely]: Es ist erreicht oder vorbei, „MHD“ steht in der Zeile
-/// darüber. [likely]: Es ist erreicht oder vorbei, und ein Schlüsselwort fehlt.
+/// darüber. [likely]: Es ist erreicht oder vorbei, und ein Schlüsselwort fehlt,
+/// oder am Bildrand ist zu sehen, dass noch ein Datum folgt.
 enum MaybeMade { no, unlikely, likely }
 
 /// Ein aus OCR-Text gelesenes Mindesthaltbarkeitsdatum.
@@ -158,8 +159,12 @@ const _oneOfPair = r'(?:\d{1,2}([.,/\-])\d{1,2}\#(?:20\d{2}|(?!20)\d{2})|\d{2}[.
 final _pair = RegExp('$_start(${_oneOfPair.replaceFirst('#', '2')})\\s*([/&+|\\-–])\\s*'
     '(${_oneOfPair.replaceFirst('#', '5')})$_end$_noPrice');
 // Hinter einem alten Datum geht es weiter, vielleicht mit dem MHD.
-final _moreBehind = RegExp('[/&+|\\-–]\\s*(?:\$|\\d)|(?<!\\d)20\\d{2}(?!\\d)|(?:$_bestBeforeWords)\\D*\\d|'
+final _moreBehind = RegExp('[/&+|\\-–]\\s*(?:\$|\\d)|(?<!\\d)20\\d{2}(?!\\d)|(?:$_bestBeforeWords)\\D*[\\d$cutMark]|'
     '${_maybeDate.pattern}');
+// „04.01. …“: Am Bildrand steht noch ein Datum. „… ROD/EXP: 19.08.26“ und
+// „… EXP: 19.08.26“: Vielleicht folgen zwei.
+final _cutDate = RegExp('\\d{1,2}[./\\-]\\s*(?:\\d{1,2}[./\\-]\\s*)?$cutMark');
+final _cutPair = RegExp('$cutMark\\s*(?:[A-ZÄÖÜ.]*\\s*[/&+]|EXP)');
 // „Verpackt am“ oder „PROD/EXP“, ohne dass gleich ein Datum folgt
 final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)\\s*:)[\\s.:]*'
     '(?:\$|$cutMark|[/&+\\-–]\\s*[^\\s\\d#])');
@@ -181,12 +186,14 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
   ];
   final lines = readable.map(_hideOthers).toList();
   final maybeLot = readable.any(_dateAsLot.hasMatch), yearAlone = lines.any(_yearAlone.hasMatch);
+  final cutDate = lines.any(_cutDate.hasMatch);
   final dayNearby = lines.any(_loneDayWithSign.hasMatch);
   final candidates = <_Candidate>[];
   DateReading? digitsOnly;
   // Schlüsselwörter, deren Datum noch fehlt. Oft steht „MHD:“ in der Zeile darüber,
   // bei zwei Spalten auch „Hergestellt am“ und „Haltbar bis“ hintereinander.
   final open = <int>[];
+  var openCut = false; // Hinter dem Schlüsselwort darüber fehlt am Bildrand etwas.
   final columns = <_Candidate>[]; // Daten, deren Spalte noch nicht feststeht
   var unsure = false; // Am MHD steht etwas, das nicht sicher zu lesen ist.
   _Candidate? below; // zuletzt gelesenes Datum unter einem Schlüsselwort
@@ -253,8 +260,10 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       }
       final maybeMade = switch (label) {
         _ when !made => MaybeMade.no,
-        0 => MaybeMade.likely,
-        _ => own == null || behind.contains(cutMark) ? MaybeMade.unlikely : MaybeMade.no,
+        _ when label == 0 || cutDate => MaybeMade.likely,
+        _ when own != null && !_cutPair.hasMatch(line.substring(0, f.at)) =>
+          behind.contains(cutMark) ? MaybeMade.unlikely : MaybeMade.no,
+        _ => fromAbove && !openCut || pair != null ? MaybeMade.unlikely : MaybeMade.likely,
       };
       final candidate = (
         reading: DateReading(reading.date,
@@ -306,6 +315,7 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
         open.clear();
         columns.clear();
       }
+      if (labels.isNotEmpty) openCut = line.contains(cutMark, labels.last.at);
       for (final label in labels) {
         if (!unread && label.kind != _otherDate && label.kind.sign != open.lastOrNull?.sign) open.add(label.kind);
       }
@@ -630,17 +640,22 @@ class DateVote {
     if (_recent.length > _window) _recent.removeAt(0);
     if (reading == null) return null;
     final now = clock.now();
-    if (reading != _pending || now.difference(_lastSeen) > _maxGap) {
+    final hold = _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
+    // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
+    if (reading != _pending || gap > _maxGap && (hold == Duration.zero || still < gap)) {
       _pending = reading;
       _since = now;
     }
     _lastSeen = now;
-    final seen = now.difference(_since), hold = _hold[reading.maybeMade]!;
+    final seen = now.difference(_since);
     if (reading.monthOnly && seen < _monthOnlyFor || seen < hold || still < hold) return null;
     final same = _recent.where((r) => r == reading).cast<DateReading>();
     final weight = same.fold(0, (sum, r) => sum + r.confidence);
     return same.length >= 2 && weight >= _needed ? reading : null;
   }
+
+  /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
+  bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGap;
 
   void reset() {
     _recent.clear();

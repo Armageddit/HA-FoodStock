@@ -40,9 +40,10 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
   Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
 - Bei mehreren Daten zählt „MHD“ oder „haltbar“ mehr als ein bloßes „bis“. Bleibt offen, welches das
-  Herstelldatum ist, wird nichts erkannt. Ein Datum von heute oder früher zählt ohne „MHD“ erst, wenn
-  am Bildrand nichts Wichtiges mehr abgeschnitten ist. Echte Aufdrucke dazu stehen in
+  Herstelldatum ist, wird nichts erkannt. Echte Aufdrucke dazu stehen in
   `test/scan/date_prints_test.dart`, neue Fehlerfälle gehören dorthin.
+- Ein Datum von heute oder früher könnte das Herstelldatum sein, dessen MHD noch nicht im Bild ist
+  (`MaybeMade`). Steht „MHD“ nicht direkt davor, zählt es erst, wenn das Bild ruhig steht (`StillWatch`).
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ## Test gegen ein echtes Backend

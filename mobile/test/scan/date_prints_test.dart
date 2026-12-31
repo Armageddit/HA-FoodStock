@@ -278,6 +278,8 @@ void main() {
         // Zutaten, Nährwerte und Adresse passen selten ganz ins Bild.
         '… Zucker 28,5 %, Palmöl, Salz 1,2 …\n12.10.26\n… Brennwert 1840 kJ, 440 …',
         '… Musterstraße 12, 12345 Must…\n… 12.10.26\n… 400 g, Abtropf…',
+        // Trotz „MHD“, denn am Bildrand fehlt vielleicht noch ein Datum.
+        'MHD: …\n12.10.26', 'MHD\n12.10.26\n04. 01. …', '… EXP: 12.10.26', '… ROD/EXP: 12.10.26\n… …', '12.10.26 MHD',
       ]),
       (MaybeMade.unlikely, [
         'MHD\n12.10.26', 'MHD\n… 12.10.26', 'MHD: 12.10.26 …', '… 28,5 %, Salz …\nMindestens haltbar bis:\n12.10.26',
@@ -308,6 +310,7 @@ void main() {
     'Legedatum\n22.12.26': '-',
     'Backdatum:\n31.12.26': '-',
     '12.10.26\nMHD …': '-',
+    '… 12.10.26 MHD: …': '-',
     'PROD/EXP: 19.08.26 …': '-',
     'PROD/EXP: 19.08.26': '-',
     'PROD/EXP: 19.08.26 /\n19. 08.\n27': '-',

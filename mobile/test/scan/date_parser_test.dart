@@ -261,6 +261,8 @@ void main() {
     expect(firstAt(old(MaybeMade.likely), stillFrom: 2000), 3500);
     expect(firstAt(old(MaybeMade.likely), stillFrom: 5000), isNull, reason: 'Das Bild bewegt sich noch.');
     expect(firstAt(old(MaybeMade.likely), instead: {600: null}), 1500, reason: 'ein unlesbares Bild');
+    expect(firstAt(old(MaybeMade.likely), instead: {for (var ms = 300; ms < 1200; ms += 100) ms: null}), 1500,
+        reason: 'länger unlesbar, aber das Bild steht ruhig');
     expect(firstAt(old(MaybeMade.likely), instead: {600: best}), 2200, reason: 'ein anderes Datum');
     expect(firstAt(old(MaybeMade.likely), instead: {600: best, 700: best}), 700);
   });

@@ -135,6 +135,9 @@ void main() {
     show('… Zucker 28,5 % …\n$print\n… 440 kcal …', 0.5);
     await run(t, 10);
     expect(find.text('Ruhig halten'), findsOneWidget);
+    ocr.nextText = '… Zucker 28,5 % …';
+    await run(t, 1);
+    expect(find.text('Ruhig halten'), findsOneWidget, reason: 'Der Hinweis flackert nicht.');
     expect(find.text('Datum weiter in die Mitte halten'), findsNothing);
     expect(find.text('Erkanntes Datum'), findsNothing);
     // Beim Schwenken zählt es nicht, danach schon.
