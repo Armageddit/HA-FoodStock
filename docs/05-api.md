@@ -368,11 +368,29 @@ The request specifies:
 
 -   Quantity
 -   Optional reason
+-   Optional `inventory_id`
 -   Optional `client_operation_id`
 
-The client does not select individual inventory entries.
+Without `inventory_id` the backend selects the inventory entries itself and performs FEFO consumption.
 
-The backend performs FEFO consumption.
+### Consume a specific package
+
+With `inventory_id` (the `id` from `GET /inventory`) exactly this entry is reduced:
+
+```json
+{
+  "quantity": 1,
+  "inventory_id": 17,
+  "client_operation_id": "550e8400-e29b-41d4-a716-446655440000"
+}
+```
+
+Idempotency, transaction history and shopping list work as in a normal consumption, and so does the
+response. No other entry is touched and no missing stock is created. If the entry cannot supply the
+quantity, nothing is booked:
+
+-   `404` if the entry does not exist or belongs to another product
+-   `409` if the entry is no longer active or holds less than the requested quantity
 
 ### FEFO
 

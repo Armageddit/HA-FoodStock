@@ -5,8 +5,9 @@ Uses a temporary SQLite database and never contacts Open Food Facts.
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 _tmp = tempfile.TemporaryDirectory()
 os.environ.update(
@@ -80,6 +81,58 @@ class ProductsAndShopping(unittest.TestCase):
         self.assertIsNone(self.shopping(pid))
         self.consume(pid, 1)
         self.assertEqual(self.shopping(pid), (1, "on_list"))
+
+    def packages(self, product_id, status="active"):
+        return {i["id"]: i["quantity"] for i in self.http.get("/inventory", params={"status_filter": status}).json() if i["product_id"] == product_id}
+
+    def two_packages(self, name, **fields):
+        """A product with an early and a late package, FEFO would always take the early one."""
+        pid = self.product(name, **fields)
+        ids = [self.http.post("/inventory", json={"product_id": pid, "quantity": quantity, "expiration_date": (date.today() + timedelta(days=days)).isoformat()}).json()["inventory_id"] for days, quantity in ((5, 2), (50, 3))]
+        return pid, *ids
+
+    def test_consume_takes_exactly_the_chosen_package(self):
+        pid, early, late = self.two_packages("Joghurt", minimum_stock=5)
+        answer = self.http.post(f"/products/{pid}/consume", json={"quantity": 1, "inventory_id": late, "reason": "gegessen"})
+        self.assertEqual((answer.status_code, answer.json()), (200, {"status": "consumed", "stock": 4}))
+        self.assertEqual(self.packages(pid), {early: 2, late: 2})
+        self.assertEqual(self.shopping(pid), (1, "on_list"))
+        booked = next(t["Transaction"] for t in self.http.get("/transactions").json() if t["Transaction"]["inventory_id"] == late and t["Transaction"]["event"] == "consumed")
+        self.assertEqual((booked["product_id"], booked["quantity_delta"], booked["reason"]), (pid, -1, "gegessen"))
+        self.assertEqual(self.http.post(f"/products/{pid}/consume", json={"quantity": 2, "inventory_id": late}).json()["stock"], 2)
+        self.assertEqual((self.packages(pid), self.packages(pid, "consumed")), ({early: 2}, {late: 0}))
+
+    def test_consume_without_a_package_still_takes_the_earliest(self):
+        pid, _, late = self.two_packages("Quark")
+        self.assertEqual(self.http.post(f"/products/{pid}/consume", json={"quantity": 3, "inventory_id": None}).json()["stock"], 2)
+        self.assertEqual(self.packages(pid), {late: 2})
+
+    def test_consume_of_a_package_books_all_or_nothing(self):
+        pid, early, late = self.two_packages("Butter", minimum_stock=1)
+        other, foreign, _ = self.two_packages("Käse")
+        self.assertEqual(self.http.post(f"/products/{pid}/consume", json={"quantity": 2, "inventory_id": early}).status_code, 200)
+        before = len(self.http.get("/transactions", params={"limit": 500}).json())
+        for entry, quantity, status, message in (
+            (foreign, 1, 404, "Diese Packung gehört nicht zu diesem Produkt"),
+            (999999, 1, 404, "Diese Packung gehört nicht zu diesem Produkt"),
+            (early, 1, 409, "Diese Packung ist nicht mehr im Bestand"),
+            (late, 4, 409, "In dieser Packung ist nicht genug: 3 Stück vorhanden, 4 angefordert"),
+        ):
+            answer = self.http.post(f"/products/{pid}/consume", json={"quantity": quantity, "inventory_id": entry, "client_operation_id": str(uuid4())})
+            self.assertEqual((answer.status_code, answer.json()), (status, {"detail": message}))
+        self.assertEqual((self.packages(pid), self.packages(pid, "missing")), ({late: 3}, {}))
+        self.assertEqual(sum(self.packages(other).values()), 5)
+        self.assertEqual(len(self.http.get("/transactions", params={"limit": 500}).json()), before)
+        self.assertIsNone(self.shopping(pid))
+
+    def test_repeated_consume_of_a_package_is_booked_once(self):
+        pid, early, late = self.two_packages("Sahne")
+        command = {"quantity": 2, "inventory_id": early, "client_operation_id": str(uuid4())}
+        self.assertEqual(self.http.post(f"/products/{pid}/consume", json=command).json(), {"status": "consumed", "stock": 3})
+        # The package is empty now, a retry must still be recognized instead of ending in a 409.
+        repeated = self.http.post(f"/products/{pid}/consume", json=command)
+        self.assertEqual((repeated.status_code, repeated.json()), (200, {"status": "already_applied", "stock": 3}))
+        self.assertEqual(self.packages(pid), {late: 3})
 
     def test_patch_rejects_a_barcode_of_another_product(self):
         self.product("A", barcode="11111111")
