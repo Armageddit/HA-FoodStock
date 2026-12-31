@@ -232,7 +232,10 @@ Authorization: Bearer <token>
 
 Product creation is available to authenticated users.
 
-A barcode must be unique when provided.
+A barcode must be unique when provided. An empty barcode counts as none.
+
+`minimum_stock` and `ideal_stock` can be at most 100000. Larger values stored by older versions stay
+readable. `default_storage_location_id` must be the ID of an existing storage location.
 
 ### Update product
 
@@ -648,6 +651,14 @@ The current application uses FastAPI's standard error format:
 ```json
 {
   "detail": "..."
+}
+```
+
+`detail` is always one German text that can be shown to the user, also for invalid input (`422`):
+
+```json
+{
+  "detail": "Name fehlt, Sollbestand darf höchstens 100000 sein"
 }
 ```
 

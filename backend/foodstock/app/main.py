@@ -23,10 +23,13 @@ from uuid import UUID
 import httpx
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
@@ -40,6 +43,7 @@ JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
 JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))
 LOGIN_ATTEMPTS, LOGIN_PAUSE_SECONDS = 5, 60
+MAX_STOCK_TARGET = 100_000  # Below every barcode, which can end up in the wrong field when scanning.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 EXTERNAL_IMAGE_SECONDS = 20
 IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
@@ -54,6 +58,31 @@ def db_session():
     finally: db.close()
 DB = Annotated[Session, Depends(db_session)]
 
+FIELD_NAMES = {
+    "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
+    "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
+    "product_id": "Produkt", "inventory_id": "Packung", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
+}
+PROBLEMS = {
+    "missing": "fehlt", "string_too_short": "braucht mindestens {min_length} Zeichen", "string_too_long": "darf höchstens {max_length} Zeichen haben",
+    "greater_than_equal": "muss mindestens {ge} sein", "less_than_equal": "darf höchstens {le} sein", "value_error": "{error}",
+}
+@app.exception_handler(RequestValidationError)
+async def invalid_input(_: Request, error: RequestValidationError):
+    """Answer with one readable text like all other errors, instead of FastAPI's English list."""
+    texts = [f"{FIELD_NAMES.get(e['loc'][-1], e['loc'][-1])} {PROBLEMS.get(e['type'], 'ist ungültig').format(**e.get('ctx', {}))}" for e in error.errors() if e["type"] != "json_invalid"]
+    return JSONResponse({"detail": ", ".join(texts) or "Die Anfrage ist nicht lesbar"}, 422)
+@app.exception_handler(DataError)
+async def unstorable_input(_: Request, error: DataError):
+    """The database refuses a value that passed the checks below, for example a far too large number in the address."""
+    logging.getLogger("uvicorn.error").warning("Eingabe abgelehnt: %s", type(error.orig).__name__)
+    return JSONResponse({"detail": "Die Eingabe enthält ein Zeichen oder eine Zahl, die sich nicht speichern lässt"}, 422)
+
+def without_nul(text: str) -> str:
+    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")  # PostgreSQL cannot store it.
+    return text
+Text = Annotated[str, AfterValidator(without_nul)]
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=12, max_length=128)
@@ -66,26 +95,36 @@ class UserUpdate(BaseModel):
     role: UserRole | None = None
     active: bool | None = None
 class Token(BaseModel): access_token: str; token_type: str = "bearer"
-class LocationIn(BaseModel): name: str = Field(min_length=1, max_length=120); parent_id: int | None = None
+class LocationIn(BaseModel): name: Text = Field(min_length=1, max_length=120); parent_id: int | None = None
 class LocationOut(LocationIn):
     model_config = ConfigDict(from_attributes=True)
     id: int; active: bool
 class LocationUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    # Name and active can be left out, but not emptied with null.
+    name: Text = Field(default=None, min_length=1, max_length=120)
     parent_id: int | None = None
-    active: bool | None = None
+    active: bool = None
 class ProductIn(BaseModel):
-    barcode: str | None = Field(default=None, max_length=32)
-    name: str = Field(min_length=1, max_length=255)
-    manufacturer: str | None = Field(default=None, max_length=255)
-    category: str | None = Field(default=None, max_length=120)
-    unit: str = Field(default="Stück", min_length=1, max_length=50)
+    barcode: Text | None = Field(default=None, max_length=32)
+    name: Text = Field(min_length=1, max_length=255)
+    manufacturer: Text | None = Field(default=None, max_length=255)
+    category: Text | None = Field(default=None, max_length=120)
+    unit: Text = Field(default="Stück", min_length=1, max_length=50)
     default_storage_location_id: int | None = None
-    minimum_stock: int = Field(default=0, ge=0)
-    ideal_stock: int | None = Field(default=None, ge=0)
-class ProductUpdate(ProductIn): active: bool | None = None
-class ProductOut(ProductIn):
+    minimum_stock: int = Field(default=0, ge=0, le=MAX_STOCK_TARGET)
+    ideal_stock: int | None = Field(default=None, ge=0, le=MAX_STOCK_TARGET)
+
+    @field_validator("barcode")
+    @classmethod
+    def empty_is_none(cls, barcode: str | None) -> str | None:
+        """Barcodes are unique, so only one product could have an empty one."""
+        return barcode if barcode and barcode.strip() else None
+class ProductUpdate(ProductIn): active: bool = None  # Can be left out, but not emptied with null.
+class ProductOut(BaseModel):
+    """Has no limits on purpose: values stored by older versions must stay readable."""
     model_config = ConfigDict(from_attributes=True)
+    barcode: str | None; name: str; manufacturer: str | None; category: str | None; unit: str
+    default_storage_location_id: int | None; minimum_stock: int; ideal_stock: int | None
     id: int; image_path: str | None; active: bool; created_at: datetime; updated_at: datetime
     stock: int = 0
 class InventoryIn(BaseModel):
@@ -93,10 +132,10 @@ class InventoryIn(BaseModel):
     expiration_date: date | None = None; storage_location_id: int | None = None
     save_expiration_image: bool = False; client_operation_id: UUID | None = None
 class ConsumeIn(BaseModel):
-    quantity: int = Field(default=1, ge=1, le=1000); reason: str | None = Field(default="verbraucht", max_length=1000)
+    quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
     inventory_id: int | None = None; client_operation_id: UUID | None = None
 class CorrectIn(BaseModel):
-    quantity_delta: int = Field(ge=-1000, le=1000); reason: str = Field(min_length=3, max_length=1000)
+    quantity_delta: int = Field(ge=-1000, le=1000); reason: Text = Field(min_length=3, max_length=1000)
     client_operation_id: UUID | None = None
 class ShoppingUpdate(BaseModel): status: ShoppingStatus
 
@@ -180,6 +219,8 @@ def ensure_product(db: Session, product_id: int) -> Product:
     product = db.get(Product, product_id)
     if not product: raise HTTPException(404, "Produkt nicht gefunden")
     return product
+def ensure_location(db: Session, location_id: int | None):
+    if location_id is not None and not db.get(StorageLocation, location_id): raise HTTPException(422, "Den gewählten Lagerort gibt es nicht")
 def stock_query(product_id: int):
     return select(func.coalesce(func.sum(case((Inventory.status == InventoryStatus.ACTIVE, Inventory.quantity), (Inventory.status == InventoryStatus.MISSING, -Inventory.quantity), else_=0)), 0)).where(Inventory.product_id == product_id)
 def stock(db: Session, product_id: int) -> int: return int(db.scalar(stock_query(product_id)) or 0)
@@ -316,6 +357,7 @@ def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
 def locations(_: CurrentUser, db: DB): return list(db.scalars(select(StorageLocation).where(StorageLocation.active).order_by(StorageLocation.name)))
 @app.post("/storage-locations", response_model=LocationOut, status_code=201, tags=["locations"])
 def create_location(data: LocationIn, _: Admin, db: DB):
+    ensure_location(db, data.parent_id)
     location = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name))
     if location and location.active: raise HTTPException(409, "Lagerort existiert bereits")
     if location: location.active, location.parent_id = True, data.parent_id  # Removed earlier, names are unique.
@@ -325,6 +367,7 @@ def create_location(data: LocationIn, _: Admin, db: DB):
 def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
     location = db.get(StorageLocation, location_id)
     if not location: raise HTTPException(404, "Lagerort nicht gefunden")
+    ensure_location(db, data.parent_id)
     other = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name, StorageLocation.id != location_id)) if data.name else None
     if other: raise HTTPException(409, "Lagerort existiert bereits" if other.active else "Ein entfernter Lagerort heißt schon so. Lege ihn neu an, dann ist er wieder da.")
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(location, key, value)
@@ -341,11 +384,13 @@ def product(product_id: int, _: CurrentUser, db: DB):
 @app.post("/products", response_model=ProductOut, status_code=201, tags=["products"])
 def create_product(data: ProductIn, user: CurrentUser, db: DB):
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode)): raise HTTPException(409, "Barcode existiert bereits")
+    ensure_location(db, data.default_storage_location_id)
     p = Product(**data.model_dump()); db.add(p); db.flush(); update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
 @app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"])
 def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     p = ensure_product(db, product_id)
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
+    ensure_location(db, data.default_storage_location_id)
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
     # Changed target quantities must reach the shopping list without waiting for the next booking.
     update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
@@ -441,7 +486,7 @@ async def open_food_facts(barcode: str) -> dict | None:
     return {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url")}
 
 @app.get("/scan/{barcode}", tags=["products"])
-async def scan(barcode: str, _: CurrentUser, db: DB):
+async def scan(barcode: Text, _: CurrentUser, db: DB):
     local = db.scalar(select(Product).where(Product.barcode == barcode))
     if local: return {"found": True, "source": "local", "product": product_out(db, local)}
     try: suggestion = await open_food_facts(barcode)
@@ -503,7 +548,8 @@ async def external_product_image(product_id: int, _: Admin, db: DB):
 @app.post("/inventory", status_code=201, tags=["inventory"])
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     if duplicate(db, data.client_operation_id): return {"status": "already_applied"}
-    p = ensure_product(db, data.product_id); location_id = data.storage_location_id or p.default_storage_location_id
+    p = ensure_product(db, data.product_id); ensure_location(db, data.storage_location_id)
+    location_id = data.storage_location_id or p.default_storage_location_id
     entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
     db.add(entry); db.flush(); add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert", entry.id); update_shopping(db, p, user.id); db.commit()
     return {"status": "created", "inventory_id": entry.id, "stock": stock(db, p.id)}
