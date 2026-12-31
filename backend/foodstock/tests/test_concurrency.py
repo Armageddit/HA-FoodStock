@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 _tmp = tempfile.TemporaryDirectory()
@@ -19,12 +21,16 @@ os.environ.update(
     INITIAL_ADMIN_PASSWORD="only-for-tests",
 )
 
+from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import NullPool, create_engine, text  # noqa: E402
 
-from app.database import engine  # noqa: E402
-from app.main import app  # noqa: E402
+from app.database import SessionLocal, engine  # noqa: E402
+from app.main import DATA_DIR, app, book  # noqa: E402
+from app.models import User  # noqa: E402
 
 ROUNDS = 15
+IMAGES = [{"file": ("x", start + bytes(1000), kind)} for start, kind in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))]
 
 
 @unittest.skipUnless(engine.dialect.name == "postgresql", "needs FOODSTOCK_TEST_POSTGRES")
@@ -46,10 +52,24 @@ class AtTheSameTime(unittest.TestCase):
     def stock(self, product_id): return self.http.get(f"/products/{product_id}").json()["stock"]
     def shopping(self, product_id): return next((i["quantity"] for i in self.http.get("/shopping-list").json() if i["product_id"] == product_id), None)
 
+    def send(self, method, path, body, files=None): return self.http.request(method, path, json=body, files=files)
+
     def together(self, *requests):
-        """Send all requests at once. Returns how often each status occurred."""
-        answers = self.workers.map(lambda request: self.http.request(request[0], request[1], json=request[2]), requests)
+        """Send all requests at once. Returns how often each status occurred. Fails instead of waiting forever."""
+        try: answers = list(self.workers.map(lambda request: self.send(*request), requests, timeout=30))
+        except TimeoutError: self.stands_still()
         return Counter(f"{a.status_code} {a.json().get('status', '') if a.status_code < 300 else ''}".strip() for a in answers)
+
+    def stands_still(self):
+        """End the connections of the server, otherwise the test would never finish."""
+        with self.other_connection() as db: db.execute(text("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()"))
+        self.fail("The server stands still")
+
+    @contextmanager
+    def other_connection(self):
+        """A connection next to those of the server, for example to hold a lock."""
+        other = create_engine(engine.url, poolclass=NullPool)
+        with other.connect() as db: yield db
 
     def test_the_same_operation_is_booked_once(self):
         total = Counter()
@@ -120,6 +140,62 @@ class AtTheSameTime(unittest.TestCase):
             # The entry can be gone already when its status is changed.
             self.assertEqual({status for status in total if status.startswith("5")}, set(), total)
             self.assertEqual((self.stock(p), self.shopping(p)), (1, 4))
+
+    def test_images_while_bookings_are_repeated_or_refused(self):
+        image = IMAGES[0]
+        for _ in range(ROUNDS):
+            p = self.product(); booked = {"product_id": p, "client_operation_id": str(uuid4())}
+            self.http.post("/inventory", json=booked)
+            total = self.together(
+                *[("POST", f"/products/{p}/image", None, image)] * 2, ("DELETE", f"/products/{p}/image", None),
+                *[("POST", "/inventory", booked)] * 2, ("POST", f"/products/{p}/consume", {"inventory_id": 999999}),
+            )
+            self.assertEqual(total, {"200": 3, "201 already_applied": 2, "404": 1})
+
+    def test_simultaneous_images_leave_exactly_one(self):
+        for _ in range(ROUNDS):
+            p = self.product()
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/image", None, image) for image in IMAGES * 2]), {"200": 4})
+            stored = self.http.get(f"/products/{p}").json()["image_path"]
+            self.assertEqual([f"products/{file.name}" for file in (DATA_DIR / "products").glob(f"{p}.*")], [stored])
+            self.assertEqual(self.http.get(f"/products/{p}/image").status_code, 200)
+
+    def test_a_waiting_request_never_stops_the_server(self):
+        p = self.product(barcode=str(next(self.numbers)))
+        for request in (("GET", "/scan/1", None), ("GET", f"/products/{p}/external", None), ("POST", f"/products/{p}/image", None, IMAGES[0]), ("POST", f"/products/{p}/image/external", None)):
+            with self.subTest(request[1]), patch("app.main.open_food_facts", AsyncMock(return_value=None)):
+                with self.other_connection() as db:
+                    db.execute(text("lock table products"))
+                    waiting = self.workers.submit(self.send, *request)
+                    self.assertRaises(TimeoutError, waiting.result, timeout=0.5)
+                    try: self.assertEqual(self.workers.submit(self.send, "GET", "/", None).result(timeout=5).status_code, 200)
+                    except TimeoutError: self.stands_still()
+                self.assertLess(waiting.result(timeout=10).status_code, 500)
+
+    def test_the_lock_ends_before_the_session_is_closed(self):
+        p = self.product(); operation = uuid4(); self.add(p, client_operation_id=str(operation))
+        def refuse(_): raise HTTPException(409)
+        with SessionLocal() as session:
+            user = session.get(User, 1)
+            for number, booking, answer in ((operation, None, {"status": "already_applied", "stock": 1}), (None, refuse, None), (None, lambda _: {}, {"stock": 1})):
+                with self.subTest(answer):
+                    if answer: self.assertEqual(book(session, p, user, number, booking), answer)
+                    else: self.assertRaises(HTTPException, book, session, p, user, number, booking)
+                    with self.other_connection() as db: db.execute(text(f"select 1 from products where id = {p} for update nowait"))
+
+    def test_nothing_waits_for_a_product_without_an_end(self):
+        p = self.product(minimum_stock=1); busy = {"detail": "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}
+        with patch("app.main.LOCK_SECONDS", 1), self.other_connection() as db:
+            db.execute(text(f"select 1 from products where id = {p} for update"))
+            for request in (
+                ("POST", "/inventory", {"product_id": p}), ("POST", f"/products/{p}/consume", {}), ("POST", f"/products/{p}/correct", {"quantity_delta": 1, "reason": "gezählt"}), ("PATCH", f"/products/{p}", {"name": "x"}), ("DELETE", f"/products/{p}", None),
+                ("PATCH", f"/shopping-list/{p}", {"status": "purchased"}), ("POST", f"/products/{p}/image", None, IMAGES[0]), ("DELETE", f"/products/{p}/image", None),
+            ):
+                with self.subTest(request[:2]):
+                    answer = self.workers.submit(self.send, *request).result(timeout=20)
+                    self.assertEqual((answer.status_code, answer.json()), (503, busy))
+        self.assertEqual((self.stock(p), self.shopping(p)), (0, 1))
+        self.add(p); self.assertEqual(self.stock(p), 1)
 
     def test_the_same_new_name_or_barcode_is_a_conflict(self):
         for _ in range(ROUNDS):

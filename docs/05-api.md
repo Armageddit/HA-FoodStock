@@ -649,6 +649,7 @@ Common examples include:
 422 Validation Error
 429 Too Many Requests
 502 Bad Gateway
+503 Service Unavailable
 ```
 
 The exact response body depends on the endpoint and FastAPI validation behavior.
@@ -662,6 +663,9 @@ The current application uses FastAPI's standard error format:
   "detail": "..."
 }
 ```
+
+`503` means that nothing was changed and the same request can be sent again: another change of the same
+product took too long, or, for `/health`, the database cannot be reached.
 
 `detail` is always one German text that can be shown to the user, also for invalid input (`422`):
 

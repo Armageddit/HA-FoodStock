@@ -25,14 +25,15 @@ from uuid import UUID
 import httpx
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import case, func, select
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy import case, func, select, text
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
@@ -46,6 +47,7 @@ JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
 JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))
 LOGIN_ATTEMPTS, LOGIN_PAUSE_SECONDS = 5, 60
+LOCK_SECONDS = 10  # Far longer than any booking takes. Nothing waits for another one without an end.
 MAX_STOCK_TARGET = 100_000  # Below every barcode, which can end up in the wrong field when scanning.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 EXTERNAL_IMAGE_SECONDS = 20
@@ -171,6 +173,7 @@ def problems(texts: dict[int, str]) -> dict:
     """Describe the errors of an endpoint for the API documentation. See openapi() for 401, 403 and 422."""
     return {status: {"model": Problem, "description": text} for status, text in texts.items()}
 NO_PRODUCT = {404: "Unknown product"}
+BUSY = {503: "Another change of this product takes too long, the request can be repeated"}
 
 
 def hash_password(password: str) -> str:
@@ -252,14 +255,23 @@ def ensure_product(db: Session, product_id: int) -> Product:
     product = db.get(Product, product_id)
     if not product: raise HTTPException(404, "Produkt nicht gefunden")
     return product
-def lock_product(db: Session, product_id: int) -> Product:
-    """Start of every change to stock, targets or shopping list. Such changes happen one after the other per product.
+@contextmanager
+def locked(db: Session, product_id: int):
+    """Surrounds every change to a product, its stock or its shopping list. They happen one after the other per product.
 
-    Everything read afterwards includes what earlier requests have saved. SQLite has no row locks.
+    Everything read inside includes what earlier requests have saved. SQLite has no row locks.
+    The lock ends with the block, also after an error or without a change: the session is closed much
+    later, and until then other requests would wait for nothing.
     """
-    product = db.get(Product, product_id, with_for_update=True)
-    if not product: raise HTTPException(404, "Produkt nicht gefunden")
-    return product
+    try:
+        if db.get_bind().dialect.name == "postgresql": db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_SECONDS}s'"))
+        product = db.get(Product, product_id, with_for_update=True, populate_existing=True)
+        if not product: raise HTTPException(404, "Produkt nicht gefunden")
+        yield product
+    except OperationalError as error:
+        if getattr(error.orig, "sqlstate", None) != "55P03": raise  # lock_not_available
+        raise HTTPException(503, "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.")
+    finally: db.rollback()  # Nothing is left to undo after a commit.
 @contextmanager
 def unique(db: Session, message: str):
     """Two requests at once can both pass the check before. Then the unique index stops the second one here."""
@@ -303,16 +315,16 @@ def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int
     db.add(Transaction(product_id=product_id, user_id=user_id, inventory_id=inventory_id, event=event, quantity_delta=delta, reason=reason, client_operation_id=operation_id))
 def book(db: Session, product_id: int, user: User, operation_id: UUID | None, booking: Callable[[Product], dict]) -> dict:
     """Run a booking and update the shopping list. The same operation is booked once, however often and fast it is sent."""
-    p = lock_product(db, product_id)
-    try:
-        if not duplicate(db, operation_id):
-            result = booking(p); update_shopping(db, p, user.id); db.commit()
-            return {**result, "stock": stock(db, product_id)}
-    except IntegrityError:
-        # The lock does not cover the same operation for another product, the unique index does.
-        db.rollback()
-        if not duplicate(db, operation_id): raise
-    return {"status": "already_applied", "stock": stock(db, product_id)}
+    with locked(db, product_id) as p:
+        try:
+            if not duplicate(db, operation_id):
+                result = booking(p); update_shopping(db, p, user.id); db.commit()
+                return {**result, "stock": stock(db, product_id)}
+        except IntegrityError:
+            # The lock does not cover the same operation for another product, the unique index does.
+            db.rollback()
+            if not duplicate(db, operation_id): raise
+        return {"status": "already_applied", "stock": stock(db, product_id)}
 def expiration_level(expiration: date) -> str:
     days = (expiration - date.today()).days
     if days < 0: return "Abgelaufen"
@@ -453,20 +465,20 @@ def create_product(data: ProductIn, user: CurrentUser, db: DB):
     p = Product(**data.model_dump()); db.add(p)
     with unique(db, "Barcode existiert bereits"): db.flush()
     update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
-@app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 409: "Barcode already exists"}))
+@app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 409: "Barcode already exists", **BUSY}))
 def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     """Only the values sent are changed, `name` is always required."""
-    p = lock_product(db, product_id)
-    if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
-    ensure_location(db, data.default_storage_location_id)
-    for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
-    with unique(db, "Barcode existiert bereits"): db.flush()
-    # Changed target quantities must reach the shopping list without waiting for the next booking.
-    update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
-@app.delete("/products/{product_id}", response_model=DeactivatedOut, tags=["products"], responses=problems(NO_PRODUCT))
+    with locked(db, product_id) as p:
+        if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
+        ensure_location(db, data.default_storage_location_id)
+        for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
+        with unique(db, "Barcode existiert bereits"): db.flush()
+        # Changed target quantities must reach the shopping list without waiting for the next booking.
+        update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
+@app.delete("/products/{product_id}", response_model=DeactivatedOut, tags=["products"], responses=problems({**NO_PRODUCT, **BUSY}))
 def deactivate_product(product_id: int, user: Admin, db: DB):
     """Hide a product. Its history is kept, `PATCH` with `active: true` brings it back."""
-    p = lock_product(db, product_id); p.active = False; update_shopping(db, p, user.id); db.commit()
+    with locked(db, product_id) as p: p.active = False; update_shopping(db, p, user.id); db.commit()
     return {"status": "deactivated", "id": product_id}
 
 def image_suffix(content_type: str | None, content: bytes) -> str | None:
@@ -487,16 +499,18 @@ def remove_image_files(product_id: int, keep: Path | None = None):
     for suffix in (*IMAGE_TYPES, ".tmp"):
         file = DATA_DIR / "products" / f"{product_id}{suffix}"
         if file != keep: file.unlink(missing_ok=True)
-def store_image(db: Session, p: Product, suffix: str, content: bytes) -> ProductOut:
+def store_image(db: Session, product_id: int, suffix: str, content: bytes) -> ProductOut:
     """Replace the product image. Only the new file remains, even if the type changed."""
-    db.refresh(p, with_for_update=True)
-    target = DATA_DIR / "products" / f"{p.id}{suffix}"
-    # Swapped in one step: whoever loads the old image right now does not get a mixture of both.
-    temporary = target.with_suffix(".tmp"); temporary.write_bytes(content); temporary.replace(target)
-    # The path often stays the same, updated_at tells clients about the new image anyway.
-    p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); db.commit()
-    remove_image_files(p.id, keep=target)
-    db.refresh(p); return product_out(db, p)
+    with locked(db, product_id) as p:
+        target = DATA_DIR / "products" / f"{p.id}{suffix}"
+        # Swapped in one step: whoever loads the old image right now does not get a mixture of both.
+        temporary = target.with_suffix(".tmp"); temporary.write_bytes(content); temporary.replace(target)
+        # The path often stays the same, updated_at tells clients about the new image anyway.
+        p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); db.commit()
+    # The old file is needed until the new path is saved, and the lock keeps the files of a simultaneous upload safe.
+    with locked(db, product_id) as p:
+        remove_image_files(p.id, keep=DATA_DIR / p.image_path if p.image_path else None)
+        return product_out(db, p)
 async def uploaded_image(request: Request) -> tuple[str | None, bytes]:
     """Read the form field "file" and stop as soon as the request exceeds the limit.
 
@@ -531,21 +545,26 @@ def product_image(product_id: int, _: CurrentUser, db: DB, if_none_match: Annota
     known = [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
     if headers["ETag"] in known: return Response(status_code=304, headers=headers)
     return Response(content, media_type=IMAGE_TYPES[file.suffix], headers=headers)
-@app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 413: "Image is larger than 10 MB", 415: "Not a JPEG, PNG or WebP image"}), openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}}})
+@app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 413: "Image is larger than 10 MB", 415: "Not a JPEG, PNG or WebP image", **BUSY}), openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}}})
 async def upload_product_image(product_id: int, request: Request, _: Admin, db: DB):
     """Upload or replace the product image: JPEG, PNG or WebP with at most 10 MB."""
-    p = ensure_product(db, product_id)
-    db.rollback()  # Returns the connection to the pool while waiting for the network.
+    await run_in_threadpool(barcode_of, db, product_id)  # Refuses an unknown product before the upload.
     content_type, content = await uploaded_image(request)
     suffix = image_suffix(content_type, content)
     if not suffix: raise HTTPException(415, "Nur JPEG, PNG und WebP sind erlaubt")
-    return store_image(db, p, suffix, content)
-@app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems(NO_PRODUCT))
+    return await run_in_threadpool(store_image, db, product_id, suffix, content)
+@app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, **BUSY}))
 def delete_product_image(product_id: int, _: Admin, db: DB):
     """Deleting a missing image is not an error."""
-    p = ensure_product(db, product_id); db.refresh(p, with_for_update=True)
-    remove_image_files(p.id); p.image_path = None; db.commit(); db.refresh(p); return product_out(db, p)
+    with locked(db, product_id) as p: remove_image_files(p.id); p.image_path = None; db.commit(); db.refresh(p); return product_out(db, p)
 
+# The endpoints below wait for the network. All others are plain functions, which FastAPI runs in threads.
+# These here share one event loop with the whole server: a database access that has to wait would stop
+# everything, so each one goes through run_in_threadpool.
+
+def barcode_of(db: Session, product_id: int) -> str | None:
+    """Return the barcode of a product. Also returns the connection to the pool, because waiting for the network follows."""
+    barcode = ensure_product(db, product_id).barcode; db.rollback(); return barcode
 async def open_food_facts(barcode: str) -> dict | None:
     """Return a product suggestion, or None if Open Food Facts does not know the barcode.
 
@@ -563,8 +582,11 @@ async def open_food_facts(barcode: str) -> dict | None:
 @app.get("/scan/{barcode}", tags=["products"], responses={200: {"model": ScanOut}})
 async def scan(barcode: Text, _: CurrentUser, db: DB):
     """Look up a barcode in the own products, then at Open Food Facts. Nothing is stored."""
-    local = db.scalar(select(Product).where(Product.barcode == barcode))
-    if local: return {"found": True, "source": "local", "product": product_out(db, local)}
+    def own_product() -> ProductOut | None:
+        p = db.scalar(select(Product).where(Product.barcode == barcode)); found = product_out(db, p) if p else None
+        db.rollback(); return found
+    local = await run_in_threadpool(own_product)
+    if local: return {"found": True, "source": "local", "product": local}
     try: suggestion = await open_food_facts(barcode)
     except (httpx.HTTPError, ValueError): suggestion = None
     return {"found": False, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
@@ -572,9 +594,9 @@ async def scan(barcode: Text, _: CurrentUser, db: DB):
 @app.get("/products/{product_id}/external", tags=["products"], responses={200: {"model": ExternalOut}, **problems({**NO_PRODUCT, 502: "Open Food Facts is not reachable"})})
 async def external_product_data(product_id: int, _: CurrentUser, db: DB):
     """Look up public data for a known product. Never changes the local product."""
-    p = ensure_product(db, product_id)
-    if not p.barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
-    try: suggestion = await open_food_facts(p.barcode)
+    barcode = await run_in_threadpool(barcode_of, db, product_id)
+    if not barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
+    try: suggestion = await open_food_facts(barcode)
     except (httpx.HTTPError, ValueError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
     return {"found": suggestion is not None, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
 
@@ -605,12 +627,11 @@ async def download_image(url: str) -> tuple[str, bytes] | None:
                 return suffix, bytes(content)
     raise unusable
 
-@app.post("/products/{product_id}/image/external", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or Open Food Facts has no image for it", 502: "Open Food Facts is not reachable or did not deliver a usable image"}))
+@app.post("/products/{product_id}/image/external", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or Open Food Facts has no image for it", 502: "Open Food Facts is not reachable or did not deliver a usable image", **BUSY}))
 async def external_product_image(product_id: int, _: Admin, db: DB):
     """Replace the product image by the one Open Food Facts has for the barcode."""
-    p = ensure_product(db, product_id); barcode = p.barcode
+    barcode = await run_in_threadpool(barcode_of, db, product_id)
     if not barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
-    db.rollback()  # Returns the connection to the pool while waiting for the network.
     try:
         # The httpx timeout only covers single steps, a slow server could stretch them endlessly.
         async with asyncio.timeout(EXTERNAL_IMAGE_SECONDS):
@@ -619,7 +640,7 @@ async def external_product_image(product_id: int, _: Admin, db: DB):
             image = await download_image(url) if url else None
     except (httpx.HTTPError, ValueError, TimeoutError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
     if not image: raise HTTPException(404, "Open Food Facts hat kein Bild zu diesem Produkt")
-    return store_image(db, p, *image)
+    return await run_in_threadpool(store_image, db, product_id, *image)
 
 def active_entries(db: Session, p: Product) -> list[Inventory]:
     """What is there, in the order in which it is to be used up."""
@@ -649,7 +670,7 @@ def settle_missing(db: Session, p: Product) -> int:
             if used: reduce(entry, used); missing.quantity -= used; settled += used
         if missing.quantity == 0: missing.status = InventoryStatus.DELETED
     return settled
-@app.post("/inventory", response_model=BookingOut, response_model_exclude_unset=True, status_code=201, tags=["inventory"], responses=problems(NO_PRODUCT))
+@app.post("/inventory", response_model=BookingOut, response_model_exclude_unset=True, status_code=201, tags=["inventory"], responses=problems({**NO_PRODUCT, **BUSY}))
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     """Store new packages. Without a location, the default location of the product is used."""
     def add(p: Product) -> dict:
@@ -668,7 +689,7 @@ def chosen_entry(db: Session, p: Product, active: list[Inventory], data: Consume
     if entry not in active: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
     if entry.quantity < data.quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {data.quantity} angefordert")
     return entry
-@app.post("/products/{product_id}/consume", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({404: "Unknown product, or `inventory_id` does not belong to it", 409: "The entry given by `inventory_id` is not active or holds too little, nothing is booked"}))
+@app.post("/products/{product_id}/consume", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({404: "Unknown product, or `inventory_id` does not belong to it", 409: "The entry given by `inventory_id` is not active or holds too little, nothing is booked", **BUSY}))
 def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
     """Take from the packages that expire first, or exactly from the one given by `inventory_id`."""
     def use(p: Product) -> dict:
@@ -677,7 +698,7 @@ def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
         take(db, p, user, entries, data.quantity, "consumed", data); settle_missing(db, p)
         return {"status": "consumed"}
     return book(db, product_id, user, data.client_operation_id, use)
-@app.post("/products/{product_id}/correct", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems(NO_PRODUCT))
+@app.post("/products/{product_id}/correct", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({**NO_PRODUCT, **BUSY}))
 def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
     """Downwards, packages that expire first are reduced first, like when consuming. Upwards, a new entry without expiration date is added."""
     if data.quantity_delta == 0: raise HTTPException(422, "Korrektur darf nicht 0 sein")
@@ -706,11 +727,12 @@ def expiring(_: CurrentUser, db: DB, days: int = Query(default=14, ge=0, le=365)
 def shopping_list(_: CurrentUser, db: DB):
     rows = db.execute(select(ShoppingListItem, Product.name, Product.manufacturer, Product.unit).join(Product).order_by(Product.name)).all()
     return [{"product_id": i.product_id, "name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "status": i.status} for i, name, manufacturer, unit in rows]
-@app.patch("/shopping-list/{product_id}", response_model=ShoppingStatusOut, tags=["shopping"], responses=problems({404: "Product is not on the list"}))
+@app.patch("/shopping-list/{product_id}", response_model=ShoppingStatusOut, tags=["shopping"], responses=problems({404: "Product is not on the list", **BUSY}))
 def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db: DB):
-    lock_product(db, product_id); item = db.get(ShoppingListItem, product_id)
-    if not item: raise HTTPException(404, "Einkaufslisteneintrag nicht gefunden")
-    item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": item.status}
+    with locked(db, product_id):
+        item = db.get(ShoppingListItem, product_id)
+        if not item: raise HTTPException(404, "Einkaufslisteneintrag nicht gefunden")
+        item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": data.status}
 @app.get("/transactions", response_model=list[TransactionRow], tags=["audit"])
 def transactions(_: Admin, db: DB, limit: int = Query(default=100, ge=1, le=500)):
     return [dict(row) for row in db.execute(select(Transaction, Product.name, User.username).join(Product).join(User).order_by(Transaction.created_at.desc()).limit(limit)).mappings()]

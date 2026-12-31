@@ -583,6 +583,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
       tags:
       - products
@@ -625,6 +631,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '422':
           description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
           content:
             application/json:
               schema:
@@ -747,6 +759,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
       requestBody:
         required: true
         content:
@@ -801,6 +819,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '422':
           description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
           content:
             application/json:
               schema:
@@ -940,6 +964,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /inventory:
     post:
       tags:
@@ -976,6 +1006,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '422':
           description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
           content:
             application/json:
               schema:
@@ -1069,6 +1105,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /products/{product_id}/correct:
     post:
       tags:
@@ -1119,6 +1161,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '422':
           description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
           content:
             application/json:
               schema:
@@ -1229,6 +1277,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '422':
           description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
           content:
             application/json:
               schema:
