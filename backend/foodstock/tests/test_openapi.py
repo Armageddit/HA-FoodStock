@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from difflib import unified_diff
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent.parent
@@ -33,10 +34,9 @@ def current() -> str:
 
 
 class OpenApi(unittest.TestCase):
-    maxDiff = 5000
-
     def test_the_file_matches_the_api(self):
-        self.assertMultiLineEqual(FILE.read_text(encoding="utf-8"), current(), "\nopenapi/openapi.yaml is outdated. Run in backend/foodstock: python tests/test_openapi.py --write")
+        difference = list(unified_diff(FILE.read_text(encoding="utf-8").splitlines(), current().splitlines(), "openapi.yaml", "backend", n=2, lineterm=""))
+        if difference: self.fail("openapi/openapi.yaml is outdated. Run in backend/foodstock: python tests/test_openapi.py --write\n" + "\n".join(difference[:60]))
 
     def test_every_endpoint_names_its_errors(self):
         open_to_all = {"/", "/health", "/database-configured", "/auth/token"}
