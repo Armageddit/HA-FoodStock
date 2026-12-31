@@ -138,6 +138,7 @@ class InventoryIn(BaseModel):
     product_id: int; quantity: int = Field(default=1, ge=1, le=1000)
     expiration_date: date | None = None; storage_location_id: int | None = None
     save_expiration_image: bool = False; client_operation_id: UUID | None = None
+    settle_missing: bool = Field(default=False, description="What is missing was taken from this new package. Has no effect if nothing is missing or other packages are listed")
 class ConsumeIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
     inventory_id: int | None = None; client_operation_id: UUID | None = None
@@ -710,16 +711,21 @@ def record(db: Session, p: Product, user: User, event: str, changes: list[tuple[
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     """Store new packages. Without a location, the default location of the product is used.
 
-    The new entry always holds the whole quantity. If only missing stock is open, it is written off first:
-    whoever took more than was booked had packages that were never booked.
+    If only missing stock is open, more was taken than was booked. With `settle_missing` it was taken from the
+    new packages, which are reduced by it. Otherwise it came from packages that were never booked: the new
+    entry holds the whole quantity and the missing stock is written off.
     """
     def add(p: Product) -> dict:
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
         listed, missing = amounts(db, p.id)
         # Next to packages, missing stock comes from before 1.0.4. Only a correction can tell what is really there.
-        if not listed: record(db, p, user, "corrected", settle_missing(db, p, missing), "Fehlmenge beim Einlagern ausgebucht", None)
+        if not listed and not data.settle_missing: record(db, p, user, "corrected", settle_missing(db, p, missing), "Fehlmenge beim Einlagern ausgebucht", None)
         entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
         db.add(entry); db.flush(); record(db, p, user, "added", [(entry.id, data.quantity)], "eingelagert", data.client_operation_id)
+        if not listed and missing and data.settle_missing:
+            settled = settle_missing(db, p, data.quantity); used = sum(quantity for _, quantity in settled)
+            record(db, p, user, "corrected", take(db, p, user, [(entry, used)], 0), "schon vor dem Einlagern entnommen", None)
+            record(db, p, user, "corrected", settled, "Fehlmenge mit der neuen Packung verrechnet", None)
         # Bought too little: what is still missing has to be bought again. book() removes the item if nothing is missing.
         if item := db.get(ShoppingListItem, p.id): item.status = ShoppingStatus.ON_LIST
         return {"status": "created", "inventory_id": entry.id}

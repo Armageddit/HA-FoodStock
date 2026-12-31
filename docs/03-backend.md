@@ -268,7 +268,7 @@ This preserves the distinction between:
 
 The corresponding transaction is recorded as well.
 
-New stock always appears in the inventory with its full quantity. If only missing inventory is open at that moment, it is written off first and recorded as a correction: whoever took more than was booked had packages that were never booked. A product therefore has either active or missing inventory, never both.
+If only missing inventory is open when new stock arrives, more was taken than was booked. The user decides where it came from (`settle_missing`): from the new packages, which are then reduced by it, or from packages that were never booked. In the second case, which is the default, the new stock appears with its full quantity and the missing inventory is written off. Both are recorded as corrections. A product therefore has either active or missing inventory, never both.
 
 Until version 1.0.3 both could exist at once, so the list showed more packages than the total stock. The update does not change such data, and neither do consumption and new stock. The product reports the difference as `surplus` until an administrator corrects it and names the packages that are gone.
 

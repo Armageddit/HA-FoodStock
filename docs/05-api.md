@@ -410,6 +410,7 @@ The request can contain:
 -   Quantity
 -   Optional expiration date
 -   Optional storage location
+-   Optional `settle_missing`, `false` if left out
 -   Optional `client_operation_id`
 
 The backend creates an inventory entry.
@@ -418,9 +419,28 @@ If no storage location is supplied, the product's default storage location is us
 
 A successful response contains the created inventory ID and current product stock.
 
-The new entry always holds the full quantity. If the product has no other packages but missing stock,
-the missing stock is written off first: a stock of -1 becomes 2 after adding 2, not 1. This is recorded
-as a transaction `corrected` with the reason `Fehlmenge beim Einlagern ausgebucht`.
+#### New packages while stock is missing
+
+A negative `stock` means that more was taken than was booked. Only the user knows whether this was
+already part of the new packages. A client should ask and answer with `settle_missing`. Example with a
+`stock` of -2 and 6 new:
+
+| `settle_missing` | Meaning | New entry | `stock` |
+|---|---|---|---|
+| `true` | The 2 were taken from these packages | 4 | 4 |
+| `false` | The 2 came from packages that were never booked | 6 | 6 |
+
+If more is missing than is added, `true` uses the new entry up at once: with a `stock` of -8 and 6 new,
+the entry is `consumed` and `stock` is -2.
+
+`settle_missing` has no effect if nothing is missing, or if other packages are listed (`surplus` above
+0). In the second case only a correction resolves the missing stock.
+
+The transaction `added` always shows the full quantity. Further transactions `corrected` explain the rest:
+
+-   `true`: `schon vor dem Einlagern entnommen` for the new entry, with its `expiration_date`, and
+    `Fehlmenge mit der neuen Packung verrechnet` for the missing stock. Together they are 0.
+-   `false`: `Fehlmenge beim Einlagern ausgebucht` for the missing stock.
 
 ### Consume inventory
 

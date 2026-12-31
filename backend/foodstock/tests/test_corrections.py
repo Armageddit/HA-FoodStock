@@ -149,6 +149,38 @@ class Corrections(unittest.TestCase):
         self.assertEqual([(event, delta, reason) for event, _, delta, reason in self.history(pid)[2:]], [("corrected", 2, "Fehlmenge beim Einlagern ausgebucht"), ("corrected", 1, "Fehlmenge beim Einlagern ausgebucht"), ("added", 1, "eingelagert")])
         self.assertEqual(self.add(pid, 5, 50)["stock"], 6)
 
+    def test_missing_stock_can_be_taken_from_the_new_package(self):
+        for missing, quantity, stock, left, shopping in ((2, 6, 4, 4, None), (8, 6, -2, None, 6), (6, 6, 0, None, 4), (1, 2, 1, 1, 3)):
+            with self.subTest(missing=missing, quantity=quantity):
+                pid, = self.product(minimum_stock=4)
+                for _ in range(missing): self.consume(pid, 1)
+                self.http.patch(f"/shopping-list/{pid}", json={"status": "purchased"})
+                body = {"product_id": pid, "quantity": quantity, "expiration_date": day(5), "settle_missing": True, "client_operation_id": str(uuid4())}
+                new = self.book("/inventory", **body)
+                self.assertEqual((new["status"], new["stock"], self.stock(pid)), ("created", stock, (stock, 0)))
+                self.assertEqual(self.book("/inventory", **body), {"status": "already_applied", "stock": stock})
+                package = new["inventory_id"]; used = min(missing, quantity)
+                self.assertEqual((self.entries(pid), sum(self.missing(pid))), ({package: left} if left else {}, max(0, -stock)))
+                self.assertEqual(self.entries(pid, "consumed"), {} if left else {package: 0})
+                self.assertEqual(next(((i["quantity"], i["status"]) for i in self.http.get("/shopping-list").json() if i["product_id"] == pid), None), shopping and (shopping, "on_list"))
+                history = self.history(pid)[missing:]
+                self.assertEqual(history[:2], [("added", package, quantity, "eingelagert"), ("corrected", package, -used, "schon vor dem Einlagern entnommen")])
+                self.assertEqual({(event, delta, reason) for event, _, delta, reason in history[2:]}, {("corrected", 1, "Fehlmenge mit der neuen Packung verrechnet")})
+                self.assertEqual((len(history), sum(delta for _, _, delta, _ in self.history(pid))), (2 + used, stock))
+                dates = [t["expiration_date"] for t in self.http.get("/transactions").json() if t["Transaction"]["inventory_id"] == package]
+                self.assertEqual(dates, [day(5)] * 2)
+
+    def test_settling_has_no_effect_without_missing_stock_or_next_to_packages(self):
+        pid, = self.product()
+        first = self.book("/inventory", product_id=pid, quantity=3, settle_missing=True)
+        second = self.book("/inventory", product_id=pid, quantity=2, settle_missing=True)
+        self.assertEqual((second["stock"], self.entries(pid), len(self.history(pid))), (5, {first["inventory_id"]: 3, second["inventory_id"]: 2}, 2))
+        for missing, before in ((2, (2, 2)), (9, (-5, 4))):
+            pid, early, late = self.leftover(missing, (3, 5), (1, 50))
+            self.assertEqual(self.stock(pid), before)
+            new = self.book("/inventory", product_id=pid, quantity=6, settle_missing=True)
+            self.assertEqual((new["stock"], self.entries(pid), self.missing(pid)), (before[0] + 6, {early: 3, late: 1, new["inventory_id"]: 6}, [missing]))
+
     def test_a_correction_upwards_settles_missing_stock(self):
         pid, = self.product()
         self.consume(pid, 2)

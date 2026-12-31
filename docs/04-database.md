@@ -215,7 +215,7 @@ and `consumed_at` is populated.
 
 It is used to preserve negative-stock situations instead of silently discarding the difference between requested and available quantities.
 
-Missing entries are written off when new stock arrives, or settled by a correction. A completely settled entry has the quantity 0 and the status `deleted`.
+Missing entries are written off or taken from the new packages when new stock arrives, or settled by a correction. A completely settled entry has the quantity 0 and the status `deleted`.
 
 ### Deleted inventory
 

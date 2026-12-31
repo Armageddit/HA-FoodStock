@@ -978,9 +978,11 @@ paths:
       description: 'Store new packages. Without a location, the default location of the product is used.
 
 
-        The new entry always holds the whole quantity. If only missing stock is open, it is written off first:
+        If only missing stock is open, more was taken than was booked. With `settle_missing` it was taken from the
 
-        whoever took more than was booked had packages that were never booked.'
+        new packages, which are reduced by it. Otherwise it came from packages that were never booked: the new
+
+        entry holds the whole quantity and the missing stock is written off.'
       operationId: add_inventory_inventory_post
       security:
       - OAuth2PasswordBearer: []
@@ -1579,6 +1581,12 @@ components:
             format: uuid
           - type: 'null'
           title: Client Operation Id
+        settle_missing:
+          type: boolean
+          title: Settle Missing
+          description: What is missing was taken from this new package. Has no effect if nothing is missing or other packages
+            are listed
+          default: false
       type: object
       required:
       - product_id

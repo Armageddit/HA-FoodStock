@@ -125,6 +125,20 @@ class AtTheSameTime(unittest.TestCase):
             self.assertEqual(self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 2})] * 4), {"201 created": 4})
             self.assertEqual((self.stock(p), list(self.entries(p).values()), self.entries(p, "missing")), (8, [2] * 4, {}))
 
+    def test_missing_stock_is_taken_from_a_new_package_once(self):
+        for _ in range(ROUNDS):
+            p = self.product(minimum_stock=9); self.http.post(f"/products/{p}/consume", json={"quantity": 2})
+            new = {"product_id": p, "quantity": 6, "settle_missing": True, "client_operation_id": str(uuid4())}
+            # Consumption before or after: both are taken from the new package.
+            self.assertEqual(self.together(*[("POST", "/inventory", new)] * 3, *[("POST", f"/products/{p}/consume", {"quantity": 1})] * 3), {"201 created": 1, "201 already_applied": 2, "200 consumed": 3})
+            self.assertEqual((self.stock(p), list(self.entries(p).values()), self.entries(p, "missing"), self.shopping(p)), (1, [1], {}, 8))
+
+    def test_two_new_packages_settle_missing_stock_once(self):
+        for _ in range(ROUNDS):
+            p = self.product(); self.http.post(f"/products/{p}/consume", json={"quantity": 2})
+            self.assertEqual(self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 6, "settle_missing": True})] * 3), {"201 created": 3})
+            self.assertEqual((self.stock(p), sorted(self.entries(p).values()), self.entries(p, "missing")), (16, [4, 6, 6], {}))
+
     def test_two_corrections_of_the_same_packages(self):
         for _ in range(ROUNDS):
             p = self.product(); first, second = self.add(p, 2), self.add(p, 3)
