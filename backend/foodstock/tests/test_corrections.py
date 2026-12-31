@@ -133,6 +133,9 @@ class Corrections(unittest.TestCase):
         # The packages would not be sufficient a second time, but the correction is known already.
         self.assertEqual(self.book(f"/products/{pid}/correct", **body), {"status": "already_applied", "stock": 2})
         self.assertEqual(self.entries(pid), {late: 2})
+        # Without any package, only missing stock changes.
+        pid, = self.product(); self.consume(pid, 3); body = {"quantity_delta": 1, "reason": "gezählt", "client_operation_id": str(uuid4())}
+        self.assertEqual([self.book(f"/products/{pid}/correct", **body) for _ in range(2)], [{"status": "corrected", "stock": -2}, {"status": "already_applied", "stock": -2}])
 
     # Missing stock
 
