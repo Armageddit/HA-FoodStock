@@ -40,7 +40,7 @@ from app.database import Base, SessionLocal, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 
-API_VERSION = "1.0.3"
+API_VERSION = "1.0.4"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -692,7 +692,7 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
 
 def inventory_rows(db: Session, *conditions) -> list[dict]:
     """Inventory entries with their product data, earliest expiration date first."""
-    rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date)).all()
+    rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at, Inventory.id)).all()
     return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status} for i, name, manufacturer, unit in rows]
 
 @app.get("/inventory", response_model=list[InventoryOut], tags=["inventory"])

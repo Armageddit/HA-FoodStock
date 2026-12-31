@@ -3,7 +3,7 @@ openapi: 3.1.0
 info:
   title: FoodStock API
   description: Private authenticated FoodStock API
-  version: 1.0.3
+  version: 1.0.4
 servers:
 - url: http://192.168.66.10:8000
   description: FoodStock Home
