@@ -153,10 +153,12 @@ void main() {
       ..nextText = 'MHD 12.05.2031';
     await run(t);
     await tap(t, 'Übernehmen');
+    expect(find.text('Es fehlt noch: Produktname, Lagerort'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Hafermilch');
     await t.tap(find.byType(DropdownButton<int>));
     await run(t, 5);
     await tap(t, 'Keller');
+    expect(find.textContaining('Es fehlt noch'), findsNothing);
 
     // Das Backend bucht, aber die Antwort kommt nicht an.
     backend.loseAnswerFor = '/inventory';

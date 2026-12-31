@@ -360,9 +360,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       !_busy &&
       _lookup != _Lookup.loading &&
       _lookup != _Lookup.none &&
-      _name.text.trim().length >= 2 &&
-      (_date != null || _noDate) &&
-      (_locationId != null || _locations.isEmpty);
+      _missing.isEmpty;
+
+  /// Was vor dem Einlagern noch fehlt, in Worten für den Hinweis am Knopf.
+  List<String> get _missing => [
+        if (_name.text.trim().length < 2) 'Produktname',
+        if (_date == null && !_noDate) 'MHD',
+        if (_locationId == null && _locations.isNotEmpty) 'Lagerort',
+      ];
 
   int get _available => _entries.fold(0, (sum, e) => sum + e.quantity);
   bool get _canTake => !_busy && _productId != null && _quantity <= _available;
@@ -779,7 +784,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       child: _mode == _Mode.stockIn
-          ? button('Einlagern', Icons.south, Colors.green.shade700, _canStore ? _store : null)
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_lookup != _Lookup.loading && _missing.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('Es fehlt noch: ${_missing.join(', ')}'),
+                  ),
+                button('Einlagern', Icons.south, Colors.green.shade700, _canStore ? _store : null),
+              ],
+            )
           : Row(
               children: [
                 Expanded(
