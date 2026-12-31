@@ -313,6 +313,19 @@ class Failures(HomeAssistantTest):
                 self.assertEqual((len(self.ha.states), [name for name, _ in self.ha.calls]), (4, [PERSISTENT]))
                 if number == 0: self.assertIn("sensor.foodstock_abgelaufen: Anfrage abgelehnt (HTTP 400); sensor.foodstock_bestand: Anfrage abgelehnt (HTTP 400)", "".join(logs.output))
 
+    def test_the_message_waits_while_everything_is_refused(self):
+        self.stock("Joghurt", days=-1)
+        for failure in (400, 500, httpx.ReadTimeout("slow")):
+            with self.subTest(failure=failure):
+                self.clock.value += timedelta(days=1); self.clock.value = self.clock.value.replace(hour=8, minute=0)
+                connection = self.connect(); self.ha.calls.clear(); self.ha.failure = failure
+                with self.assertLogs("uvicorn.error", "WARNING") as logs:
+                    for _ in range(3): connection.update()
+                self.assertEqual((self.ha.calls, len(logs.output)), ([], 1))
+                self.ha.failure = None; self.clock.value += timedelta(hours=2)
+                connection.update(); connection.update()
+                self.assertEqual([name for name, _ in self.ha.calls], [PERSISTENT])
+
     def test_a_failing_sensor_query_does_not_stop_the_message(self):
         self.stock("Joghurt", days=-1); self.clock.value = datetime(2027, 1, 5, 8, 0); connection = self.connect()
         with patch.object(connection, "sensors", side_effect=RuntimeError("database")), self.assertLogs("uvicorn.error", "WARNING"): connection.update()

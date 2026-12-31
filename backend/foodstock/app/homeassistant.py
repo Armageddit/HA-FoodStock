@@ -146,12 +146,14 @@ class HomeAssistant:
     def update(self):
         """Bring Home Assistant up to date. Logs a problem once, not every minute.
 
-        One refused sensor stops neither the other ones nor the message.
+        One refused sensor stops neither the other ones nor the message. If all of them fail, the message waits
+        for the next round: it is sent only once a day, and Home Assistant would probably not take it now either.
         """
         problems = []
         try: steps = [(f"{name}: ", partial(self._post, f"/states/{name}", state)) for name, state in self.sensors().items()]
         except Exception as error: steps = []; problems.append(describe(error))
         for name, step in (*steps, ("", self.send_daily_message)):
+            if steps and len(problems) == len(steps): break
             try: step()
             except Exception as error:
                 if no_connection(error): problems = [describe(error)]; break
