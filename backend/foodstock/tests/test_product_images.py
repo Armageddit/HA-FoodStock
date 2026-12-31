@@ -110,6 +110,14 @@ class ProductImages(unittest.TestCase):
         self.upload(pid, JPEG + b"new", "image/jpeg")
         self.assertEqual(self.image(pid, **{"If-None-Match": etag}).content, JPEG + b"new")
 
+    def test_an_old_file_that_cannot_be_deleted_does_not_spoil_the_upload(self):
+        pid = self.product(); self.upload(pid, JPEG, "image/jpeg")
+        with patch("app.main.remove_image_files", side_effect=PermissionError), self.assertLogs("uvicorn.error", "WARNING") as logs: uploaded = self.upload(pid, PNG, "image/png")
+        self.assertEqual((uploaded.status_code, uploaded.json()["image_path"]), (200, f"products/{pid}.png"))
+        self.assertEqual((self.image(pid).content, self.files(pid), len(logs.output)), (PNG, [f"{pid}.jpg", f"{pid}.png"], 1))
+        self.upload(pid, PNG, "image/png")
+        self.assertEqual(self.files(pid), [f"{pid}.png"])
+
     def test_replaced_image_changes_updated_at(self):
         pid = self.product()
         self.upload(pid, JPEG, "image/jpeg")

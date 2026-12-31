@@ -47,7 +47,7 @@ JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
 JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))
 LOGIN_ATTEMPTS, LOGIN_PAUSE_SECONDS = 5, 60
-LOCK_SECONDS = 10  # Far longer than any booking takes. Nothing waits for another one without an end.
+LOCK_SECONDS = 4  # Far longer than any booking takes. PostgreSQL counts it for each step of waiting, and the app gives up after 10 seconds.
 MAX_STOCK_TARGET = 100_000  # Below every barcode, which can end up in the wrong field when scanning.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 EXTERNAL_IMAGE_SECONDS = 20
@@ -530,11 +530,13 @@ def store_image(db: Session, product_id: int, suffix: str, content: bytes) -> Pr
         # Swapped in one step: whoever loads the old image right now does not get a mixture of both.
         temporary = target.with_suffix(".tmp"); temporary.write_bytes(content); temporary.replace(target)
         # The path often stays the same, updated_at tells clients about the new image anyway.
-        p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); db.commit()
+        p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); db.commit(); db.refresh(p); stored = product_out(db, p)
     # The old file is needed until the new path is saved, and the lock keeps the files of a simultaneous upload safe.
-    with locked(db, product_id) as p:
-        remove_image_files(p.id, keep=DATA_DIR / p.image_path if p.image_path else None)
-        return product_out(db, p)
+    try:
+        with locked(db, product_id) as p: remove_image_files(p.id, keep=DATA_DIR / p.image_path if p.image_path else None)
+    except Exception as error:  # The new image is stored already, that is what counts for the answer.
+        logging.getLogger("uvicorn.error").warning("Produkt %s: altes Bild nicht gelöscht (%s), das geschieht beim nächsten Bildwechsel", product_id, type(error).__name__)
+    return stored
 async def uploaded_image(request: Request) -> tuple[str | None, bytes]:
     """Read the form field "file" and stop as soon as the request exceeds the limit.
 

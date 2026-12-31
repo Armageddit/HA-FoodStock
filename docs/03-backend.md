@@ -246,7 +246,7 @@ Inventory without an expiration date is handled after inventory with a known exp
 
 Every booking first locks the product row. Bookings of the same product, changes of its targets, its image and its shopping-list entry therefore happen one after the other, and each one sees the result of the previous one.
 
-The lock ends together with the change, also if it is refused. A request waits 10 seconds for it at most and is then answered with `503`.
+The lock ends together with the change, also if it is refused. A request that has to wait too long is answered with `503`. The limit is 4 seconds, but PostgreSQL counts it for each step of waiting. If several requests wait for the same product, one of them can take longer than that in total.
 
 Endpoints that wait for the network run in the event loop of the server. They must reach the database only through `run_in_threadpool`, otherwise a single waiting request would stop the whole server.
 

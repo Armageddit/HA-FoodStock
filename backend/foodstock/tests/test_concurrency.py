@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import NullPool, create_engine, text  # noqa: E402
 
 from app.database import SessionLocal, engine  # noqa: E402
-from app.main import DATA_DIR, app, book  # noqa: E402
+from app.main import DATA_DIR, app, book, product_out  # noqa: E402
 from app.models import User  # noqa: E402
 
 ROUNDS = 15
@@ -207,6 +207,16 @@ class AtTheSameTime(unittest.TestCase):
                     self.assertEqual((answer.status_code, answer.json()), (503, busy))
         self.assertEqual((self.stock(p), self.shopping(p)), (0, 1))
         self.add(p); self.assertEqual(self.stock(p), 1)
+
+    def test_a_stored_image_does_not_fail_because_of_the_old_file(self):
+        p = self.product(); self.send("POST", f"/products/{p}/image", None, IMAGES[0])
+        with self.other_connection() as db, patch("app.main.LOCK_SECONDS", 1):
+            def out(*args):
+                """Runs after the image is saved, right before the old file is removed: now somebody else has the lock."""
+                db.execute(text(f"select 1 from products where id = {p} for update")); return product_out(*args)
+            with patch("app.main.product_out", out), self.assertLogs("uvicorn.error", "WARNING"): answer = self.workers.submit(self.send, "POST", f"/products/{p}/image", None, IMAGES[1]).result(timeout=20)
+        self.assertEqual((answer.status_code, answer.json()["image_path"]), (200, f"products/{p}.jpg"))
+        self.assertEqual(self.http.get(f"/products/{p}/image").headers["content-type"], "image/jpeg")
 
     def test_the_same_new_name_or_barcode_is_a_conflict(self):
         for _ in range(ROUNDS):
