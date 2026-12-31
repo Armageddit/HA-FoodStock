@@ -79,13 +79,13 @@ class AtTheSameTime(unittest.TestCase):
     def test_different_bookings_of_one_product_add_up(self):
         total = Counter()
         for _ in range(ROUNDS):
-            p = self.product(minimum_stock=20); entries = [self.add(p, 3) for _ in range(2)]
+            p = self.product(minimum_stock=22); entries = [self.add(p, 4) for _ in range(2)]
             total += self.together(
                 ("POST", "/inventory", {"product_id": p, "quantity": 5}), ("POST", "/inventory", {"product_id": p, "quantity": 1}),
                 *[("POST", f"/products/{p}/consume", {"quantity": 1, "inventory_id": entry}) for entry in entries],
                 ("POST", f"/products/{p}/consume", {"quantity": 2}), ("POST", f"/products/{p}/correct", {"quantity_delta": -1, "reason": "gezählt"}),
             )
-            self.assertEqual((self.stock(p), self.shopping(p)), (7, 13))
+            self.assertEqual((self.stock(p), self.shopping(p)), (9, 13))
         self.assertEqual(total, {"201 created": 2 * ROUNDS, "200 consumed": 3 * ROUNDS, "200 corrected": ROUNDS})
 
     def test_first_bookings_of_an_empty_product(self):
@@ -96,6 +96,13 @@ class AtTheSameTime(unittest.TestCase):
             self.assertEqual((self.stock(p), self.shopping(p)), (4, None))
             self.assertEqual(self.together(*[("POST", f"/products/{p}/consume", {"quantity": 2})] * 4), {"200 consumed": 4})
             self.assertEqual((self.stock(p), self.shopping(p)), (-4, 8))
+
+    def test_missing_stock_is_settled_once(self):
+        for _ in range(ROUNDS):
+            p = self.product(); self.http.post(f"/products/{p}/consume", json={"quantity": 5})
+            self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 2})] * 4, *[("POST", f"/products/{p}/correct", {"quantity_delta": -1, "reason": "gezählt"})] * 2)
+            left = {status: sum(i["quantity"] for i in self.http.get("/inventory", params={"status_filter": status}).json() if i["product_id"] == p) for status in ("active", "missing")}
+            self.assertEqual((self.stock(p), left), (1, {"active": 1, "missing": 0}))
 
     def test_an_exhausted_package_is_refused(self):
         for _ in range(ROUNDS):

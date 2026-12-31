@@ -1074,6 +1074,8 @@ paths:
       tags:
       - inventory
       summary: Correct
+      description: Downwards, packages that expire first are reduced first, like when consuming. Upwards, a new entry without
+        expiration date is added.
       operationId: correct_products__product_id__correct_post
       security:
       - OAuth2PasswordBearer: []

@@ -60,6 +60,8 @@ A `MISSING` inventory entry represents the shortage.
 
 This avoids silently modifying a product-level stock counter.
 
+Missing entries are settled by the next new stock. Corrections downwards reduce existing packages first, so that packages which no longer exist do not cause expiration warnings.
+
 ## ADR-008: Transaction-based idempotency
 
 **Decision:** Inventory mutation requests may include a client operation UUID.

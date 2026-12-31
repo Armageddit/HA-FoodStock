@@ -263,6 +263,10 @@ This preserves the distinction between:
 
 The corresponding transaction is recorded as well.
 
+New stock first settles open missing inventory, only the rest is available. The total stock is the same with or without this step. A product therefore has either active or missing inventory, never both.
+
+Until version 1.0.3 both could exist at once. The update does not change such data. The next booking of the product puts it in order, earliest expiration date first, without changing the total stock.
+
 ## Inventory Corrections
 
 Administrators can correct inventory through:
@@ -275,7 +279,7 @@ A correction must have a non-zero quantity delta.
 
 Positive corrections add active inventory.
 
-Negative corrections are represented as missing inventory.
+Negative corrections reduce active inventory in FEFO order, like a consumption. Only what is not there becomes missing inventory.
 
 Corrections are recorded in the transaction history.
 

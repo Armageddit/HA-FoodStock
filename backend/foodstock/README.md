@@ -103,7 +103,7 @@ Nach `POST /auth/token` (Formfelder `username`, `password`) muss jede App-Anfrag
 
 Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users` und `GET /transactions` (Admin).
 
-Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID als `client_operation_id`. Derselbe Vorgang kann damit sicher wiederholt werden, ohne den Bestand zweimal zu verändern. Verbrauch und Korrekturen sind serverseitige Transaktionen; der Server wählt beim Verbrauch die aktive Einheit mit dem frühesten MHD und erzeugt bei Bedarf eine `missing`-Einheit, wodurch negative Bestände korrekt dargestellt werden.
+Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID als `client_operation_id`. Derselbe Vorgang kann damit sicher wiederholt werden, ohne den Bestand zweimal zu verändern. Verbrauch und Korrekturen sind serverseitige Transaktionen; der Server wählt beim Verbrauch die aktive Einheit mit dem frühesten MHD und erzeugt bei Bedarf eine `missing`-Einheit, wodurch negative Bestände korrekt dargestellt werden. Korrekturen nach unten verringern ebenso zuerst die Packungen mit dem frühesten MHD. Neue Ware gleicht zuerst eine offene Fehlmenge aus.
 
 ## Sicherheitsbetrieb
 

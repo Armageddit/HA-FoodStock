@@ -418,6 +418,10 @@ If no storage location is supplied, the product's default storage location is us
 
 A successful response contains the created inventory ID and current product stock.
 
+If stock is missing, the new entry settles it first and holds only the rest. If nothing is left, the
+entry is `consumed` right away. The transaction still shows the full quantity, and its reason names
+the settled part, for example `eingelagert, 2 mit Fehlmenge verrechnet`.
+
 ### Consume inventory
 
 ```http
@@ -482,11 +486,12 @@ The request specifies:
 
 A zero quantity delta is rejected.
 
-Positive corrections create active stock.
+Positive corrections create active stock without an expiration date.
 
-Negative corrections create missing stock.
+Negative corrections reduce the active entries with the earliest expiration date first, like a
+consumption. Only what is not there becomes missing stock.
 
-The correction is recorded as a transaction.
+Each entry touched is recorded as a transaction with the event `corrected`.
 
 ### List inventory
 

@@ -215,6 +215,8 @@ and `consumed_at` is populated.
 
 It is used to preserve negative-stock situations instead of silently discarding the difference between requested and available quantities.
 
+New stock settles missing entries first. A completely settled entry has the quantity 0 and the status `deleted`.
+
 ### Deleted inventory
 
 The model supports a deleted status for inventory lifecycle handling.

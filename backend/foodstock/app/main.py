@@ -621,13 +621,42 @@ async def external_product_image(product_id: int, _: Admin, db: DB):
     if not image: raise HTTPException(404, "Open Food Facts hat kein Bild zu diesem Produkt")
     return store_image(db, p, *image)
 
+def active_entries(db: Session, p: Product) -> list[Inventory]:
+    """What is there, in the order in which it is to be used up."""
+    return list(db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at, Inventory.id)))
+def reduce(entry: Inventory, quantity: int):
+    entry.quantity -= quantity
+    if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
+def take(db: Session, p: Product, user: User, entries: list[Inventory], quantity: int, event: str, data: ConsumeIn | CorrectIn):
+    """Take a quantity from the entries, one after the other. What they cannot supply becomes missing stock."""
+    remaining = quantity
+    for entry in entries:
+        used = min(remaining, entry.quantity); reduce(entry, used); remaining -= used
+        add_audit(db, p.id, user.id, event, -used, data.client_operation_id if remaining == 0 else None, data.reason, entry.id)
+        if not remaining: return
+    missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush()
+    add_audit(db, p.id, user.id, event, -remaining, data.client_operation_id, data.reason, missing.id)
+def settle_missing(db: Session, p: Product) -> int:
+    """Offset missing stock against what is there and return the quantity. The total stock stays the same.
+
+    Until 1.0.3 both could exist at once, because corrections only added missing stock. The update itself
+    changes nothing: such a product is put in order here, together with its next booking.
+    """
+    db.flush(); active, settled = active_entries(db, p), 0
+    for missing in db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.MISSING).order_by(Inventory.id)).all():
+        for entry in active:
+            used = min(missing.quantity, entry.quantity)
+            if used: reduce(entry, used); missing.quantity -= used; settled += used
+        if missing.quantity == 0: missing.status = InventoryStatus.DELETED
+    return settled
 @app.post("/inventory", response_model=BookingOut, response_model_exclude_unset=True, status_code=201, tags=["inventory"], responses=problems(NO_PRODUCT))
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     """Store new packages. Without a location, the default location of the product is used."""
     def add(p: Product) -> dict:
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
         entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
-        db.add(entry); db.flush(); add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert", entry.id)
+        db.add(entry); db.flush(); settled = settle_missing(db, p)
+        add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert" + (f", {settled} mit Fehlmenge verrechnet" if settled else ""), entry.id)
         # Bought too little: what is still missing has to be bought again. book() removes the item if nothing is missing.
         if item := db.get(ShoppingListItem, p.id): item.status = ShoppingStatus.ON_LIST
         return {"status": "created", "inventory_id": entry.id}
@@ -642,26 +671,22 @@ def chosen_entry(db: Session, p: Product, active: list[Inventory], data: Consume
 @app.post("/products/{product_id}/consume", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({404: "Unknown product, or `inventory_id` does not belong to it", 409: "The entry given by `inventory_id` is not active or holds too little, nothing is booked"}))
 def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
     """Take from the packages that expire first, or exactly from the one given by `inventory_id`."""
-    def take(p: Product) -> dict:
-        remaining = data.quantity
-        entries = list(db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at)))
+    def use(p: Product) -> dict:
+        entries = active_entries(db, p)
         if data.inventory_id is not None: entries = [chosen_entry(db, p, entries, data)]
-        for entry in entries:
-            used = min(remaining, entry.quantity); entry.quantity -= used; remaining -= used
-            if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
-            add_audit(db, p.id, user.id, "consumed", -used, data.client_operation_id if remaining == 0 else None, data.reason, entry.id)
-            if not remaining: break
-        if remaining:
-            missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush(); add_audit(db, p.id, user.id, "consumed", -remaining, data.client_operation_id, data.reason, missing.id)
+        take(db, p, user, entries, data.quantity, "consumed", data); settle_missing(db, p)
         return {"status": "consumed"}
-    return book(db, product_id, user, data.client_operation_id, take)
+    return book(db, product_id, user, data.client_operation_id, use)
 @app.post("/products/{product_id}/correct", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems(NO_PRODUCT))
 def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
+    """Downwards, packages that expire first are reduced first, like when consuming. Upwards, a new entry without expiration date is added."""
     if data.quantity_delta == 0: raise HTTPException(422, "Korrektur darf nicht 0 sein")
     def change(p: Product) -> dict:
-        state = InventoryStatus.ACTIVE if data.quantity_delta > 0 else InventoryStatus.MISSING
-        entry = Inventory(product_id=p.id, quantity=abs(data.quantity_delta), status=state, added_by=user.id); db.add(entry); db.flush()
-        add_audit(db, p.id, user.id, "corrected", data.quantity_delta, data.client_operation_id, data.reason, entry.id)
+        if data.quantity_delta < 0: take(db, p, user, active_entries(db, p), -data.quantity_delta, "corrected", data)
+        else:
+            entry = Inventory(product_id=p.id, quantity=data.quantity_delta, added_by=user.id); db.add(entry); db.flush()
+            add_audit(db, p.id, user.id, "corrected", data.quantity_delta, data.client_operation_id, data.reason, entry.id)
+        settle_missing(db, p)
         return {"status": "corrected"}
     return book(db, product_id, user, data.client_operation_id, change)
 
