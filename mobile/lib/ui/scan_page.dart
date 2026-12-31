@@ -1,2579 +1,798 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:camera/camera.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:image/image.dart' as img;
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
-import '../services/scan_service.dart';
-import '../services/inventory_service.dart';
-import '../services/auth_service.dart';
-import '../services/storage_location_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/inventory_entry.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
-import '../models/inventory_entry.dart';
+import '../scan/fefo.dart';
+import '../scan/scan_engine.dart';
+import '../services/foodstock_api_client.dart';
+import '../services/inventory_service.dart';
+import '../services/product_service.dart';
+import '../services/scan_service.dart';
+import '../services/storage_location_service.dart';
+import 'widgets/camera_pane.dart';
+import 'widgets/dialogs.dart';
+import 'widgets/server_address.dart';
+import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate;
 
-enum ScanPhase { barcode, mhd, done }
+enum _Mode { stockIn, stockOut }
 
-enum ScanMode { einlagern, auslagern }
+/// Barcode → MHD → Datum bestätigen → Formular. Auslagern überspringt das MHD.
+enum _Step { barcode, date, confirmDate, form }
 
-/// Einlagern- und Auslagern-Screen mit einheitlichem Scanner-Flow.
-/// Kamera bleibt nach EAN-Scan aktiv (zur MHD-Erfassung im Einlagern-Modus).
-/// Auslagern-Modus: FIFO-Kaskade mit eindeutiger Datum-Auswahl pro Einheit.
+enum _Lookup { none, loading, known, suggestion, unknown, failed }
+
+/// Ein- und Auslagern.
 class ScanPage extends StatefulWidget {
+  final bool active;
   final VoidCallback onNavigateToHome;
-  const ScanPage({super.key, required this.onNavigateToHome});
+
+  /// Nur für Tests.
+  final ScanEngine? engine;
+  const ScanPage({super.key, required this.active, required this.onNavigateToHome, this.engine});
 
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
 
-class _MhdOverlayPainter extends CustomPainter {
-  final ColorScheme cs;
-  final double roiHeightDp;
-
-  _MhdOverlayPainter(this.cs, {this.roiHeightDp = 70.0});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final roiWidth = size.width * 0.80;
-    final roiHeight = roiHeightDp;
-    final roiLeft = (size.width - roiWidth) / 2;
-    final roiTop = (size.height - roiHeight) / 2;
-    final rect = Rect.fromLTWH(roiLeft, roiTop, roiWidth, roiHeight);
-
-    // 1) Semi-transparentes Schwarz über ganze Fläche
-    final darkPaint = Paint()
-      ..color = Colors.black.withAlpha(120)
-      ..style = PaintingStyle.fill;
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), darkPaint);
-
-    // 2) ROI-Zone heller (Heller "Fenster"-Effekt)
-    final lightPaint = Paint()
-      ..color = Colors.black.withAlpha(40)
-      ..style = PaintingStyle.fill;
-    canvas.drawRect(rect, lightPaint);
-
-    // 3) Grüne Umrandung (hochkontrastiv)
-    final borderPaint = Paint()
-      ..color = Colors.green
-      ..strokeWidth = 4.0
-      ..style = PaintingStyle.stroke;
-    canvas.drawRect(rect, borderPaint);
-
-    // 4) Grüne Eck-Kreuze (vergrößert für bessere Sichtbarkeit)
-    final cornerPaint = Paint()
-      ..color = Colors.green
-      ..strokeWidth = 3.0
-      ..style = PaintingStyle.stroke;
-    final cornerLen = 20.0;
-    // Links oben
-    canvas.drawLine(Offset(rect.left, rect.top + cornerLen), Offset(rect.left, rect.top), cornerPaint);
-    canvas.drawLine(Offset(rect.left, rect.top), Offset(rect.left + cornerLen, rect.top), cornerPaint);
-    // Rechts oben
-    canvas.drawLine(Offset(rect.right - cornerLen, rect.top), Offset(rect.right, rect.top), cornerPaint);
-    canvas.drawLine(Offset(rect.right, rect.top), Offset(rect.right, rect.top + cornerLen), cornerPaint);
-    // Links unten
-    canvas.drawLine(Offset(rect.left, rect.bottom - cornerLen), Offset(rect.left, rect.bottom), cornerPaint);
-    canvas.drawLine(Offset(rect.left, rect.bottom), Offset(rect.left + cornerLen, rect.bottom), cornerPaint);
-    // Rechts unten
-    canvas.drawLine(Offset(rect.right - cornerLen, rect.bottom), Offset(rect.right, rect.bottom), cornerPaint);
-    canvas.drawLine(Offset(rect.right, rect.bottom), Offset(rect.right, rect.bottom - cornerLen), cornerPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
-  final _scanService = ScanService();
-  final _inventoryService = InventoryService();
-  final _authService = AuthService();
-  final _storageService = StorageLocationService();
+  static const _hintAfter = Duration(seconds: 6);
 
-  late final MobileScannerController _scannerController;
-  late final TextEditingController _eanCodeController;
-  late final TextEditingController _productNameController;
+  late final ScanEngine _engine = widget.engine ?? ScanEngine();
+  final _scan = ScanService();
+  final _products = ProductService();
+  final _inventory = InventoryService();
+  final _locationService = StorageLocationService();
 
-  ScanPhase _phase = ScanPhase.barcode;
-  ScanMode _mode = ScanMode.einlagern;
+  final _ean = TextEditingController();
+  final _name = TextEditingController();
 
-  // ─── Formulardaten (Einlagern) ──────────────────────────────────────
-  String? _barcode;
-  String? _productName;
+  _Mode _mode = _Mode.stockIn;
+  _Step _step = _Step.barcode;
+  _Lookup _lookup = _Lookup.none;
+  int _run = 0; // Zählt je Artikel hoch, verspätete Antworten werden verworfen.
+
+  ProductSuggestion? _product;
+  int? _productId;
   int _quantity = 1;
-  String? _selectedLocationId;
+  DateTime? _date;
+  bool _noDate = false;
+  DateCapture? _capture;
+  int? _locationId;
   List<StorageLocation> _locations = [];
-  int _mhdDay = 1;
-  int _mhdMonth = 1;
-  int _mhdYear = 2026;
-  String? _eanCode;
-  String? _productImagePath;
-  bool _hasProductImage = false;
-  String? _mhdImagePath;
-  bool _hasMhdImage = false;
-  String? _ocrRawText; // OCR text from scanned frame (non-debug)
-  ProductSuggestion? _scannedProduct;
-  String? _scannedProductRemoteImageUrl;
-  String? _scannedProductBase64;
+  List<InventoryEntry> _entries = [];
 
-  // ─── Auslagern-Daten ────────────────────────────────────────────────
-  int? _auslagernProductId;
-  String? _auslagernProductName;
-  String? _auslagernProductImagePath;
-  String? _auslagernProductBase64;
-  String? _auslagernStorageLocationName;
-  List<InventoryEntry> _auslagernEntries = [];
-  int _auslagernAvailableQuantity = 0;
-  int _auslagernTargetQuantity = 1;
-  List<String?> _auslagernSelectedDates = []; // pro Einheit
-  List<String> _auslagernAvailableDates = []; // sorted MHDs aus Entries
-  String? _auslagernError;
-
-  // ─── UI-Zustand ─────────────────────────────────────────────────────
-  bool _loading = false;
   String? _error;
-  bool _cameraPermissionGranted = false;
-  bool _saveInProgress = false;
-  bool _scannerRunning = false;
-  bool _showOcrDebug = true;
-  bool _torchEnabled = false; // Torch/Flashlight state
-  bool _eanTorchOn = false;
-  String? _croppedImageFile;
-  final ImagePicker _imagePicker = ImagePicker();
 
-  static final _datePattern = RegExp(
-    r'(?:MHD|EXP|BBD|VERFÄNGABE|HLTB|ABLAUF|'
-    r'MHD\s*(?:bis|:|bis\s*dazu)?)\s*'
-    r'(\d{1,2})[\s]*(?:[.\-/][\s]*)?'
-    r'(\d{1,2})[\s]*(?:[.\-/][\s]*)?'
-    r'(\d{2,4})'
-    r'(?:\s*(?:bis|,)\s*(\d{1,2})[\s]*(?:[.\-/][\s]*)?(\d{1,2})[\s]*(?:[.\-/][\s]*)?(\d{2,4}))?',
-    caseSensitive: false,
-  );
+  /// Bestätigung der letzten Buchung. Steht auf der Seite statt in einer
+  /// Snackbar, die beim nächsten Artikel den Knopf verdecken würde.
+  String? _done;
+  bool _busy = false;
+  bool _shooting = false;
+  bool _showDateHint = false;
+  bool _debug = false;
+  Timer? _hintTimer;
 
-  static final _datePatternFallback = RegExp(
-    r'(?:MHD|EXP|BBD|VERF\u00c4NGABE|HLTB)?\s*'
-    r'(\d{1,2})[\s.\-/]*(\d{1,2})[\s.\-/]*(\d{2,4})',
-    caseSensitive: false,
-  );
+  bool _foreground = true;
+  bool _phoneCamera = false;
 
-  String get _mhdDate =>
-      '${_mhdYear.toString().padLeft(4, '0')}-${_mhdMonth.toString().padLeft(2, '0')}-${_mhdDay.toString().padLeft(2, '0')}';
+  // Eine Buchung behält ihre ID, bis sie bestätigt ist oder sich ihr Inhalt ändert.
+  final _operationIds = <String, String>{};
+
+  /// Gesetzt, solange ein geöffnetes Stück entnommen, aber noch nicht mit dem
+  /// neuen MHD zurückgebucht ist.
+  DateTime? _reopenUntil;
+  String _operationId(String booking) => _operationIds.putIfAbsent(booking, const Uuid().v4);
 
   @override
   void initState() {
     super.initState();
-    _eanCodeController = TextEditingController(text: _eanCode);
-    _productNameController = TextEditingController(text: _productName ?? '');
-    _scannerController = MobileScannerController(
-      detectionSpeed: DetectionSpeed.normal,
-      detectionTimeoutMs: 250,
-      autoStart: false,
-      facing: CameraFacing.back,
-      returnImage: true,
-    );
     WidgetsBinding.instance.addObserver(this);
-    _initializeControllerAfterPermission();
-    _loadLocations();
-    _updateMhdDateToToday();
+    _engine
+      ..onBarcode = _barcodeFound
+      ..onDate = _dateFound;
+    if (widget.active) _activated();
   }
 
-
   @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _eanCodeController.dispose();
-    _productNameController.dispose();
-    try {
-      _scannerController.stop();
-      _scannerController.dispose();
-    } catch (_) {}
-    // MHD-Controller sicher freigeben, um Hardware-Block zu verhindern
-    try {
-      _mhdCameraController?.dispose();
-    } catch (_) {}
-    super.dispose();
+  void didUpdateWidget(covariant ScanPage old) {
+    super.didUpdateWidget(old);
+    if (widget.active == old.active) return;
+    widget.active ? _activated() : _syncCamera();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!mounted) return;
-    switch (state) {
-      case AppLifecycleState.resumed:
-        if (_phase == ScanPhase.barcode && _error == null && !_scannerRunning) {
-          _startScannerSafely();
-        }
-        break;
-      default:
-        break;
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+    } else if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      _foreground = false;
+    } else {
+      return;
     }
+    _syncCamera();
   }
 
-  void _updateMhdDateToToday() {
-    final now = DateTime.now();
-    _mhdDay = now.day;
-    _mhdMonth = now.month;
-    _mhdYear = now.year;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _hintTimer?.cancel();
+    _engine.dispose();
+    _ean.dispose();
+    _name.dispose();
+    super.dispose();
   }
 
-  // ─── Scanner-Steuerung (Re-Init-Fix: sicherer Start/Stop) ─────────
+  void _activated() {
+    _syncCamera();
+    _loadLocations();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) setState(() => _debug = prefs.getBool('show_ocr_debug') ?? false);
+    });
+  }
 
-  Future<void> _startScannerSafely() async {
-    if (_scannerRunning) return;
+  /// Kamera und Erkennung folgen immer dem Zustand der Seite.
+  void _syncCamera() {
+    final needed = widget.active && _foreground && !_phoneCamera && _step != _Step.form;
+    needed ? _engine.camera.start() : _engine.camera.stop();
+    final target = switch (_step) {
+      _Step.barcode when needed => ScanTarget.barcode,
+      _Step.date when needed && !_shooting => ScanTarget.date,
+      _ => ScanTarget.none,
+    };
+    if (_engine.target != target) _engine.target = target;
+  }
+
+  void _goTo(_Step step) {
+    _hintTimer?.cancel();
+    setState(() {
+      _step = step;
+      _showDateHint = false;
+    });
+    if (step == _Step.date) {
+      _hintTimer = Timer(_hintAfter, () {
+        if (mounted) setState(() => _showDateHint = true);
+      });
+    }
+    _syncCamera();
+  }
+
+  void _reset({_Mode? mode}) {
+    _run++;
+    _operationIds.clear();
+    _reopenUntil = null;
+    setState(() {
+      _mode = mode ?? _mode;
+      _lookup = _Lookup.none;
+      _product = null;
+      _productId = null;
+      _quantity = 1;
+      _date = null;
+      _noDate = false;
+      _capture = null;
+      _entries = [];
+      _error = null;
+      _done = null;
+      _busy = false;
+      _shooting = false;
+      // Der Lagerort bleibt stehen: beim Auspacken landet oft vieles am selben Ort.
+    });
+    _ean.clear();
+    _name.clear();
+    _goTo(_Step.barcode);
+  }
+
+  // ─── Barcode und Produkt ─────────────────────────────────────────────
+
+  void _barcodeFound(String code) {
     if (!mounted) return;
+    HapticFeedback.mediumImpact();
+    _reset();
+    _ean.text = code;
+    _goTo(_mode == _Mode.stockIn ? _Step.date : _Step.form);
+    _lookUp();
+  }
+
+  void _submitEan() {
+    FocusScope.of(context).unfocus();
+    final code = _ean.text.trim();
+    if (code.length < 4) {
+      setState(() => _error = 'Die EAN ist zu kurz.');
+      return;
+    }
+    _barcodeFound(code);
+  }
+
+  Future<void> _lookUp() async {
+    final run = _run;
+    setState(() {
+      _lookup = _Lookup.loading;
+      _error = null;
+    });
     try {
-      await _scannerController.start();
-      if (mounted) setState(() => _scannerRunning = true);
-    } catch (e) {
-      debugPrint('Scanner start failed: ${e.toString()}');
+      final result = await _scan.lookup(_ean.text);
+      final id = result.product?.id;
+      final entries =
+          _mode == _Mode.stockOut && id != null ? await _inventory.getInventoryForProduct(id) : <InventoryEntry>[];
+      if (!mounted || run != _run) return;
+      setState(() => _apply(result, entries));
+    } on FoodStockApiException catch (e) {
+      if (!mounted || run != _run) return;
+      setState(() {
+        _lookup = _Lookup.failed;
+        _error = e.message;
+      });
     }
   }
 
-  Future<void> _stopScannerSafely() async {
-    if (!_scannerRunning) return;
-    if (!mounted) return;
-    try {
-      await _scannerController.stop();
-      if (mounted) setState(() => _scannerRunning = false);
-    } catch (e) {
-      debugPrint('Scanner stop failed: ${e.toString()}');
-    }
-  }
-
-  Future<bool> _checkCameraPermission() async {
-    final status = await Permission.camera.status;
-    if (status.isGranted) {
-      if (mounted) setState(() => _cameraPermissionGranted = true);
-      return true;
-    }
-    final result = await Permission.camera.request();
-    final granted = result.isGranted;
-    if (mounted) setState(() => _cameraPermissionGranted = granted);
-    return granted;
-  }
-
-  Future<void> _initializeControllerAfterPermission() async {
-    final granted = await _checkCameraPermission();
-    if (!mounted) return;
-    if (granted) {
-      setState(() => _cameraPermissionGranted = true);
-      await _startScannerSafely();
-    }
+  void _apply(ScanResult result, List<InventoryEntry> entries) {
+    _product = result.product ?? result.suggestion;
+    _productId = result.product?.id;
+    _entries = entries;
+    _lookup = _productId != null
+        ? _Lookup.known
+        : (_product?.name ?? '').isNotEmpty
+            ? _Lookup.suggestion
+            : _Lookup.unknown;
+    if (_productId != null || _name.text.trim().isEmpty) _name.text = _product?.name ?? '';
+    final standard = _product?.defaultStorageLocationId;
+    if (standard != null && _locations.any((l) => l.id == standard)) _locationId = standard;
   }
 
   Future<void> _loadLocations() async {
-    final locations = await _storageService.getLocations();
-    if (mounted) {
-      setState(() => _locations = locations);
-    }
-  }
-
-  // ─── Barcode-Erkennung ──────────────────────────────────────────────
-
-  void _onBarcodeDetected(BarcodeCapture capture) {
-    if (_loading) return;
-
-    if (_phase == ScanPhase.barcode) {
-      final barcodes = capture.barcodes;
-      if (barcodes.isEmpty) return;
-      final raw = barcodes.first.rawValue;
-      if (raw == null || raw.isEmpty) return;
-      // wird später bei AuslagernMODE nach Product-Lookup gestoppt.
-      setState(() {
-        _barcode = raw;
-        _eanCode = raw;
-        _eanCodeController.text = raw;
-        _loading = true;
-        _error = null;
-      });
-
-      _stopScannerSafely(); // VERBIESSERUNG fix: Kamerain use-Kollision verhindern
-      _scanService.scanBarcode(barcode: raw).then((result) {
-        if (!mounted) return;
-        final (success, scanResult) = result;
-        if (success && scanResult != null && scanResult.found) {
-          final prod = scanResult.product;
-          setState(() {
-            _scannedProduct = prod;
-            if (prod != null) {
-              _productName = prod.name;
-              _scannedProductRemoteImageUrl = prod.displayImageUrl;
-              _scannedProductBase64 = prod.imageBase64;
-            }
-            _loading = false;
-          });
-          if (_mode == ScanMode.einlagern) {
-            // Einlagern: in MHD-Phase übergehen (Kamera läuft weiter)
-            if (mounted) setState(() => _phase = ScanPhase.mhd);
-            _startMhdCamera(); // VERBIESSERUNG fix: Rufe Startmhdkamera auf
-          } else {
-            // Auslagern: Produkt prüfen, Kamera danach stoppen
-            _handleAuslagernProductFound(prod);
-          }
-        } else {
-          setState(() {
-            _loading = false;
-            _error = 'Produkt nicht gefunden — bitte Name manuell eingeben.';
-          });
-          if (_mode == ScanMode.einlagern) {
-            if (mounted) setState(() => _phase = ScanPhase.mhd);
-            _startMhdCamera(); // VERBIESSERUNG fix: Rufe Startmhdkamera auf
-          } else {
-            _handleAuslagernProductNotFound();
-          }
-        }
-      });
-    }
-  }
-
-  Future<void> _startMhdCamera() async {
-    if (!mounted) return;
-    // Stop scanner and dispose existing MHD camera controller so hardware opens fresh!
-    await _stopScannerSafely();
-    await _disposeMhdCameraController();
-    // Allow brief OS pause for camera hardware release
-    await Future.delayed(const Duration(milliseconds: 150));
-    // Start the MHD camera controller
     try {
-      await _ensureMhdCameraController();
-    } catch (e) {
-      debugPrint('MHD Camera init error: $e');
-      if (mounted) setState(() => _error = 'Kamerafehler: $e');
+      final locations = await _locationService.getLocations();
+      if (!mounted) return;
+      setState(() {
+        _locations = locations;
+        if (!locations.any((l) => l.id == _locationId)) _locationId = null;
+        final standard = _product?.defaultStorageLocationId;
+        if (_locationId == null && locations.any((l) => l.id == standard)) _locationId = standard;
+      });
+    } on FoodStockApiException catch (e) {
+      if (mounted) setState(() => _error = 'Lagerorte nicht geladen: ${e.message}');
     }
-    if (mounted) setState(() {});
   }
 
-  // ─── Auslagern-Produkthandling ──────────────────────────────────────
+  Future<void> _addLocation() async {
+    final name = await askForName(context, title: 'Neuer Lagerort');
+    if (name == null) return;
+    try {
+      final created = await _locationService.create(name);
+      await _loadLocations();
+      if (mounted) setState(() => _locationId = created.id);
+    } on FoodStockApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
 
-  Future<void> _handleAuslagernProductFound(ProductSuggestion? prod) async {
-    if (!mounted) return;
-    _stopScannerSafely();
+  // ─── MHD ─────────────────────────────────────────────────────────────
 
-    if (prod != null && prod.id != null) {
-      final entries = await _inventoryService.getInventoryForProduct(prod.id!);
-      if (!mounted) return;
-      if (entries.isEmpty) {
-        setState(() {
-          _auslagernError = 'Produkt ist aktuell nicht eingelagert.';
-          _loading = false;
-          _phase = ScanPhase.done;
-        });
-        return;
+  void _dateFound(DateCapture capture) {
+    if (!mounted || _step != _Step.date) return;
+    HapticFeedback.mediumImpact();
+    _capture = capture;
+    _goTo(_Step.confirmDate);
+  }
+
+  Future<void> _shoot() async {
+    final run = _run;
+    setState(() {
+      _shooting = true;
+      _error = null;
+    });
+    DateCapture? capture;
+    try {
+      capture = await _engine.captureDate();
+    } catch (_) {
+      if (mounted) _error = 'Die Kamera hat kein Bild geliefert. Bitte noch einmal versuchen.';
+    }
+    if (!mounted || run != _run) return;
+    setState(() => _shooting = false);
+    if (_step != _Step.date) return;
+    capture != null ? _dateFound(capture) : _syncCamera();
+  }
+
+  /// Ausweichweg mit voller Auflösung und dem Autofokus der Kamera-App.
+  Future<void> _photoWithPhoneCamera() async {
+    final run = _run;
+    _phoneCamera = true;
+    _syncCamera();
+    DateCapture? capture;
+    try {
+      final photo = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400);
+      if (photo != null) {
+        final read = await _engine.readDateFromPhoto(photo.path);
+        final file = File(photo.path);
+        capture = DateCapture(reading: read.reading, text: read.text, preview: await file.readAsBytes());
+        await file.delete(); // MHD-Fotos werden nicht aufbewahrt.
       }
-      // Sortieren nach expirationDate aufsteigend (FIFO)
-      entries.sort((a, b) {
-        final da = a.expirationDate ?? '';
-        final db = b.expirationDate ?? '';
-        return da.compareTo(db);
-      });
-
-      final distinctDates = entries
-          .map((e) => e.expirationDate)
-          .where((d) => d != null && d.isNotEmpty)
-          .toSet()
-          .toList()
-        ..sort();
-
-      setState(() {
-        _auslagernProductId = prod.id;
-        _auslagernProductName = prod.name;
-        _auslagernProductImagePath = prod.displayImageUrl;
-        _auslagernProductBase64 = prod.imageBase64;
-        _auslagernEntries = entries;
-        _auslagernAvailableQuantity = entries.fold(0, (sum, e) => sum + e.quantity);
-        _auslagernTargetQuantity = 1;
-        _auslagernSelectedDates = _buildFifoDates(1, distinctDates);
-        _auslagernAvailableDates = distinctDates.where((d) => d != null).cast<String>().toList();
-        _auslagernError = null;
-        _loading = false;
-        _phase = ScanPhase.done;
-      });
+    } catch (e) {
+      if (mounted) _error = 'Foto konnte nicht ausgewertet werden: $e';
+    }
+    _phoneCamera = false;
+    if (!mounted) return;
+    if (capture != null && run == _run) {
+      _capture = capture;
+      _goTo(_Step.confirmDate);
     } else {
-      _handleAuslagernProductNotFound();
+      setState(() {});
+      _syncCamera();
     }
   }
 
-  Future<void> _handleAuslagernProductNotFound() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _auslagernError = 'Produkt nicht gefunden — bitte Name manuell eingeben.';
-      _phase = ScanPhase.done;
-    });
-  }
-
-  /// Baut FIFO-Datumsliste auf: Einheit k → k-tes ältestes Datum.
-  List<String?> _buildFifoDates(int count, List<String?> sortedDates) {
-    final result = <String?>[];
-    final nonNullDates = sortedDates.where((d) => d != null).cast<String>().toList();
-    for (int k = 0; k < count; k++) {
-      if (k < nonNullDates.length) {
-        result.add(nonNullDates[k]);
-      } else {
-        result.add(null);
-      }
-    }
-    return result;
-  }
-
-  // ─── MHD-Foto-Erfassung ─────────────────────────────────────────────
-
-
-  static CameraController? _mhdCameraController;
-
-  /// Initialisiert einen CameraController nach dem Vorbild der Testbench
-  /// (siehe ocr_testbench_page.dart _initCamera) und hält ihn als _mhdCameraController.
-  static Future<CameraController?> _ensureMhdCameraController() async {
-    if (_mhdCameraController != null &&
-        _mhdCameraController!.value.isInitialized &&
-        !_mhdCameraController!.value.hasError) {
-      return _mhdCameraController;
-    }
-    final status = await Permission.camera.request();
-    if (!status.isGranted) {
-      throw Exception('Kameraberechtigung verweigert');
-    }
-    final cameras = await availableCameras();
-    if (cameras.isEmpty) {
-      throw Exception('Keine Kamera verfügbar');
-    }
-    final backCamera = cameras.firstWhere(
-      (c) => c.lensDirection == CameraLensDirection.back,
-      orElse: () => cameras.first,
-    );
-    final controller = CameraController(
-      backCamera,
-      ResolutionPreset.medium,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.jpeg,
-    );
-    await controller.initialize();
-    await controller.setFlashMode(FlashMode.off);
-    controller.addListener(_onCameraControllerError);
-    _mhdCameraController = controller;
-    return controller;
-  }
-
-  static Future<void> _disposeMhdCameraController() async {
-    _mhdCameraController?.removeListener(_onCameraControllerError);
-    await _mhdCameraController?.dispose();
-    _mhdCameraController = null;
-  }
-
-  static void _onCameraControllerError() {
-    if (_mhdCameraController != null && _mhdCameraController!.value.hasError) {
-      final errorDescription = _mhdCameraController!.value.errorDescription;
-      debugPrint('MHD Kamera Stream-Fehler: $errorDescription');
-    }
-  }
-
-  /// Identische Fehlerbehandlung wie ocr_testbench_page.dart Zeilen 182-224
-  /// Fängt ein Foto mit dem CameraController und wertet es mit Google ML Kit OCR aus.
-  /// Verwendet das gleiche Muster wie ocr_testbench_page.dart: bakeOrientation, Crop, TextRecognizer.
-  Future<void> _captureMhdPhotoWithOcr() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-      _mhdImagePath = null;
-      _hasMhdImage = false;
-      _ocrRawText = null;
-    });
-
-    late CameraController controller;
-    try {
-      // Kamera-Controller sicherstellen (bereits initialisiert via _ensureMhdCameraController)
-      if (_mhdCameraController == null || !_mhdCameraController!.value.isInitialized) {
-        throw Exception('CameraController nicht initialisiert');
-      }
-      controller = _mhdCameraController!;
-
-      // Bild aufnehmen (CameraController takePicture ist auf S9+ stabil mit JPEG)
-      final image = await controller.takePicture();
-      if (!mounted) return;
-
-      // Bytes aus dem Bild lesen
-      final pngBytes = await image.readAsBytes();
-      if (!mounted) return;
-
-      // Bild dekodieren und EXIF-Orientierung korrigieren
-      final decoded = img.decodeImage(pngBytes);
-      if (decoded == null) throw Exception('Bild konnte nicht decodiert werden');
-      final fixed = img.bakeOrientation(decoded);
-
-      // ROI-Zuschneiden: 80% Breite, zentriert, ~29% Höhe (entspricht vorherigem _cropToRoi)
-      final imgw = fixed.width;
-      final imgh = fixed.height;
-      final roiLeft = (imgw * 0.10).round();
-      final roiWidth = (imgw * 0.80).round();
-      final roiHeight = (imgh * 0.29).round();
-      final roiTop = (imgh - roiHeight).round() ~/ 2;
-      if (roiWidth <= 0 || roiHeight <= 0) throw Exception('Ungültige ROI-Maße');
-
-      final cropped = img.copyCrop(fixed, x: roiLeft, y: roiTop, width: roiWidth, height: roiHeight);
-      if (cropped.width <= 0 || cropped.height <= 0) throw Exception('Crop-Ergebnis ungültig');
-
-      // Geschnittenes Bild als PNG speichern
-      final tempDir = await getTemporaryDirectory();
-      final croppedPath = '${tempDir.path}/mhd_capture_${DateTime.now().millisecondsSinceEpoch}.png';
-      final croppedBytes = img.encodePng(cropped);
-      await File(croppedPath).writeAsBytes(croppedBytes);
-
-      // OCR mit Google ML Kit durchführen
-      final recognizer = TextRecognizer();
-      final inputImage = InputImage.fromFilePath(croppedPath);
-      final recognized = await recognizer.processImage(inputImage);
-      recognizer.close();
-
-      final rawText = recognized.text;
-      if (!mounted) return;
-
-      // Datum parsen
-      final parsed = _parseDateString(rawText);
-      setState(() {
-        _ocrRawText = rawText;
-        _mhdImagePath = croppedPath;
-        _hasMhdImage = true;
-        _loading = false;
-      });
-
-      if (parsed != null) {
-        final parts = parsed.split('-');
-        if (parts.length == 3) {
-          _mhdDay = int.parse(parts[2]);
-          _mhdMonth = int.parse(parts[1]);
-          _mhdYear = int.parse(parts[0]);
-        }
-      }
-      _phase = ScanPhase.done;
-
-      // Scanner nach MHD-Erfassung stoppen (Einlagern)
-      if (_mode == ScanMode.einlagern) {
-        await _stopScannerSafely();
-      }
-    } catch (e, st) {
-      if (mounted) {
-        setState(() {
-          _error = 'Fehler bei MHD-Foto/OCR: ${e.toString()}';
-          _loading = false;
-        });
-      }
-      debugPrint('MHD Foto OCR error: $e\n$st');
-    }
-  }
-
-  /// Scannt ein Bild mit dem internen CameraX-Controller und führt OCR durch.
-  /// Delegiert an _captureMhdPhotoWithOcr().
-  Future<void> _scanMhdWithSystemCamera() async {
-    await _captureMhdPhotoWithOcr();
-  }
-
-  // ─── Datum-Parsing ──────────────────────────────────────────────────
-
-  String? _parseDateString(String raw) {
-    var m = _datePattern.firstMatch(raw);
-    if (m == null) {
-      m = _datePatternFallback.firstMatch(raw);
-    }
-    if (m == null) return null;
-    final day = int.tryParse(m.group(1)!);
-    final month = int.tryParse(m.group(2)!);
-    final yearRaw = m.group(3)!;
-    final yearFull = yearRaw.length <= 2
-        ? (int.tryParse(yearRaw)! + 2000)
-        : int.tryParse(yearRaw);
-    if (day == null || month == null || yearFull == null) return null;
-    if (day < 1 || day > 31 || month < 1 || month > 12 || yearFull < 1900) return null;
-    return '${yearFull.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
-  }
-
-  // ─── Validierung & Speichern (Einlagern) ────────────────────────────
-
-  bool get _isSaveEnabled {
-    return _barcode != null &&
-        _productName != null && _productName!.trim().isNotEmpty &&
-        _quantity >= 1 &&
-        _mhdDate.isNotEmpty &&
-        _selectedLocationId != null;
-  }
-
-  void _resetForm() {
-    setState(() {
-      _barcode = null;
-      _eanCode = null;
-      _eanCodeController.text = '';
-      _scannedProduct = null;
-      _scannedProductRemoteImageUrl = null;
-      _scannedProductBase64 = null;
-      _productName = null;
-      _productNameController.text = '';
-      _quantity = 1;
-      _selectedLocationId = null;
-      _updateMhdDateToToday();
-      _productImagePath = null;
-      _hasProductImage = false;
-      _mhdImagePath = null;
-      _hasMhdImage = false;
-      _croppedImageFile = null;
-      _ocrRawText = null;
-      _loading = false;
-      _error = null;
-    });
-  }
-
-  Future<void> _saveInventory() async {
-    if (!_isSaveEnabled || _saveInProgress) return;
-    if (!mounted) return;
-    setState(() {
-      _saveInProgress = true;
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final user = await _authService.getCurrentUser();
-      final addedBy = user?.id ?? 0;
-      final locId = int.tryParse(_selectedLocationId!) ?? 0;
-      // Produkt-ID: wenn vorhanden aus Scan nehmen, sonst neu anlegen
-      int productId = _scannedProduct?.id ?? 0;
-      if (productId == 0 && _barcode != null && _productName != null) {
-        // Neues Produkt anlegen (POST /products) — sonst 404 bei POST /inventory
-        final createdId = await _scanService.createProduct(
-          barcode: _barcode!,
-          name: _productName!.trim(),
-        );
-        if (createdId == null || createdId == 0) {
-          setState(() {
-            _error = 'Produkt konnte nicht angelegt werden — bitte Barcode und Namen prüfen.';
-          });
-          return;
-        }
-        productId = createdId;
-      }
-      final result = await _inventoryService.createInventoryEntry(
-        productId: productId,
-        quantity: _quantity,
-        expirationDate: _mhdDate,
-        storageLocationId: locId,
-        addedBy: addedBy,
-      );
-      if (result != null && mounted) {
-        widget.onNavigateToHome();
-      } else if (mounted) {
-        final detailedError = _inventoryService.getLastErrorCode();
-        setState(() {
-          _error = 'Speichern fehlgeschlagen: $detailedError';
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'Fehler: ${e.toString()}';
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _saveInProgress = false);
-        _showSaveResultDialog();
-        _resetForm();
-      }
-    }
-  }
-
-  void _showSaveResultDialog() {
-    if (!mounted) return;
-    if (_error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_error!),
-          backgroundColor: Theme.of(context).colorScheme.error,
-          duration: const Duration(seconds: 4),
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Eintrag erfolgreich gespeichert.'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-    }
-  }
-
-  // ─── Auslagern-Bestätigung (FIFO-Konsum) ────────────────────────────
-
-  Future<void> _confirmAuslagern() async {
-    if (!mounted) return;
-    if (_auslagernProductId == null || _auslagernTargetQuantity < 1) return;
-    setState(() {
-      _loading = true;
-      _auslagernError = null;
-    });
-    try {
-      final result = await _inventoryService.consume(
-        _auslagernProductId!,
-        _auslagernTargetQuantity,
-        'Auslagereduktion',
-      );
-      if (result != null && mounted) {
-        widget.onNavigateToHome();
-      } else if (mounted) {
-        final detailedError = _inventoryService.getLastErrorCode();
-        setState(() {
-          _auslagernError = 'Auslagern fehlgeschlagen: $detailedError';
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _auslagernError = 'Fehler: ${e.toString()}';
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  // ─── Produktbild ────────────────────────────────────────────────────
-
-  Future<void> _takeProductImage() async {
-    final source = await showDialog<String>(
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final first = DateTime(now.year - 2), last = DateTime(now.year + 15, 12, 31);
+    var initial = _capture?.reading?.date ?? _date ?? now;
+    if (initial.isBefore(first) || initial.isAfter(last)) initial = now;
+    final picked = await showDatePicker(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Produktfoto auswählen'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'camera'),
-            child: const Text('Kamera'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'gallery'),
-            child: const Text('Galerie'),
-          ),
-        ],
-      ),
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
+      helpText: 'Mindesthaltbarkeitsdatum',
     );
-    if (!mounted) return;
-    final image = await _imagePicker.pickImage(
-      source: source == 'gallery' ? ImageSource.gallery : ImageSource.camera,
-      imageQuality: 85,
-      maxWidth: 512,
-      maxHeight: 512,
-    );
-    if (image != null && mounted) {
-      setState(() {
-        _productImagePath = image.path;
-        _hasProductImage = true;
-      });
+    if (picked != null && mounted) _acceptDate(picked);
+  }
+
+  void _acceptDate(DateTime date) {
+    _date = date;
+    _noDate = false;
+    _goTo(_Step.form);
+  }
+
+  void _retakeDate() {
+    _capture = null;
+    _goTo(_Step.date);
+  }
+
+  // ─── Buchen ──────────────────────────────────────────────────────────
+
+  bool get _canStore =>
+      !_busy &&
+      _lookup != _Lookup.loading &&
+      _lookup != _Lookup.none &&
+      _name.text.trim().length >= 2 &&
+      (_date != null || _noDate) &&
+      (_locationId != null || _locations.isEmpty);
+
+  int get _available => _entries.fold(0, (sum, e) => sum + e.quantity);
+  bool get _canTake => !_busy && _productId != null && _quantity <= _available;
+
+  /// Führt eine Buchung aus. Bei einem Fehler bleiben alle Eingaben stehen.
+  Future<void> _book(Future<String> Function() action) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final message = await action();
+      if (!mounted) return;
+      _reset();
+      setState(() => _done = message);
+    } on FoodStockApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e.isOffline ? '${e.message} Deine Eingaben sind noch da, tippe einfach erneut.' : e.message;
+        });
+      }
     }
   }
 
-  // ─── Modus-Umschaltung ──────────────────────────────────────────────
+  Future<void> _store() => _book(() async {
+        final name = _name.text.trim();
+        if (_productId == null && _lookup == _Lookup.failed) {
+          // Der Server war beim Scannen weg: erst nachsehen, ob es das Produkt schon gibt.
+          _productId = (await _scan.lookup(_ean.text)).product?.id;
+        }
+        _productId ??= (await _products.createProduct(
+          barcode: _ean.text,
+          name: name,
+          manufacturer: _product?.manufacturer,
+          category: _product?.category,
+          defaultStorageLocationId: _locationId,
+        ))
+            .id;
+        await _inventory.add(
+          productId: _productId!,
+          quantity: _quantity,
+          expirationDate: _date,
+          storageLocationId: _locationId,
+          operationId: _operationId('add $_productId $_quantity $_date $_locationId'),
+        );
+        return '$_quantity × $name eingelagert';
+      });
 
-  void _toggleMode() {
-    if (!mounted) return;
-    // Scanner vor dem Moduswechsel stoppen, damit er danach frisch startet
-    _stopScannerSafely();
-    setState(() {
-      _mode = _mode == ScanMode.einlagern ? ScanMode.auslagern : ScanMode.einlagern;
-      _resetForNewMode();
+  Future<void> _take() => _book(() async {
+        await _inventory.consume(
+          productId: _productId!,
+          quantity: _quantity,
+          operationId: _operationId('take $_productId $_quantity'),
+        );
+        return '$_quantity × ${_name.text} ausgelagert';
+      });
+
+  /// Geöffnet: ein Stück entnehmen und mit kürzerem MHD wieder einlagern.
+  Future<void> _open() async {
+    final source = fefoPlan(_entries, 1).first.$1;
+    // Nach einem Abbruch mit demselben Datum weitermachen, nicht neu fragen.
+    final until = _reopenUntil ?? await askOpenedUntil(context, original: source.expirationDate);
+    if (until == null || !mounted) return;
+    await _book(() async {
+      await _inventory.consume(
+        productId: _productId!,
+        quantity: 1,
+        reason: 'geöffnet',
+        operationId: _operationId('open-take $_productId'),
+      );
+      if (mounted) setState(() => _reopenUntil = until);
+      await _inventory.add(
+        productId: _productId!,
+        quantity: 1,
+        expirationDate: until,
+        storageLocationId: source.storageLocationId,
+        operationId: _operationId('open-add $_productId'),
+      );
+      return '${_name.text} geöffnet, haltbar bis ${formatDate(until)}';
     });
-    // Scanner sofort nach dem Umschalten aktivieren
-    _startScannerSafely();
   }
 
-  void _resetForNewMode() {
-    _stopScannerSafely();
-    setState(() {
-      _phase = ScanPhase.barcode;
-      _barcode = null;
-      _eanCode = null;
-      _scannedProduct = null;
-      _productName = null;
-      _quantity = 1;
-      _selectedLocationId = null;
-      _updateMhdDateToToday();
-      _productImagePath = null;
-      _hasProductImage = false;
-      _mhdImagePath = null;
-      _hasMhdImage = false;
-      _croppedImageFile = null;
-      _loading = false;
-      _error = null;
-      _auslagernProductId = null;
-      _auslagernProductName = null;
-      _auslagernProductImagePath = null;
-      _auslagernProductBase64 = null;
-      _auslagernStorageLocationName = null;
-      _auslagernEntries = [];
-      _auslagernAvailableQuantity = 0;
-      _auslagernTargetQuantity = 1;
-      _auslagernSelectedDates = [];
-      _auslagernAvailableDates = [];
-      _auslagernError = null;
-      _auslagernSelectedDates = [];
-      _scannedProductRemoteImageUrl = null;
-      _scannedProductBase64 = null;
-    });
-    // Scanner nach Reset starten
-    _startScannerSafely();
-  }
-
-  /// Startet den Scanner sofort ohne Formular-Reset (für Kamera-Icon neben EAN-Feld).
-  Future<void> _startBarcodeScan() async {
-    if (!mounted) return;
-    await _startScannerSafely();
-  }
-
-  // ─── Build ───────────────────────────────────────────────────────────
+  // ─── Oberfläche ──────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final modeLabel = _mode == ScanMode.einlagern ? 'Einlagern' : 'Auslagern';
-    final modeIcon = _mode == ScanMode.einlagern ? Icons.arrow_downward : Icons.arrow_upward;
-
+    final height = MediaQuery.sizeOf(context).height;
     return Scaffold(
       appBar: AppBar(
-        title: Text(modeLabel),
+        title: const Text('Scannen'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: _onBackPressed,
+          tooltip: 'Zur Startseite',
+          onPressed: widget.onNavigateToHome,
         ),
         actions: [
-          // Modus-Umschalt-Button
-          IconButton(
-            icon: Icon(modeIcon, color: cs.primary),
-            tooltip: _mode == ScanMode.einlagern ? 'Mode wechseln: Auslagern' : 'Mode wechseln: Einlagern',
-            onPressed: _toggleMode,
-          ),
-          const SizedBox(width: 4),
-          // Speichern / Auslagern-bestätigen
-          ElevatedButton.icon(
-            onPressed: _mode == ScanMode.einlagern
-                ? (_isSaveEnabled && !_saveInProgress ? _saveInventory : null)
-                : (_auslagernCanConfirm() ? _confirmAuslagern : null),
-            icon: _saveInProgress || (_mode == ScanMode.auslagern && _loading)
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(_mode == ScanMode.einlagern ? Icons.save : Icons.shopping_cart_outlined, size: 18),
-            label: Text(_mode == ScanMode.einlagern ? 'Speichern' : 'Auslagern'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: cs.primary,
-              foregroundColor: cs.onPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            ),
-          ),
-          const SizedBox(width: 4),
-          // "Produkt geöffnet"-Button (nur Auslagern, wenn Produkt geladen)
-          if (_mode == ScanMode.auslagern && _auslagernProductId != null)
-            IconButton(
-              icon: const Icon(Icons.open_in_new, color: Colors.orange),
-              tooltip: 'Produkt geöffnet',
-              onPressed: _showProductOpenedDialog,
+          if (_step != _Step.barcode)
+            TextButton.icon(
+              onPressed: _busy ? null : _reset,
+              icon: const Icon(Icons.restart_alt),
+              label: const Text('Neu beginnen'),
             ),
         ],
       ),
       body: Column(
         children: [
-          // Kamera-Bereich (oben)
-          if (_barcode == null || _phase == ScanPhase.barcode)
-            Expanded(
-              flex: 2,
-              child: _buildCameraArea(context, cs),
-            )
-          else
-            Expanded(
-              flex: 2,
-              child: _buildPostScanCameraArea(context, cs),
-            ),
-          // Formular-Bereich (unten)
           Expanded(
-            child: _buildFormArea(context, cs),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPostScanCameraArea(BuildContext context, ColorScheme cs) {
-    // Nach EAN-Scan: Kamera bleibt aktiv bis MHD erfasst (Einlagern)
-    // oder zeigt Auslagern-Info
-    if (_mode == ScanMode.einlagern) {
-      if (_phase == ScanPhase.mhd) {
-        return _buildMhdCamera(cs);
-      } else {
-        return _buildDoneCamera(cs);
-      }
-    } else {
-      // Auslagern: Kamera nach EAN-Scan nicht mehr nötig
-      return _buildDoneCamera(cs);
-    }
-  }
-
-  // ─── Kamera-Bereich ─────────────────────────────────────────────────
-
-  Widget _buildCameraArea(BuildContext context, ColorScheme cs) {
-    if (_phase == ScanPhase.barcode) {
-      return _buildBarcodeCamera(cs);
-    } else {
-      return _buildBarcodeCamera(cs); // fallback
-    }
-  }
-
-  Widget _buildBarcodeCamera(ColorScheme cs) {
-    if (!_cameraPermissionGranted) {
-      return _cameraPermissionUI(cs);
-    }
-    if (_loading && _barcode == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    return MobileScanner(
-      controller: _scannerController,
-      onDetect: _onBarcodeDetected,
-      overlayBuilder: (context, constraints) => _scannerOverlay(cs, constraints),
-      placeholderBuilder: (context, child) => Container(
-        color: cs.surface,
-        child: const Center(child: CircularProgressIndicator()),
-      ),
-      errorBuilder: _buildScannerError(cs),
-    );
-  }
-
-  MobileScannerErrorBuilder _buildScannerError(ColorScheme cs) {
-    return (context, error, child) {
-      String title;
-      String detail;
-      String? actionLabel;
-      VoidCallback? onAction;
-
-      switch (error.errorCode) {
-        case MobileScannerErrorCode.permissionDenied:
-          title = 'Kamera‑Berechtigung verweigert';
-          detail = 'Bitte erlauben Sie den Kamera‑Zugriff in den App‑Einstellungen.';
-          actionLabel = 'Berechtigung erteilen / Einstellungen öffnen';
-          onAction = () => openAppSettings();
-          break;
-        case MobileScannerErrorCode.unsupported:
-          title = 'Scannen nicht unterstützt';
-          detail = 'Dieses Gerät unterstützt das Barcode‑Scannen nicht.';
-          break;
-        case MobileScannerErrorCode.genericError:
-          title = 'Kamera‑Fehler';
-          detail = error.errorDetails?.message ?? 'Unbekannter Fehler beim Öffnen der Kamera.';
-          break;
-        case MobileScannerErrorCode.controllerUninitialized:
-          title = 'Controller nicht bereit';
-          detail = 'Der Kameracontroller wurde nicht initialisiert.';
-          break;
-        case MobileScannerErrorCode.controllerDisposed:
-          title = 'Controller freigegeben';
-          detail = 'Der Kameracontroller wurde bereits freigegeben.';
-          break;
-        default:
-          title = 'Fehler';
-          detail = error.toString();
-      }
-
-      return ColoredBox(
-        color: cs.surface,
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, color: cs.error, size: 48),
-              const SizedBox(height: 12),
-              Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              Text(detail, textAlign: TextAlign.center,
-                  style: TextStyle(color: cs.onSurface.withAlpha(180))),
-              const SizedBox(height: 12),
-              if (actionLabel != null && onAction != null)
-                ElevatedButton(onPressed: onAction, child: Text(actionLabel)),
-            ],
-          ),
-        ),
-      );
-    };
-  }
-
-  Widget _scannerOverlay(ColorScheme cs, BoxConstraints constraints) {
-    return Stack(
-      children: [
-        Center(
-          child: Container(
-            width: 220,
-            height: 120,
-            decoration: BoxDecoration(
-              border: Border.all(color: cs.primary, width: 2),
-              borderRadius: BorderRadius.circular(12),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  cs.primary.withAlpha(0),
-                  cs.primary.withAlpha(60),
-                  cs.primary.withAlpha(0),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: SegmentedButton<_Mode>(
+                      segments: const [
+                        ButtonSegment(value: _Mode.stockIn, label: Text('Einlagern'), icon: Icon(Icons.south)),
+                        ButtonSegment(value: _Mode.stockOut, label: Text('Auslagern'), icon: Icon(Icons.north)),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: _busy ? null : (s) => _reset(mode: s.first),
+                    ),
+                  ),
+                  if (_step == _Step.barcode)
+                    SizedBox(
+                      height: height * 0.36,
+                      child: CameraPane(engine: _engine, label: 'Barcode in den Rahmen halten', windowHeight: 150),
+                    ),
+                  if (_step == _Step.date) ..._dateCamera(height),
+                  if (_step == _Step.confirmDate) _confirmDate(),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _form()),
+                  ),
                 ],
               ),
             ),
           ),
-        ),
-        Positioned(
-          top: 16,
-          right: 70,
-          child: Material(
-            color: cs.surface.withAlpha(220),
-            borderRadius: BorderRadius.circular(20),
-            child: IconButton(
-              icon: Icon(_eanTorchOn ? Icons.flash_on : Icons.flash_off, size: 20, color: cs.onSurface),
-              onPressed: () async { await _scannerController.toggleTorch(); setState(() => _eanTorchOn = !_eanTorchOn); },
-            ),
-          ),
-        ),
-        // Close button (X icon) in top-right corner
-        Positioned(
-          top: 16,
-          right: 16,
-          child: Material(
-            color: cs.surface.withAlpha(220),
-            borderRadius: BorderRadius.circular(20),
-            child: InkWell(
-              onTap: _triggerReScan,
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Icon(Icons.close, size: 20, color: cs.onSurface),
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          bottom: 24,
-          left: 0,
-          right: 0,
-          child: Center(
-            child: Text(
-              _mode == ScanMode.einlagern
-                  ? 'Barcode ausrichten und scannen'
-                  : 'Barcode ausrichten und scannen',
-              style: TextStyle(color: cs.onSurface.withAlpha(180), fontSize: 14),
-            ),
-          ),
-        ),
-      ],
+          if (_step == _Step.form) _actions(),
+        ],
+      ),
     );
   }
 
-  // ─── MHD-Overlay & Crop-Debug (Zustandsmethoden) ──────────────────────
-
-  Widget _MhdOverlay({required double roiHeight, required ColorScheme cs}) {
-    return CustomPaint(
-      painter: _MhdOverlayPainter(cs, roiHeightDp: roiHeight),
-    );
-  }
-
-  /// Kleine Vorschau des zugeschnittenen ROI-Bildes (Debug).
-  Widget _CropDebugThumbnail(ColorScheme cs) {
-    return Material(
-      color: cs.surface.withAlpha(220),
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Crop-Debug-Bild: siehe Vorschau'),
-              duration: Duration(seconds: 1),
-            ),
-          );
-        },
-        child: Container(
-          width: 96,
-          height: 72,
-          padding: const EdgeInsets.all(3),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(5),
-            child: Stack(
-              children: [
-                Image.file(
-                  File(_croppedImageFile!),
-                  fit: BoxFit.cover,
-                  width: double.infinity,
-                  height: double.infinity,
+  List<Widget> _dateCamera(double height) => [
+        SizedBox(
+          height: height * 0.36,
+          child: CameraPane(engine: _engine, label: 'MHD in den Rahmen halten', windowHeight: 96),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_showDateHint) ...[
+                const Text(
+                  'Noch kein Datum erkannt. Licht einschalten, Abstand ändern oder das Datum von Hand wählen.',
+                  textAlign: TextAlign.center,
                 ),
-                Positioned(
-                  bottom: 2,
-                  right: 2,
-                  child: Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: cs.surface,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: const Icon(Icons.crop, size: 12, color: Colors.green),
-                  ),
-                ),
+                const SizedBox(height: 8),
               ],
-            ),
+              FilledButton.icon(
+                onPressed: _shooting ? null : _shoot,
+                icon: _shooting ? const SmallSpinner() : const Icon(Icons.camera_alt),
+                label: const Text('Foto auswerten'),
+              ),
+              _dateAlternatives(),
+              if (_debug)
+                ValueListenableBuilder(
+                  valueListenable: _engine.rawText,
+                  builder: (_, text, _) => SelectableText('OCR: ${text.isEmpty ? '–' : text}'),
+                ),
+            ],
           ),
+        ),
+      ];
+
+  Widget _dateAlternatives() => Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          TextButton.icon(
+            onPressed: _shooting ? null : _pickDate,
+            icon: const Icon(Icons.edit_calendar),
+            label: const Text('Von Hand'),
+          ),
+          TextButton.icon(
+            onPressed: _shooting ? null : _photoWithPhoneCamera,
+            icon: const Icon(Icons.photo_camera_outlined),
+            label: const Text('Handy-Kamera'),
+          ),
+          TextButton(
+            onPressed: _shooting
+                ? null
+                : () {
+                    _date = null;
+                    _noDate = true;
+                    _goTo(_Step.form);
+                  },
+            child: const Text('Ohne MHD'),
+          ),
+        ],
+      );
+
+  Widget _confirmDate() {
+    final theme = Theme.of(context);
+    final capture = _capture!;
+    final reading = capture.reading;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (capture.preview != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  height: 110,
+                  child: Image.memory(capture.preview!, fit: BoxFit.contain, cacheWidth: 900),
+                ),
+              ),
+            const SizedBox(height: 12),
+            if (reading != null) ...[
+              Text('Erkanntes Datum', textAlign: TextAlign.center, style: theme.textTheme.labelLarge),
+              Text(formatDate(reading.date), textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
+              if (reading.monthOnly)
+                const Text('Aufgedruckt ist nur der Monat, es gilt der letzte Tag.', textAlign: TextAlign.center),
+              if (daysUntil(reading.date) <= 0)
+                Text(expiryText(reading.date),
+                    textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: () => _acceptDate(reading.date),
+                icon: const Icon(Icons.check),
+                label: const Text('Übernehmen'),
+              ),
+            ] else
+              Text('Kein Datum erkannt.', textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _retakeDate,
+              icon: const Icon(Icons.replay),
+              label: const Text('Neu aufnehmen'),
+            ),
+            _dateAlternatives(),
+            if (_debug) SelectableText('OCR: ${capture.text}'),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildMhdCamera(ColorScheme cs) {
-    if (!_cameraPermissionGranted) {
-      return _cameraPermissionUI(cs);
-    }
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final preview = _mhdCameraController?.value.previewSize;
-    final w = preview?.height ?? 720.0;  // Camera preview is rotated (camera sensor orientation)
-    final h = preview?.width ?? 1280.0;
-    return Stack(
-      children: [
-        // ─── Kamera-Vorschau (Testbench-Muster, Pixelfläche) ───
-        Positioned.fill(
-          child: ClipRect(
-            child: FittedBox(
-              fit: BoxFit.cover,
-              child: SizedBox(
-                width: w,
-                height: h,
-                child: (_mhdCameraController != null && _mhdCameraController!.value.isInitialized)
-                    ? CameraPreview(
-                        _mhdCameraController!,
-                        key: ValueKey('mhd_preview_${_mhdCameraController!.cameraId}'),
-                      )
-                    : const Center(child: CircularProgressIndicator()),
-              ),
-            ),
+  List<Widget> _form() {
+    const gap = SizedBox(height: 16);
+    return [
+      TextField(
+        controller: _ean,
+        enabled: _step == _Step.barcode,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(14)],
+        onSubmitted: (_) => _submitEan(),
+        decoration: InputDecoration(
+          labelText: _step == _Step.barcode ? 'EAN von Hand eingeben' : 'EAN',
+          border: const OutlineInputBorder(),
+          suffixIcon: _step == _Step.barcode
+              ? IconButton(tooltip: 'EAN suchen', onPressed: _submitEan, icon: const Icon(Icons.search))
+              : null,
+        ),
+      ),
+      if (_done != null) ...[gap, MessageBox(_done!, ok: true)],
+      if (_error != null) ...[gap, MessageBox(_error!)],
+      if (_lookup == _Lookup.failed)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _busy ? null : _lookUp,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Produkt erneut suchen'),
           ),
         ),
-        // ─── Abschattung außen, MHD-Zone hell ────────────────────────────────
-        Positioned.fill(
-          child: _MhdOverlay(roiHeight: 70.0, cs: cs),
-        ),
-        // ─── Inhalt (leer, damit Stack nicht kollabiert) ──────────────────────
-        const SizedBox.expand(),
-        // ─── Beschriftung über der ROI ────────────────────────────────────────
-        Positioned(
-          top: 12,
-          left: 0,
-          right: 0,
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: cs.primary.withAlpha(210),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: const Text(
-                'MHD-Zone — Datum mittig anpeilen',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
+      if (_lookup == _Lookup.loading) ...[gap, const Center(child: CircularProgressIndicator())],
+      if (_lookup != _Lookup.none && _lookup != _Lookup.loading) ...[
+        gap,
+        if (_mode == _Mode.stockIn) ..._stockInFields(gap) else ..._stockOutFields(gap),
+      ],
+    ];
+  }
+
+  List<Widget> _stockInFields(Widget gap) => [
+        TextField(
+          controller: _name,
+          enabled: _productId == null && !_busy,
+          maxLength: _productId == null ? 255 : null,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'Produkt',
+            counterText: '',
+            helperText: switch (_lookup) {
+              _Lookup.known => 'Bekannt, aktuell ${_product?.stock ?? 0} im Bestand',
+              _Lookup.suggestion => 'Neu. Vorschlag von Open Food Facts, bitte prüfen',
+              _Lookup.unknown => 'Neues Produkt, bitte Namen eingeben',
+              _ => null,
+            },
+            border: const OutlineInputBorder(),
           ),
         ),
-        // ─── Re-Take / Foto-Button ────────────────────────────────────────────
-        Positioned(
-          bottom: 16,
-          left: 16,
-          right: 16,
-          child: Row(
+        gap,
+        if (_step == _Step.form) ...[
+          Row(
             children: [
               Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => _captureMhdPhotoWithOcr(),
-                  icon: const Icon(Icons.camera_alt, size: 20),
-                  label: const Text('Foto aufnehmen (Datum anpeilen)'),
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _pickDate,
+                  icon: const Icon(Icons.event),
+                  label: Text(_date == null ? 'Ohne MHD' : 'MHD ${formatDate(_date!)}'),
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton(
-                icon: Icon(_torchEnabled ? Icons.flash_on : Icons.flash_off),
-                tooltip: 'Taschenlampe',
-                style: IconButton.styleFrom(
-                  backgroundColor: _torchEnabled ? Colors.amber : Colors.grey.shade700,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () async {
-                  if (_mhdCameraController != null &&
-                      _mhdCameraController!.value.isInitialized) {
-                    await _mhdCameraController!.setFlashMode(
-                      _torchEnabled ? FlashMode.off : FlashMode.torch,
-                    );
-                    setState(() => _torchEnabled = !_torchEnabled);
-                  }
-                },
+              IconButton.filledTonal(
+                tooltip: 'MHD neu aufnehmen',
+                onPressed: _busy ? null : _retakeDate,
+                icon: const Icon(Icons.camera_alt),
               ),
             ],
           ),
-        ),
-        // ─── Debug-Vorschau: zugeschnittenes ROI-Bild ─────────────────────────
-        if (_showOcrDebug && _croppedImageFile != null && _hasMhdImage)
-          Positioned(
-            top: 56,
-            right: 8,
-            child: _CropDebugThumbnail(cs),
-          ),
-      ],
-    );
-  }
-
-  /// Sensor-Seitenverhältnis aus der Kameramodell-Hardware (Fallback 4:3).
-  /// [_scannerController] ist Barcode-Scanner-Referenz; Kamera-Eigenschaften
-  /// aus [_mhdCameraController] retten Preview-Layout auf physische Sensor-Format.
-  double get _cameraAspectRatio {
-    try {
-      final preview = _mhdCameraController?.value.previewSize;
-      if (preview != null && preview.width > 0 && preview.height > 0) {
-        return preview.width / preview.height;
-      }
-    } catch (_) {}
-    return 4 / 3;
-  }
-
-  /// Pixelfläche der Kamerapreview, sofern bekannt, andernfalls 720×960.
-  Size get _cameraPreviewPixelSize {
-    try {
-      final p = _mhdCameraController?.value.previewSize;
-      if (p != null && p.width > 0 && p.height > 0) {
-        return Size(p.width.toDouble(), p.height.toDouble());
-      }
-    } catch (_) {}
-    return const Size(720, 960);
-  }
-
-  /// Verlässt den Done-Zustand und öffnet erneut die MHD-Kamera.
-  Future<void> _reopenMhdCamera() async {
-    if (!mounted) return;
-    setState(() {
-      _phase = ScanPhase.mhd;
-      _loading = false;
-      _error = null;
-      _hasMhdImage = false;
-      _croppedImageFile = null;
-      _ocrRawText = null;
-    });
-    // VERBIESSERUNG fix: Öffne MHD-Kamera statt Scanner-Kamera neu
-    _startMhdCamera();
-  }
-
-  Widget _buildDoneCamera(ColorScheme cs) {
-    // Kompakte Statuszeile (~44px Höhe) statt großer Banner
-    return Container(
-      height: 44,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: cs.outline.withAlpha(60), width: 1),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        children: [
-          Icon(Icons.check_circle, size: 20, color: cs.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Erfassung abgeschlossen — Produktdetails unten prüfen und speichern',
-              style: TextStyle(
-                color: cs.onSurface,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
+          gap,
         ],
-      ),
-    );
-  }
-
-  Widget _cameraPermissionUI(ColorScheme cs) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.camera_alt_outlined, size: 64, color: cs.onSurface.withAlpha(100)),
-          const SizedBox(height: 16),
-          Text('Kamera-Berechtigung fehlt',
-              style: TextStyle(color: cs.onSurface.withAlpha(180), fontSize: 14)),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _checkCameraPermission,
-            icon: const Icon(Icons.camera),
-            label: const Text('Berechtigung anfordern'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ─── Formular-Bereich ───────────────────────────────────────────────
-
-  Widget _buildFormArea(BuildContext context, ColorScheme cs) {
-    if (_mode == ScanMode.einlagern) {
-      return _buildEinlagernForm(cs);
-    } else {
-      return _buildAuslagernForm(cs);
-    }
-  }
-
-  // ─── Einlagern-Formular ─────────────────────────────────────────────
-
-  Widget _buildEinlagernForm(ColorScheme cs) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Produkt-Bild + Name
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildProductImageWidget(cs),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Produkt',
-                        style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-                    const SizedBox(height: 3),
-                    TextField(
-                      decoration: InputDecoration(
-                        hintText: _scannedProduct?.name ?? 'Produktname',
-                        border: const OutlineInputBorder(),
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                        filled: true,
-                        fillColor: cs.surfaceContainerHighest.withAlpha(30),
-                      ),
-                      controller: _productNameController,
-                      onChanged: (v) {
-                        setState(() => _productName = v.trim().isEmpty ? null : v.trim());
-                      },
-                      enabled: _phase != ScanPhase.barcode,
-                      style: TextStyle(
-                        color: _productName != null ? cs.onSurface : cs.onSurface.withAlpha(80),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          // MHD-Foto-Vorschau (ganz unten im Formular)
-          if (_hasMhdImage && _mhdImagePath != null) ...[
-            const SizedBox(height: 10),
-            InkWell(
-              onTap: () {
-                if (mounted) {
-                  setState(() {
-                    _mhdImagePath = null;
-                    _hasMhdImage = false;
-                    _phase = ScanPhase.mhd;
-                    if (_mode == ScanMode.einlagern) {
-                      _startScannerSafely();
-                    }
-                  });
-                }
-              },
-              borderRadius: BorderRadius.circular(8),
-              child: Container(
-                height: 72,
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainerHighest.withAlpha(50),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: cs.outline.withAlpha(60), width: 1),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Stack(
-                    children: [
-                      Image.file(
-                        File(_mhdImagePath!),
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        height: double.infinity,
-                      ),
-                      Positioned(
-                        bottom: 4,
-                        right: 4,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: cs.surface,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: const Icon(Icons.replay, size: 14, color: Colors.grey),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          // Menge
-          Row(
-            children: [
-              SizedBox(
-                width: 70,
-                child: Text('Menge',
-                    style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                icon: const Icon(Icons.remove, size: 18),
-                onPressed: _quantity > 1 ? () => setState(() => _quantity--) : null,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              ),
-              Container(
-                width: 36,
-                alignment: Alignment.center,
-                child: Text('$_quantity', style: const TextStyle(fontSize: 15)),
-              ),
-              IconButton(
-                icon: const Icon(Icons.add, size: 18),
-                onPressed: () => setState(() => _quantity++),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // Lagerort
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 70,
-                child: Text('Lagerort',
-                    style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-              ),
-              const SizedBox(width: 4),
-              Expanded(child: _buildStorageLocationField(cs)),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // EAN-Code mit Kamera-Button
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 70,
-                child: Text('EAN',
-                    style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'EAN-13 / EAN-8',
-                    border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    filled: true,
-                    fillColor: Colors.white,
-                  ),
-                  controller: _eanCodeController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (v) {
-                    setState(() => _eanCode = v);
-                  },
-                  enabled: _phase == ScanPhase.barcode,
-                ),
-              ),
-              const SizedBox(width: 4),
-              // Kamera-Icon-Button für Neu-Scan
-              SizedBox(
-                width: 40,
-                child: IconButton(
-                  icon: const Icon(Icons.camera_alt, size: 22),
-                  tooltip: 'Erneut scannen',
-                  onPressed: _startBarcodeScan,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          // MHD-Datum mit Kamera-Button
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 70,
-                child: Text('MHD',
-                    style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 65,
-                      child: DropdownButtonFormField<int>(
-                        value: _mhdDay,
-                        items: List.generate(31, (i) => i + 1)
-                            .map((d) => DropdownMenuItem(
-                                  value: d,
-                                  child: Text('$d', style: const TextStyle(fontSize: 13)),
-                                ))
-                            .toList(),
-                        onChanged: _phase != ScanPhase.barcode
-                            ? (v) => setState(() => _mhdDay = v!)
-                            : null,
-                        decoration: const InputDecoration(
-                          contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                          filled: true,
-                          fillColor: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const Text('.', style: TextStyle(fontSize: 16)),
-                    const SizedBox(width: 4),
-                    SizedBox(
-                      width: 65,
-                      child: DropdownButtonFormField<int>(
-                        value: _mhdMonth,
-                        items: List.generate(12, (i) => i + 1)
-                            .map((m) => DropdownMenuItem(
-                                  value: m,
-                                  child: Text('$m', style: const TextStyle(fontSize: 13)),
-                                ))
-                            .toList(),
-                        onChanged: _phase != ScanPhase.barcode
-                            ? (v) => setState(() => _mhdMonth = v!)
-                            : null,
-                        decoration: const InputDecoration(
-                          contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                          filled: true,
-                          fillColor: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const Text('.', style: TextStyle(fontSize: 16)),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: SizedBox(
-                        width: 75,
-                        child: DropdownButtonFormField<int>(
-                          value: _mhdYear,
-                          items: List.generate(10, (i) => 2020 + i)
-                              .map((y) => DropdownMenuItem(
-                                    value: y,
-                                    child: Text('$y', style: const TextStyle(fontSize: 13)),
-                                  ))
-                              .toList(),
-                          onChanged: _phase != ScanPhase.barcode
-                              ? (v) => setState(() => _mhdYear = v!)
-                              : null,
-                          decoration: const InputDecoration(
-                            contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                            filled: true,
-                            fillColor: Colors.white,
-                          ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        icon: const Icon(Icons.camera_alt, size: 20),
-                        style: IconButton.styleFrom(
-                          shape: const CircleBorder(),
-                          backgroundColor: cs.primary,
-                          foregroundColor: Colors.white,
-                        ),
-                        tooltip: 'Neu aufnehmen',
-                        onPressed: _reopenMhdCamera,
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          // MHD-Erneut aufnehmen (mit Abstand 12)
-          const SizedBox(height: 12),
-          const SizedBox(height: 4),
-          if (_showOcrDebug) ...[
-            const SizedBox(height: 6),
-            // OCR-Debug-Feld (Rohtext aus ML-Kit) – Copy-on-Tap
-            Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest.withAlpha(50),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: cs.outline.withAlpha(40), width: 1),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.bug_report, size: 14, color: cs.onSurface.withAlpha(120)),
-                    const SizedBox(width: 4),
-                    Text('OCR Debug',
-                        style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-                    const Spacer(),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => _copyToClipboard(_ocrRawText ?? ''),
-                      child: const Text('Kopieren', style: TextStyle(fontSize: 10)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                GestureDetector(
-                  onTap: () => _copyToClipboard(_ocrRawText ?? ''),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
-                    decoration: BoxDecoration(
-                      color: cs.surface.withAlpha(100),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      _ocrRawText != null && _ocrRawText!.isNotEmpty
-                          ? _ocrRawText!
-                          : '(Noch kein Text erkannt)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: _ocrRawText != null && _ocrRawText!.isNotEmpty
-                            ? cs.onSurface
-                            : cs.onSurface.withAlpha(100),
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          ],
-          // Fehleranzeige – Copy-on-Tap
-          if (_error != null) ...[
-            const SizedBox(height: 4),
-            GestureDetector(
-              onTap: () => _copyToClipboard(_error!),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: cs.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: cs.onErrorContainer.withAlpha(60), width: 1),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.error_outline, color: cs.onErrorContainer, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _error!,
-                        style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const Icon(
-                      Icons.copy,
-                      color: Colors.grey,
-                      size: 14,
-                      semanticLabel: 'Kopieren',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProductImageWidget(ColorScheme cs) {
-    // EAN-Phase: Kein Produktbild anzeigen (nur Platzhalter)
-    return const SizedBox.shrink();
-  }
-
-  // ─── Auslagern-Formular (FIFO-Kaskade) ──────────────────────────────
-
-  Widget _buildAuslagernForm(ColorScheme cs) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Produkt-Bild + Name (Auslagern)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildAuslagernProductImageWidget(cs),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Produkt',
-                        style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-                    const SizedBox(height: 3),
-                    Text(
-                      _auslagernProductName ?? (_scannedProduct?.name ?? '—'),
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: _auslagernProductName != null
-                            ? cs.onSurface
-                            : cs.onSurface.withAlpha(80),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    // Lagerort anzeigen
-                    if (_auslagernStorageLocationName != null)
-                      Row(
-                        children: [
-                          Icon(Icons.location_on,
-                              size: 12, color: cs.onSurface.withAlpha(120)),
-                          const SizedBox(width: 4),
-                          Text(
-                            _auslagernStorageLocationName!,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSurface.withAlpha(150),
-                            ),
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // EAN-Feld (Auslagern-Modus: immer anzeigen und editierbar)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 70,
-                child: Text('EAN',
-                    style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'EAN-13 / EAN-8 (optional)',
-                    border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    filled: true,
-                    fillColor: Colors.white,
-                  ),
-                  controller: _eanCodeController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (v) {
-                    setState(() => _eanCode = v);
-                  },
-                ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                icon: const Icon(Icons.qr_code_scanner, size: 22),
-                tooltip: 'EAN scannen',
-                onPressed: _startBarcodeScan,
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // Verfügbare Menge anzeigen
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest.withAlpha(50),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.inventory_2,
-                    size: 16, color: cs.onSurface.withAlpha(150)),
-                const SizedBox(width: 6),
-                Text(
-                  'Verfügbar: $_auslagernAvailableQuantity Stück (${_auslagernEntries.length} Chargen)',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: cs.onSurface.withAlpha(180),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          // Mengenauswahl (begrenzt auf verfügbare Menge)
-          Row(
-            children: [
-              SizedBox(
-                width: 70,
-                child: Text('Menge',
-                    style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 10)),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                icon: const Icon(Icons.remove, size: 18),
-                onPressed: _auslagernTargetQuantity > 1
-                    ? () => setState(() => _auslagernTargetQuantity--)
-                    : null,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              ),
-              Container(
-                width: 36,
-                alignment: Alignment.center,
-                child: Text('$_auslagernTargetQuantity',
-                    style: const TextStyle(fontSize: 15)),
-              ),
-              IconButton(
-                icon: const Icon(Icons.add, size: 18),
-                onPressed: _auslagernTargetQuantity < _auslagernAvailableQuantity
-                    ? () => setState(() {
-                        _auslagernTargetQuantity++;
-                        _auslagernSelectedDates = _buildFifoDates(
-                          _auslagernTargetQuantity,
-                          _auslagernAvailableDates,
-                        );
-                      })
-                    : null,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // Eindeutige Datum-Auswahl pro Einheit (FIFO-Kaskade)
-          if (_auslagernAvailableDates.isNotEmpty) ...[
-            Text(
-              'Ablaufdaten (FIFO)',
-              style: TextStyle(
-                fontSize: 11,
-                color: cs.onSurface.withAlpha(120),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 4),
-            ...List.generate(_auslagernTargetQuantity, (unitIndex) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 70,
-                      child: Text(
-                        'Einheit ${unitIndex + 1}',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: cs.onSurface.withAlpha(100),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: _buildDateDropdown(cs, unitIndex),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ] else if (_auslagernAvailableQuantity > 0) ...[
-            Text(
-              'Keine spezifischen Ablaufdaten verfügbar',
-              style: TextStyle(
-                fontSize: 12,
-                color: cs.onSurface.withAlpha(120),
-              ),
-            ),
-          ],
-          const SizedBox(height: 6),
-          // Fehler/Hinweis
-          if (_auslagernError != null) ...[
-            const SizedBox(height: 4),
-            GestureDetector(
-              onTap: () => _copyToClipboard(_auslagernError!),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: cs.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: cs.onErrorContainer.withAlpha(60), width: 1),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.error_outline, color: cs.onErrorContainer, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _auslagernError!,
-                        style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const Icon(
-                      Icons.copy,
-                      color: Colors.grey,
-                      size: 14,
-                      semanticLabel: 'Kopieren',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 4),
-            GestureDetector(
-              onTap: () => _copyToClipboard(_error!),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: cs.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: cs.onErrorContainer.withAlpha(60), width: 1),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.error_outline, color: cs.onErrorContainer, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _error!,
-                        style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const Icon(
-                      Icons.copy,
-                      color: Colors.grey,
-                      size: 14,
-                      semanticLabel: 'Kopieren',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          // Hinweis: Auslagerung bestätigen
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: cs.primaryContainer.withAlpha(50),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: cs.primary.withAlpha(60), width: 1),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, size: 16, color: Colors.grey[850]),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Auslagereduktion: $_auslagernTargetQuantity Einheit(en). '
-                    'Die ältesten MHD-Daten werden nach FIFO-Prinzip ausgewählt.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.grey[850],
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAuslagernProductImageWidget(ColorScheme cs) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 72,
-        height: 72,
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: cs.outline.withAlpha(60), width: 1),
-        ),
-        child: _hasProductImage && _productImagePath != null
-            ? ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.file(
-                  File(_productImagePath!),
-                  fit: BoxFit.cover,
-                  width: 72,
-                  height: 72,
-                ),
-              )
-            : _auslagernProductBase64 != null && _auslagernProductBase64!.isNotEmpty
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(
-                      base64Decode(_auslagernProductBase64!),
-                      fit: BoxFit.cover,
-                      width: 72,
-                      height: 72,
-                      errorBuilder: (context, error, child) =>
-                          Center(
-                            child: FilledButton(
-                              onPressed: _hasProductImage || _hasMhdImage ? _takeProductImage : null,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: cs.primary.withAlpha(50),
-                                foregroundColor: cs.onPrimary,
-                                padding: const EdgeInsets.all(0),
-                                minimumSize: const Size(36, 36),
-                              ),
-                              child: const Icon(Icons.add, size: 28),
-                            ),
-                          ),
-                    ),
-                  )
-            : _auslagernProductImagePath != null
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.network(
-                      _auslagernProductImagePath!,
-                      fit: BoxFit.cover,
-                      width: 72,
-                      height: 72,
-                      errorBuilder: (context, error, child) =>
-                          Center(
-                            child: FilledButton(
-                              onPressed: _hasProductImage || _hasMhdImage ? _takeProductImage : null,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: cs.primary.withAlpha(50),
-                                foregroundColor: cs.onPrimary,
-                                padding: const EdgeInsets.all(0),
-                                minimumSize: const Size(36, 36),
-                              ),
-                              child: const Icon(Icons.add, size: 28),
-                            ),
-                          ),
-                    ),
-                  )
-                : Center(
-                    child: FilledButton(
-                      onPressed: _hasProductImage || _hasMhdImage ? _takeProductImage : null,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: cs.primary.withAlpha(50),
-                        foregroundColor: cs.onPrimary,
-                        padding: const EdgeInsets.all(0),
-                        minimumSize: const Size(36, 36),
-                      ),
-                      child: const Icon(Icons.add, size: 28),
-                    ),
-                  ),
-      ),
-    );
-  }
-
-  /// Dropdown für eindeutige Datum-Auswahl pro Einheit.
-  /// Bereits vergebene Daten werden aus den Optionen aller anderen Einheiten
-  /// entfernt (Exklusives Dropdown – FIFO-Kaskade).
-  Widget _buildDateDropdown(ColorScheme cs, int unitIndex) {
-    final assignedDates = _auslagernSelectedDates
-        .where((d) => d != null)
-        .toSet()
-        .cast<String>()
-        .toList();
-
-    // Verfügbare Daten für diese Einheit: alle Daten minus those assigned to other units
-    final availableForThisUnit = _auslagernAvailableDates.where((d) {
-      return !assignedDates.contains(d) ||
-          (assignedDates.contains(d) && _auslagernSelectedDates[unitIndex] == d);
-    }).toList();
-
-    // FIFO-Vorschlag: nächstes freies Datum
-    String? fifoProposal;
-    if (unitIndex < _auslagernAvailableDates.length) {
-      fifoProposal = _auslagernAvailableDates[unitIndex];
-    }
-
-    final currentValue = _auslagernSelectedDates.length > unitIndex
-        ? _auslagernSelectedDates[unitIndex]
-        : fifoProposal;
-
-    return DropdownButtonFormField<String>(
-      value: currentValue,
-      hint: Text(
-        'Wählen...',
-        style: TextStyle(fontSize: 12, color: cs.onSurface.withAlpha(80)),
-      ),
-      decoration: const InputDecoration(
-        border: OutlineInputBorder(),
-        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        filled: true,
-        fillColor: Colors.white,
-      ),
-      items: availableForThisUnit.map((date) {
-        final parts = date.split('-');
-        final display = parts.length == 3
-            ? '${parts[2].substring(2)}/${parts[1]}/${parts[0]}'
-            : date;
-        return DropdownMenuItem(
-          value: date,
-          child: Text(display, style: const TextStyle(fontSize: 12)),
-        );
-      }).toList(),
-      onChanged: (value) {
-        if (value == null) return;
-        setState(() {
-          // Aktuelle Einheit setzen
-          if (_auslagernSelectedDates.length <= unitIndex) {
-            _auslagernSelectedDates.add(value);
-          } else {
-            _auslagernSelectedDates[unitIndex] = value;
-          }
-          // FIFO-Neuzuordnung: wenn eine andere Einheit betroffen ist,
-          // ihre Datumswahl anpassen (nächstes freies Datum)
-          _reassignAffectedUnits(unitIndex, value);
-        });
-      },
-    );
-  }
-
-  /// Nachdem Einheit i ein neues Datum D_neu gewählt hat:
-  /// - D_neu wird aus den Dropdowns aller anderen Einheiten entfernt
-  /// - Ehemalige Datumseigner von D_neu werden auf nächstes freies Datum gesetzt
-  void _reassignAffectedUnits(int changedIndex, String newValue) {
-    // Finde Einheiten die das newValue bereits hatten (falls sich etwas geändert hat)
-    // und Einheiten die jetzt das newValue haben sollen
-    final unitsToFix = <int>[];
-
-    for (int j = 0; j < _auslagernSelectedDates.length; j++) {
-      if (j == changedIndex) continue;
-      // Wenn diese Einheit das newValue bereits hatte, muss sie neu zugewiesen werden
-      if (_auslagernSelectedDates[j] == newValue) {
-        unitsToFix.add(j);
-      }
-    }
-
-    if (unitsToFix.isEmpty) return;
-
-    for (final idx in unitsToFix) {
-      // Nächstes freies Datum finden
-      final assignedNow = _auslagernSelectedDates
-          .where((d) => d != null)
-          .toSet()
-          .cast<String>()
-          .toList();
-      final freeDates = _auslagernAvailableDates.where((d) {
-        return !assignedNow.contains(d);
-      }).toList();
-      if (freeDates.isNotEmpty) {
-        _auslagernSelectedDates[idx] = freeDates.first;
-      } else {
-        _auslagernSelectedDates[idx] = null;
-      }
-    }
-  }
-
-  /// Kopiert Text in die Zwischenablage und zeigt kurze Bestätigung.
-  void _copyToClipboard(String text) {
-    if (text.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: text));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('In Zwischenablage kopiert'),
-          duration: Duration(seconds: 1),
-        ),
-      );
-    }
-  }
-
-  /// Zeigt den Dialog "Produkt geöffnet" mit "Geöffnet haltbar für X Tage"-Option.
-  /// Implementiert die Spezifikation: Neues MHD = Heute + X Tage.
-  /// Plausibilitätsprüfung: Ist Neues MHD > Ursprüngliches MHD → Abbruch.
-  Future<void> _showProductOpenedDialog() async {
-    if (!mounted || _auslagernProductId == null) return;
-
-    final originalDate = _parseIsoDateToDayMonthYear(_auslagernSelectedDates);
-    final originalMhd = originalDate != null
-        ? DateTime(
-            _auslagernSelectedDates![0]!.substring(0, 4).isEmpty
-                ? (int.parse(_auslagernSelectedDates![0]!.substring(6, 10)))
-                : int.parse(_auslagernSelectedDates![0]!.substring(0, 4)),
-            int.parse(_auslagernSelectedDates![0]!.substring(5, 7)),
-            int.parse(_auslagernSelectedDates![0]!.substring(8, 10)),
-          )
-        : DateTime.now();
-
-    int openedDays = 1;
-
-    final result = await showDialog<int>(
-      context: context,
-      builder: (ctx) {
-        int localDays = openedDays;
-        return AlertDialog(
-          title: const Text('Produkt geöffnet'),
-          content: SizedBox(
-            width: 300,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Geöffnet haltbar für:'),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      onPressed: () {
-                        setState(() => localDays = (localDays > 1 ? localDays - 1 : 1));
-                      },
-                      icon: const Icon(Icons.remove),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Theme.of(ctx).primaryColor),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '$localDays Tage',
-                        style: const TextStyle(fontSize: 18),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: () => setState(() => localDays++),
-                      icon: const Icon(Icons.add),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Neues MHD würde sein: ${DateTime.now().add(Duration(days: localDays)).day}.${DateTime.now().add(Duration(days: localDays)).month}.${DateTime.now().add(Duration(days: localDays)).year}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Abbrechen'),
-            ),
-            FilledButton(
-              onPressed: () {
-                // Plausibilitätsprüfung: Neues MHD ≤ Ursprüngliches MHD
-                final newDate = DateTime.now().add(Duration(days: localDays));
-                if (newDate.isAfter(originalMhd)) {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Produkte werden durch Öffnen nicht länger haltbar!'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                  return;
-                }
-                Navigator.pop(ctx, localDays);
-              },
-              child: const Text('Bestätigen'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (result == null) return;
-
-    // Verarbeiten der neuen MHD-Berechnung
-    final newDate = DateTime.now().add(Duration(days: result));
-    final newMhdString = '${newDate.year.toString().padLeft(4, '0')}-${newDate.month.toString().padLeft(2, '0')}-${newDate.day.toString().padLeft(2, '0')}';
-
-    // Aktualisiere eine Einheit (erste verfügbare)
-    if (_auslagernSelectedDates.isNotEmpty) {
-      final oldDate = _auslagernSelectedDates[0];
-      setState(() {
-        _auslagernSelectedDates[0] = newMhdString;
-      });
-
-      // Backend-Aufruf: alte MHD ausbuchen und mit neuer MHD einbuchen
-      // Dies würde durch InventoryService.consume + InventoryService.createInventoryEntry erfolgen
-      // Da der Task den Backend-Code nicht umfassen kann, simulieren wir die Aktion.
-      // In echter Implementierung:
-      // 1. _inventoryService.consume(_auslagernProductId!, 1, 'Produkt geöffnet')
-      // 2. _inventoryService.createInventoryEntry(...)
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Datum aktualisiert: Produkt wird $result Tage nach Öffnung haltbar'),
-        ),
-      );
-    }
-  }
-
-  /// Hilfsfunktion: Extrahiert das MHD-Datum aus der ersten ausgewählten Charge.
-  DateTime? _parseIsoDateToDayMonthYear(List<String?> selectedDates) {
-    if (selectedDates.isEmpty || selectedDates[0] == null) return null;
-    final dateStr = selectedDates[0];
-    try {
-      final parts = dateStr!.split('-');
-      if (parts.length != 3) return null;
-      return DateTime(int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  bool _auslagernCanConfirm() {
-    return _auslagernProductId != null &&
-        _auslagernTargetQuantity >= 1 &&
-        _auslagernTargetQuantity <= _auslagernAvailableQuantity &&
-        !_loading;
-  }
-
-  // ─── Navigation & Reset ─────────────────────────────────────────────
-
-  void _onBackPressed() {
-    if (!mounted) return;
-    _stopScannerSafely();
-    setState(() {
-      _phase = ScanPhase.barcode;
-      _barcode = null;
-      _eanCode = null;
-      _scannedProduct = null;
-      _productName = null;
-      _quantity = 1;
-      _selectedLocationId = null;
-      _updateMhdDateToToday();
-      _productImagePath = null;
-      _hasProductImage = false;
-      _mhdImagePath = null;
-      _hasMhdImage = false;
-      _croppedImageFile = null;
-      _loading = false;
-      _error = null;
-      _auslagernProductId = null;
-      _auslagernProductName = null;
-      _auslagernProductImagePath = null;
-      _auslagernProductBase64 = null;
-      _auslagernStorageLocationName = null;
-      _auslagernEntries = [];
-      _auslagernAvailableQuantity = 0;
-      _auslagernTargetQuantity = 1;
-      _auslagernSelectedDates = [];
-      _auslagernAvailableDates = [];
-      _auslagernError = null;
-      _scannedProductRemoteImageUrl = null;
-      _scannedProductBase64 = null;
-    });
-    _startScannerSafely();
-  }
-
-  void _triggerReScan() {
-    if (!mounted) return;
-    _stopScannerSafely();
-    setState(() {
-      _phase = ScanPhase.barcode;
-      _barcode = null;
-      _eanCode = null;
-      _scannedProduct = null;
-      _productName = null;
-      _quantity = 1;
-      _selectedLocationId = null;
-      _updateMhdDateToToday();
-      _productImagePath = null;
-      _hasProductImage = false;
-      _mhdImagePath = null;
-      _hasMhdImage = false;
-      _croppedImageFile = null;
-      _loading = false;
-      _error = null;
-      _auslagernProductId = null;
-      _auslagernProductName = null;
-      _auslagernProductImagePath = null;
-      _auslagernProductBase64 = null;
-      _auslagernStorageLocationName = null;
-      _auslagernEntries = [];
-      _auslagernAvailableQuantity = 0;
-      _auslagernTargetQuantity = 1;
-      _auslagernSelectedDates = [];
-      _auslagernAvailableDates = [];
-      _auslagernError = null;
-      _scannedProductRemoteImageUrl = null;
-      _scannedProductBase64 = null;
-    });
-    _startScannerSafely();
-  }
-
-  // ─── Lagerort-Feld ──────────────────────────────────────────────────
-
-  Widget _buildStorageLocationField(ColorScheme cs) {
-    final existingLoc = _scannedProduct?.id != null
-        ? _locations.firstWhere(
-            (l) => l.id == _scannedProduct!.id,
-            orElse: () => StorageLocation(id: -1, name: '', active: false),
-          )
-        : null;
-
-    if (existingLoc != null && existingLoc.id > 0) {
-      return Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest.withAlpha(50),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: cs.outline.withAlpha(50)),
-        ),
-        child: Row(
+        _quantityRow(1000),
+        gap,
+        Row(
           children: [
-            const Icon(Icons.location_on, size: 14, color: Colors.grey),
-            const SizedBox(width: 6),
             Expanded(
-              child: Text(
-                existingLoc.name.isNotEmpty ? existingLoc.name : 'Lagerort ${existingLoc.id}',
-                style: TextStyle(color: cs.onSurface, fontSize: 13),
+              child: InputDecorator(
+                decoration: const InputDecoration(labelText: 'Lagerort', border: OutlineInputBorder()),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int>(
+                    value: _locationId,
+                    isDense: true,
+                    isExpanded: true,
+                    hint: Text(_locations.isEmpty ? 'Keine vorhanden' : 'Bitte wählen'),
+                    items: [for (final l in _locations) DropdownMenuItem(value: l.id, child: Text(l.name))],
+                    onChanged: _busy ? null : (v) => setState(() => _locationId = v),
+                  ),
+                ),
               ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Lagerort hinzufügen',
+              onPressed: _busy ? null : _addLocation,
+              icon: const Icon(Icons.add_location_alt),
             ),
           ],
         ),
-      );
-    }
+      ];
 
-    if (_locations.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest.withAlpha(50),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: cs.outline.withAlpha(50)),
-        ),
-        child: Text(
-          'Keine Lagerorte verfügbar',
-          style: TextStyle(color: cs.onSurface.withAlpha(100), fontSize: 12),
-        ),
-      );
+  List<Widget> _stockOutFields(Widget gap) {
+    if (_lookup == _Lookup.failed) return const [];
+    final theme = Theme.of(context);
+    if (_entries.isEmpty) {
+      return [
+        if (_name.text.isNotEmpty) Text(_name.text, style: theme.textTheme.titleLarge),
+        const Text('Dieses Produkt ist aktuell nicht eingelagert.'),
+        gap,
+        FilledButton.tonal(onPressed: _reset, child: const Text('Nächstes Produkt')),
+      ];
     }
-
-    return Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            value: _selectedLocationId,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              filled: true,
-              fillColor: Colors.white,
-            ),
-            items: _locations
-                .map((loc) => DropdownMenuItem(
-                      value: loc.id.toString(),
-                      child: Text(loc.name.isEmpty ? 'Lagerort ${loc.id}' : loc.name),
-                    ))
-                .toList(),
-            onChanged: (v) {
-              setState(() => _selectedLocationId = v);
-            },
-          ),
-        ),
-        const SizedBox(width: 6),
-        IconButton(
-          icon: const Icon(Icons.add_location_alt, size: 20),
-          tooltip: 'Lagerort hinzufügen',
-          onPressed: _showQuickLocationAddDialog,
-        ),
+    final places = {for (final l in _locations) l.id: l.name};
+    return [
+      Text(_name.text, style: theme.textTheme.titleLarge),
+      Text('$_available ${_entries.first.unit} im Bestand'),
+      if (_reopenUntil != null) ...[
+        gap,
+        const MessageBox('Ein Stück ist entnommen, aber noch nicht mit neuem MHD zurückgebucht. Bitte „Abschließen“ antippen.'),
       ],
-    );
+      gap,
+      _quantityRow(_available),
+      gap,
+      Text('Zuerst entnehmen', style: theme.textTheme.labelLarge),
+      for (final (entry, quantity) in fefoPlan(_entries, _quantity))
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text('$quantity × ${expiryText(entry.expirationDate)}'),
+          subtitle: places[entry.storageLocationId] == null ? null : Text(places[entry.storageLocationId]!),
+        ),
+    ];
   }
 
-  Future<void> _showQuickLocationAddDialog() async {
-    final nameCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Lagerort hinzufügen'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Name',
-                  border: OutlineInputBorder(),
-                  hintText: 'z.B. Regal A3',
-                ),
-                autofocus: true,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: descCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Beschreibung (optional)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Abbrechen'),
-          ),
-          FilledButton(
-            onPressed: nameCtrl.text.trim().isEmpty
-                ? null
-                : () async {
-                    Navigator.pop(ctx);
-                    try {
-                      final newLoc = await _storageService.createLocation(
-                        name: nameCtrl.text.trim(),
-                        description: descCtrl.text.trim().isEmpty
-                            ? null
-                            : descCtrl.text.trim(),
-                      );
-                      await _loadLocations();
-                      if (mounted) {
-                        setState(() {
-                          _selectedLocationId = newLoc.id.toString();
-                        });
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Lagerort hinzugefügt.')),
-                        );
-                      }
-                    } catch (e) {
-                      if (mounted) {
-                        final msg = e.toString();
-                        final is403 = msg.contains('403');
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(is403 ? 'Keine Berechtigung zum Erstellen neuer Lagerorte (Admin-Rechte erforderlich)' : 'Fehler: $msg')),
-                        );
-                      }
-                    }
-                  },
-            child: const Text('Erstellen'),
-          ),
+  Widget _quantityRow(int max) => Row(
+        children: [
+          const Expanded(child: Text('Menge')),
+          QuantityStepper(value: _quantity, max: max, onChanged: (v) => setState(() => _quantity = v)),
         ],
-      ),
+      );
+
+  Widget _actions() {
+    if (_mode == _Mode.stockOut && _entries.isEmpty) return const SizedBox.shrink();
+    Widget button(String label, IconData icon, Color color, VoidCallback? onPressed) => FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: color,
+            foregroundColor: Colors.white,
+            minimumSize: const Size.fromHeight(52),
+          ),
+          onPressed: onPressed,
+          icon: _busy ? const SmallSpinner() : Icon(icon),
+          label: Text(label),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: _mode == _Mode.stockIn
+          ? button('Einlagern', Icons.south, Colors.green.shade700, _canStore ? _store : null)
+          : Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    onPressed: _canTake ? _open : null,
+                    child: Text(_reopenUntil == null ? 'Geöffnet' : 'Abschließen'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: button('Auslagern', Icons.north, Colors.orange.shade900, _canTake && _reopenUntil == null ? _take : null),
+                ),
+              ],
+            ),
     );
   }
 }

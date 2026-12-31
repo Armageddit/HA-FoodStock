@@ -1,0 +1,131 @@
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
+
+import 'camera_frame.dart';
+import 'date_parser.dart';
+import 'frame_recognizer.dart';
+import 'plugin_camera_driver.dart';
+import 'scan_camera.dart';
+
+enum ScanTarget { none, barcode, date }
+
+/// Ergebnis einer MHD-Erfassung. [reading] ist null, wenn kein Datum lesbar war.
+class DateCapture {
+  final DateReading? reading;
+  final String text;
+  final Uint8List? preview;
+  const DateCapture({this.reading, required this.text, this.preview});
+}
+
+/// Wertet den Bildstrom aus: erst Barcode, dann MHD, mit derselben laufenden
+/// Kamera. Es ist immer nur ein Bild in Arbeit, alle anderen werden verworfen.
+class ScanEngine {
+  ScanEngine({ScanCamera? camera, FrameRecognizer? recognizer})
+      : camera = camera ?? ScanCamera(PluginCameraDriver.new),
+        _recognizer = recognizer ?? MlKitRecognizer() {
+    this.camera.onFrame = _onFrame;
+  }
+
+  static const _recognitionTimeout = Duration(seconds: 4);
+
+  final ScanCamera camera;
+  final FrameRecognizer _recognizer;
+
+  void Function(String barcode)? onBarcode;
+  void Function(DateCapture capture)? onDate;
+
+  /// Zuletzt erkannter Rohtext, für den Debug-Modus.
+  final ValueNotifier<String> rawText = ValueNotifier('');
+
+  /// Ausschnitt des aufrechten Kamerabildes, der ausgewertet wird (0 bis 1).
+  Rect area = const Rect.fromLTRB(0.08, 0.35, 0.92, 0.65);
+
+  ScanTarget _target = ScanTarget.none;
+  ScanTarget get target => _target;
+  set target(ScanTarget value) {
+    _target = value;
+    _round++;
+    _lastBarcode = null;
+    _vote.reset();
+    rawText.value = '';
+  }
+
+  final _vote = DateVote();
+  String? _lastBarcode;
+  bool _busy = false;
+  int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
+  Completer<CameraFrame>? _nextFrame;
+
+  void _onFrame(CameraFrame frame) {
+    final waiting = _nextFrame;
+    if (waiting != null) {
+      _nextFrame = null;
+      waiting.complete(frame);
+      return;
+    }
+    if (_busy || _target == ScanTarget.none) return;
+    _busy = true;
+    _analyze(frame).catchError((Object e) => debugPrint('Erkennung: $e')).whenComplete(() => _busy = false);
+  }
+
+  Future<void> _analyze(CameraFrame frame) async {
+    final round = _round;
+    final cut = frame.crop(area);
+    if (_target == ScanTarget.barcode) {
+      final code = await _recognizer.barcode(cut).timeout(_recognitionTimeout);
+      if (round != _round || code == null) return;
+      // Erst zwei gleiche Lesungen hintereinander zählen.
+      if (code != _lastBarcode) {
+        _lastBarcode = code;
+        return;
+      }
+      target = ScanTarget.none;
+      onBarcode?.call(code);
+    } else {
+      final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
+      if (round != _round) return;
+      rawText.value = text;
+      final reading = _vote.add(parseBestBefore(text));
+      if (reading == null) return;
+      target = ScanTarget.none;
+      onDate?.call(DateCapture(reading: reading, text: text, preview: cut.toPng()));
+    }
+  }
+
+  /// Auslöser: wertet die nächsten Bilder sofort aus, ohne auf mehrere
+  /// übereinstimmende Lesungen zu warten.
+  Future<DateCapture> captureDate() async {
+    target = ScanTarget.none;
+    final round = _round;
+    late DateCapture last;
+    for (var i = 0; i < 3; i++) {
+      final waiting = _nextFrame = Completer<CameraFrame>();
+      final CameraFrame frame;
+      try {
+        frame = await waiting.future.timeout(const Duration(seconds: 3));
+      } finally {
+        if (_nextFrame == waiting) _nextFrame = null;
+      }
+      final cut = frame.crop(area);
+      final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
+      last = DateCapture(reading: parseBestBefore(text), text: text, preview: cut.toPng());
+      if (last.reading != null || round != _round) break;
+    }
+    return last;
+  }
+
+  /// Wertet ein Foto aus der Kamera-App des Handys aus.
+  Future<DateCapture> readDateFromPhoto(String path) async {
+    final text = await _recognizer.textFromFile(path).timeout(const Duration(seconds: 15));
+    return DateCapture(reading: parseBestBefore(text), text: text);
+  }
+
+  void dispose() {
+    _round++;
+    camera.dispose();
+    rawText.dispose();
+    _recognizer.close();
+  }
+}

@@ -1,0 +1,268 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/scan/scan_camera.dart';
+import 'package:foodstockmobile/scan/scan_engine.dart';
+import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_backend.dart';
+import 'scan/fakes.dart';
+
+void main() {
+  // Ein verdeckter Knopf soll den Test scheitern lassen.
+  WidgetController.hitTestWarningShouldBeFatal = true;
+
+  const milk = '4006381333931', rice = '96385074';
+  late FakeBackend backend;
+  late FakeHardware hw;
+  late FakeRecognizer ocr;
+  late ScanCamera camera;
+  late ValueNotifier<bool> active;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    backend = FakeBackend();
+    hw = FakeHardware();
+    ocr = FakeRecognizer();
+    active = ValueNotifier(true);
+  });
+
+  /// Zeit vergeht, die Kamera liefert 10 Bilder pro Sekunde.
+  Future<void> run(WidgetTester t, [int tenths = 10]) async {
+    for (var i = 0; i < tenths; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+      if (camera.status == CameraStatus.running) hw.frame();
+    }
+    await t.pump();
+  }
+
+  /// Bildschirm eines Galaxy S9+ mit leicht vergrößerter Schrift.
+  Future<void> open(WidgetTester t) async {
+    t.view
+      ..physicalSize = const Size(1080, 2094)
+      ..devicePixelRatio = 3;
+    t.platformDispatcher.textScaleFactorTestValue = 1.15;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    camera = ScanCamera(hw.create);
+    final engine = ScanEngine(camera: camera, recognizer: ocr);
+    await t.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder(
+        valueListenable: active,
+        builder: (_, value, _) => ScanPage(active: value, onNavigateToHome: () {}, engine: engine),
+      ),
+    ));
+    await run(t, 5);
+  }
+
+  Future<void> close(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 12));
+  }
+
+  Future<void> tap(WidgetTester t, String text) async {
+    await t.ensureVisible(find.text(text).last);
+    await t.pump();
+    await t.tap(find.text(text).last);
+    await run(t, 5);
+  }
+
+  Map<String, dynamic> bodyOf(dynamic request) => jsonDecode(request.body as String) as Map<String, dynamic>;
+
+  testWidgets('zwei Artikel nacheinander einlagern, mit nur einer Kamera zur Zeit', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 2)
+      ..suggestions[rice] = 'Basmatireis';
+    await open(t);
+
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 12.05.2031';
+    await run(t);
+    expect(find.text('Erkanntes Datum'), findsOneWidget);
+    expect(find.text('12.05.2031'), findsOneWidget);
+    ocr.nextBarcode = null;
+    await tap(t, 'Übernehmen');
+    expect(camera.status, CameraStatus.off);
+    await tap(t, 'Einlagern');
+    expect(backend.inventory.single, containsPair('expiration_date', '2031-05-12'));
+    expect(backend.inventory.single, containsPair('storage_location_id', 2));
+
+    expect(find.text('1 × Milch eingelagert'), findsOneWidget);
+
+    // Sofort bereit für den nächsten Artikel.
+    ocr
+      ..nextBarcode = rice
+      ..nextText = '08/2032';
+    await run(t, 15);
+    expect(find.text('31.08.2032'), findsOneWidget);
+    expect(find.text('Basmatireis'), findsOneWidget);
+    ocr.nextBarcode = null;
+    await tap(t, 'Übernehmen');
+    await tap(t, 'Einlagern');
+    expect(backend.products.map((p) => p['name']), ['Milch', 'Basmatireis']);
+    expect(backend.inventory.last, containsPair('expiration_date', '2032-08-31'));
+    expect(hw.maxOpen, 1);
+    await close(t);
+    expect(hw.openNow, 0);
+  });
+
+  testWidgets('MHD beliebig oft neu aufnehmen', (t) async {
+    backend.addProduct(milk, 'Milch', location: 1);
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'unleserlich';
+    await run(t);
+    await tap(t, 'Foto auswerten');
+    expect(find.text('Kein Datum erkannt.'), findsOneWidget);
+    for (final day in ['11', '12', '13']) {
+      ocr.nextText = 'MHD $day.05.2031';
+      await tap(t, 'Neu aufnehmen');
+      await run(t);
+      expect(find.text('$day.05.2031'), findsOneWidget);
+    }
+    await tap(t, 'Übernehmen');
+    expect(find.text('MHD 13.05.2031'), findsOneWidget);
+    await t.tap(find.byTooltip('MHD neu aufnehmen'));
+    ocr.nextText = 'MHD 14.05.2031';
+    await run(t, 15);
+    expect(find.text('14.05.2031'), findsOneWidget);
+    expect(find.text('Milch'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('Hilfe erscheint, wenn kein Datum erkannt wird, und „Ohne MHD“ geht', (t) async {
+    backend.addProduct(milk, 'Milch', location: 1);
+    await open(t);
+    ocr.nextBarcode = milk;
+    await run(t, 80);
+    expect(find.textContaining('Noch kein Datum erkannt'), findsOneWidget);
+    await tap(t, 'Ohne MHD');
+    await tap(t, 'Einlagern');
+    expect(backend.inventory.single['expiration_date'], isNull);
+    await close(t);
+  });
+
+  testWidgets('fehlgeschlagenes Speichern behält alles und bucht beim zweiten Mal nicht doppelt', (t) async {
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 12.05.2031';
+    await run(t);
+    await tap(t, 'Übernehmen');
+    await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Hafermilch');
+    await t.tap(find.byType(DropdownButton<int>));
+    await run(t, 5);
+    await tap(t, 'Keller');
+
+    // Das Backend bucht, aber die Antwort kommt nicht an.
+    backend.loseAnswerFor = '/inventory';
+    await tap(t, 'Einlagern');
+    expect(find.textContaining('Eingaben sind noch da'), findsOneWidget);
+    expect(find.text('Hafermilch'), findsOneWidget);
+    expect(find.text('MHD 12.05.2031'), findsOneWidget);
+
+    ocr.nextBarcode = null;
+    await tap(t, 'Einlagern');
+    expect(backend.sent('POST', '/products'), hasLength(1));
+    final sent = backend.sent('POST', '/inventory').map(bodyOf).toList();
+    expect(sent, hasLength(2));
+    expect(sent[0]['client_operation_id'], sent[1]['client_operation_id']);
+    expect(backend.inventory, hasLength(1));
+    await close(t);
+  });
+
+  testWidgets('Server beim Scannen weg: bekanntes Produkt wird später nicht neu angelegt', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 1)
+      ..offline = true;
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 12.05.2031';
+    await run(t);
+    await tap(t, 'Übernehmen');
+    expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+    backend.offline = false;
+    ocr.nextBarcode = null;
+    await tap(t, 'Produkt erneut suchen');
+    expect(find.text('Milch'), findsOneWidget);
+    expect(backend.products, hasLength(1));
+    await close(t);
+  });
+
+  group('Auslagern', () {
+    setUp(() {
+      backend
+        ..addProduct(milk, 'Milch', location: 1)
+        ..stockUp(1, 2, '2031-08-01', location: 1)
+        ..stockUp(1, 1, '2031-05-01', location: 2);
+    });
+
+    Future<void> scanOut(WidgetTester t) async {
+      await open(t);
+      await tap(t, 'Auslagern');
+      ocr.nextBarcode = milk;
+      await run(t);
+      ocr.nextBarcode = null;
+    }
+
+    testWidgets('zeigt das früheste MHD zuerst und begrenzt die Menge', (t) async {
+      await scanOut(t);
+      expect(find.text('3 Stück im Bestand'), findsOneWidget);
+      expect(find.textContaining('1 × 01.05.2031'), findsOneWidget);
+      expect(find.textContaining('01.08.2031'), findsNothing);
+      for (var i = 0; i < 5; i++) {
+        await t.tap(find.byTooltip('Mehr'), warnIfMissed: false);
+        await t.pump();
+      }
+      expect(find.textContaining('2 × 01.08.2031'), findsOneWidget);
+      await t.tap(find.byTooltip('Weniger'));
+      await t.pump();
+      await tap(t, 'Auslagern');
+      expect(bodyOf(backend.sent('POST', '/products/1/consume').single)['quantity'], 2);
+      await close(t);
+    });
+
+    testWidgets('Geöffnet: Abbruch zwischen den Buchungen wird sauber fortgesetzt', (t) async {
+      await scanOut(t);
+      await tap(t, 'Geöffnet');
+      backend.failFor = '/inventory';
+      await tap(t, 'OK');
+      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht'), findsOneWidget);
+      await tap(t, 'Abschließen');
+      final now = DateTime.now(), until = DateTime(now.year, now.month, now.day + 3);
+      final active = backend.inventory.where((i) => (i['quantity'] as int) > 0).toList();
+      expect(active.fold<int>(0, (s, i) => s + (i['quantity'] as int)), 3);
+      expect(active.last['expiration_date'], until.toIso8601String().substring(0, 10));
+      expect(active.last['storage_location_id'], 2);
+      await close(t);
+    });
+  });
+
+  testWidgets('Kamera ist aus, wenn der Tab oder die App nicht sichtbar ist', (t) async {
+    await open(t);
+    expect(hw.openNow, 1);
+    active.value = false;
+    await run(t, 5);
+    expect(hw.openNow, 0);
+    active.value = true;
+    await run(t, 5);
+    expect(hw.openNow, 1);
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await run(t, 5);
+    expect(hw.openNow, 0);
+    for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      t.binding.handleAppLifecycleStateChanged(s);
+    }
+    await run(t, 5);
+    expect(hw.openNow, 1);
+    expect(hw.maxOpen, 1);
+    await close(t);
+  });
+}

@@ -7,7 +7,7 @@ part of 'shopping_item.dart';
 // **************************************************************************
 
 ShoppingItem _$ShoppingItemFromJson(Map<String, dynamic> json) => ShoppingItem(
-  productId: (json['productId'] as num).toInt(),
+  productId: (json['product_id'] as num).toInt(),
   name: json['name'] as String,
   unit: json['unit'] as String,
   quantity: (json['quantity'] as num).toInt(),
@@ -16,7 +16,7 @@ ShoppingItem _$ShoppingItemFromJson(Map<String, dynamic> json) => ShoppingItem(
 
 Map<String, dynamic> _$ShoppingItemToJson(ShoppingItem instance) =>
     <String, dynamic>{
-      'productId': instance.productId,
+      'product_id': instance.productId,
       'name': instance.name,
       'unit': instance.unit,
       'quantity': instance.quantity,

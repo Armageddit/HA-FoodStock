@@ -1,119 +1,139 @@
-import 'package:http/http.dart' as http;
-import 'package:foodstockmobile/services/api_config.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
+import 'api_config.dart';
+
+/// Fehler beim Zugriff auf das Backend. [message] ist für die Anzeige gedacht.
 class FoodStockApiException implements Exception {
+  /// HTTP-Status, oder 0 wenn keine Antwort kam.
   final int statusCode;
   final String message;
-  FoodStockApiException(this.statusCode, this.message);
+  const FoodStockApiException(this.statusCode, this.message);
+
+  bool get isOffline => statusCode == 0;
+  bool get isUnauthorized => statusCode == 401;
 
   @override
-  String toString() => 'FoodStockApiException($statusCode): $message';
+  String toString() => message;
 }
 
+/// Gemeinsamer HTTP-Zugang aller Services (Singleton).
 class FoodStockApiClient {
-  static final FoodStockApiClient _instance = FoodStockApiClient._internal();
+  static final FoodStockApiClient _instance = FoodStockApiClient._();
   factory FoodStockApiClient() => _instance;
-  FoodStockApiClient._internal();
-  String? _accessToken;
-  String get baseUrl => ApiConfig.baseUrl;
-  String? get accessToken => _accessToken;
+  FoodStockApiClient._();
 
+  /// In Tests durch einen MockClient ersetzbar.
+  http.Client httpClient = http.Client();
+  Duration timeout = const Duration(seconds: 10);
+
+  /// Wird aufgerufen, wenn der Server eine laufende Anmeldung ablehnt.
+  void Function()? onUnauthorized;
+
+  String? _accessToken;
+  String? get accessToken => _accessToken;
+  bool get hasToken => _accessToken != null && _accessToken!.isNotEmpty;
   void setAccessToken(String token) => _accessToken = token;
   void clearAccessToken() => _accessToken = null;
 
-  Map<String, String> headersFor() => _headers();
+  Future<dynamic> getJson(String path) => _json('GET', path);
+  Future<dynamic> postJson(String path, Map<String, dynamic> body) => _json('POST', path, body: body);
+  Future<dynamic> patchJson(String path, Map<String, dynamic> body) => _json('PATCH', path, body: body);
 
-  Map<String, String> _headers() {
-    final h = <String, String>{'Content-Type': 'application/json'};
-    if (_accessToken != null && _accessToken!.isNotEmpty) {
-      h['Authorization'] = 'Bearer $_accessToken';
-    }
-    return h;
+  /// `POST /auth/token` erwartet Formulardaten statt JSON.
+  Future<dynamic> login(String username, String password) async =>
+      _decode(await send('POST', '/auth/token', form: {'username': username, 'password': password}));
+
+  Future<dynamic> _json(String method, String path, {Map<String, dynamic>? body}) async {
+    final response = await send(method, path, json: body);
+    if (response.statusCode == 401 && hasToken) onUnauthorized?.call();
+    return _decode(response);
   }
 
-  Future<http.Response> handleErrors(Future<http.Response> Function() call) async {
-    try {
-      return await call();
-    } catch (e) {
-      if (e.toString().contains('401')) {
-        throw FoodStockApiException(401, 'Nicht autorisiert');
+  dynamic _decode(http.Response response) {
+    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (text.isEmpty) return null;
+      try {
+        return jsonDecode(text);
+      } on FormatException {
+        throw FoodStockApiException(response.statusCode, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
       }
-      if (e.toString().contains('4')) {
-        throw FoodStockApiException(400, 'Client-Fehler');
-      }
-      if (e.toString().contains('5')) {
-        throw FoodStockApiException(500, 'Server-Fehler');
-      }
-      throw FoodStockApiException(0, e.toString());
     }
+    throw FoodStockApiException(response.statusCode, _errorText(response.statusCode, text));
   }
 
-  Future<bool> healthProbe({Duration timeout = const Duration(seconds: 4)}) async {
-    try {
-      final url = baseUrl.endsWith('/') ? '${baseUrl}health' : '$baseUrl/health';
-      final uri = Uri.parse(url);
-      final resp = await http.get(uri, headers: _headers()).timeout(timeout);
-      return resp.statusCode == 200;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<http.Response> healthCheck(String baseUrl) async {
-    final url = baseUrl.endsWith('/') ? '${baseUrl}health' : '$baseUrl/health';
-    final uri = Uri.parse(url);
-    return await handleErrors(() => http.get(uri, headers: _headers()));
-  }
-
-  Future<http.Response> get(String url) async {
-    final path = url.startsWith('/') ? url.substring(1) : url;
-    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$path' : '$baseUrl/$path';
-    final uri = Uri.parse(fullUrl);
-    return await handleErrors(() => http.get(uri, headers: _headers()));
-  }
-
-  Future<http.Response> post(
+  /// Schickt eine Anfrage. Verbindungsfehler werden zu [FoodStockApiException]
+  /// mit Status 0, HTTP-Fehler kommen als normale Antwort zurück.
+  Future<http.Response> send(
+    String method,
     String path, {
-    String? body,
-    Map<String, String>? additionalHeaders,
+    Map<String, dynamic>? json,
+    Map<String, String>? form,
+    String? baseUrl,
+    Duration? timeout,
   }) async {
-    final fullPath = path.startsWith('/') ? path.substring(1) : path;
-    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$fullPath' : '$baseUrl/$fullPath';
-    final uri = Uri.parse(fullUrl);
-    final headers = {..._headers(), ...(additionalHeaders ?? {})};
-    return await handleErrors(() => http.post(uri, headers: headers, body: body));
+    final uri = Uri.parse('${baseUrl ?? ApiConfig.baseUrl}$path');
+    Future<http.Response> attempt() async {
+      final request = http.Request(method, uri);
+      // Der Token geht nur an den eingestellten Server, nie an eine Adresse,
+      // die gerade erst geprüft wird.
+      if (hasToken && (baseUrl == null || baseUrl == ApiConfig.baseUrl)) {
+        request.headers['Authorization'] = 'Bearer $_accessToken';
+      }
+      if (json != null) {
+        request.headers['Content-Type'] = 'application/json';
+        request.body = jsonEncode(json);
+      } else if (form != null) {
+        request.bodyFields = form;
+      }
+      return http.Response.fromStream(await httpClient.send(request));
+    }
+
+    final limit = timeout ?? this.timeout;
+    try {
+      try {
+        return await attempt().timeout(limit);
+      } on http.ClientException {
+        // Nach einem WLAN-Wechsel ist die alte Verbindung tot. Nur Lesezugriffe
+        // dürfen gefahrlos wiederholt werden.
+        if (method != 'GET') rethrow;
+        return await attempt().timeout(limit);
+      }
+    } on TimeoutException {
+      throw FoodStockApiException(0, 'Der Server antwortet nicht (${limit.inSeconds} s gewartet).');
+    } on SocketException {
+      throw const FoodStockApiException(0, 'Server nicht erreichbar. WLAN oder VPN prüfen.');
+    } on http.ClientException {
+      throw const FoodStockApiException(0, 'Server nicht erreichbar. WLAN oder VPN prüfen.');
+    } on HandshakeException {
+      throw const FoodStockApiException(0, 'Sichere Verbindung fehlgeschlagen (Zertifikat prüfen).');
+    }
   }
 
-  Future<http.Response> authMe() async {
-    final path = 'auth/me';
-    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$path' : '$baseUrl/$path';
-    final uri = Uri.parse(fullUrl);
-    return await handleErrors(() => http.get(uri, headers: _headers()));
-  }
-
-  Future<http.Response> loginToken(String username, String password) async {
-    final path = 'auth/token';
-    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$path' : '$baseUrl/$path';
-    final uri = Uri.parse(fullUrl);
-    return await handleErrors(() => http.post(
-      uri,
-      headers: {..._headers(), 'Content-Type': 'application/x-www-form-urlencoded'},
-      body: 'username=${Uri.encodeQueryComponent(username)}&password=${Uri.encodeQueryComponent(password)}',
-    ));
-  }
-
-  Future<http.Response> put(String path, {String? body, Map<String, String>? additionalHeaders}) async {
-    final fullPath = path.startsWith('/') ? path.substring(1) : path;
-    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$fullPath' : '$baseUrl/$fullPath';
-    final uri = Uri.parse(fullUrl);
-    final headers = {..._headers(), ...(additionalHeaders ?? {})};
-    return await handleErrors(() => http.put(uri, headers: headers, body: body));
-  }
-
-  Future<http.Response> delete(String path) async {
-    final fullPath = path.startsWith('/') ? path.substring(1) : path;
-    final fullUrl = baseUrl.endsWith('/') ? '${baseUrl}$fullPath' : '$baseUrl/$fullPath';
-    final uri = Uri.parse(fullUrl);
-    return await handleErrors(() => http.delete(uri, headers: _headers()));
+  static String _errorText(int status, String body) {
+    String? detail;
+    try {
+      final data = jsonDecode(body);
+      final raw = data is Map ? data['detail'] : null;
+      if (raw is String) detail = raw;
+      if (raw is List) {
+        detail = raw
+            .whereType<Map>()
+            .map((e) => '${(e['loc'] as List?)?.last ?? ''}: ${e['msg'] ?? ''}')
+            .join('; ');
+      }
+    } catch (_) {}
+    if (detail != null && detail.isNotEmpty) return detail;
+    return switch (status) {
+      401 => 'Anmeldung abgelaufen. Bitte neu anmelden.',
+      403 => 'Dafür fehlt die Berechtigung.',
+      404 => 'Nicht gefunden.',
+      >= 500 => 'Serverfehler (HTTP $status).',
+      _ => 'Anfrage fehlgeschlagen (HTTP $status).',
+    };
   }
 }

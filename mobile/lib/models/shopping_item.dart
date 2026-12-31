@@ -2,7 +2,7 @@ import 'package:json_annotation/json_annotation.dart';
 
 part 'shopping_item.g.dart';
 
-@JsonSerializable()
+@JsonSerializable(fieldRename: FieldRename.snake)
 class ShoppingItem {
   final int productId;
   final String name;

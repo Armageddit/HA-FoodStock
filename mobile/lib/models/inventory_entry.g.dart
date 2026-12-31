@@ -9,27 +9,25 @@ part of 'inventory_entry.dart';
 InventoryEntry _$InventoryEntryFromJson(Map<String, dynamic> json) =>
     InventoryEntry(
       id: (json['id'] as num).toInt(),
-      productId: (json['productId'] as num).toInt(),
+      productId: (json['product_id'] as num).toInt(),
+      productName: json['product_name'] as String,
+      unit: json['unit'] as String,
       quantity: (json['quantity'] as num).toInt(),
-      expirationDate: json['expirationDate'] as String?,
-      storageLocationId: (json['storageLocationId'] as num?)?.toInt(),
+      expirationDate: json['expiration_date'] == null
+          ? null
+          : DateTime.parse(json['expiration_date'] as String),
+      storageLocationId: (json['storage_location_id'] as num?)?.toInt(),
       status: json['status'] as String,
-      imagePath: json['imagePath'] as String?,
-      addedBy: (json['addedBy'] as num).toInt(),
-      addedAt: json['addedAt'] as String,
-      consumedAt: json['consumedAt'] as String?,
     );
 
 Map<String, dynamic> _$InventoryEntryToJson(InventoryEntry instance) =>
     <String, dynamic>{
       'id': instance.id,
-      'productId': instance.productId,
+      'product_id': instance.productId,
+      'product_name': instance.productName,
+      'unit': instance.unit,
       'quantity': instance.quantity,
-      'expirationDate': instance.expirationDate,
-      'storageLocationId': instance.storageLocationId,
+      'expiration_date': instance.expirationDate?.toIso8601String(),
+      'storage_location_id': instance.storageLocationId,
       'status': instance.status,
-      'imagePath': instance.imagePath,
-      'addedBy': instance.addedBy,
-      'addedAt': instance.addedAt,
-      'consumedAt': instance.consumedAt,
     };

@@ -1,0 +1,57 @@
+import 'dart:ui';
+
+import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+
+import 'camera_frame.dart';
+import 'ean.dart';
+
+/// Barcode- und Texterkennung. In Tests durch eine Attrappe ersetzt.
+abstract class FrameRecognizer {
+  Future<String?> barcode(CameraFrame frame);
+  Future<String> text(CameraFrame frame);
+  Future<String> textFromFile(String path);
+  Future<void> close();
+}
+
+/// Erkennung mit Google ML Kit, vollständig auf dem Gerät.
+class MlKitRecognizer implements FrameRecognizer {
+  final _barcodes = BarcodeScanner(
+    formats: [BarcodeFormat.ean13, BarcodeFormat.ean8, BarcodeFormat.upca, BarcodeFormat.upce],
+  );
+  final _text = TextRecognizer(script: TextRecognitionScript.latin);
+
+  @override
+  Future<String?> barcode(CameraFrame frame) async {
+    for (final code in await _barcodes.processImage(_input(frame))) {
+      final value = code.rawValue;
+      if (value == null) continue;
+      // UPC-E hat eine eigene Prüfziffer, die ML Kit bereits kontrolliert.
+      if (code.format == BarcodeFormat.upce || hasValidEanChecksum(value)) return value;
+    }
+    return null;
+  }
+
+  @override
+  Future<String> text(CameraFrame frame) async => (await _text.processImage(_input(frame))).text;
+
+  @override
+  Future<String> textFromFile(String path) async =>
+      (await _text.processImage(InputImage.fromFilePath(path))).text;
+
+  @override
+  Future<void> close() async {
+    await _barcodes.close();
+    await _text.close();
+  }
+
+  static InputImage _input(CameraFrame frame) => InputImage.fromBytes(
+        bytes: frame.nv21,
+        metadata: InputImageMetadata(
+          size: Size(frame.width.toDouble(), frame.height.toDouble()),
+          rotation: InputImageRotationValue.fromRawValue(frame.rotation) ?? InputImageRotation.rotation0deg,
+          format: InputImageFormat.nv21,
+          bytesPerRow: frame.width,
+        ),
+      );
+}

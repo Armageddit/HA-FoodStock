@@ -2,30 +2,27 @@ import 'package:json_annotation/json_annotation.dart';
 
 part 'inventory_entry.g.dart';
 
-@JsonSerializable()
+/// Eine Charge aus `GET /inventory`.
+@JsonSerializable(fieldRename: FieldRename.snake)
 class InventoryEntry {
   final int id;
   final int productId;
+  final String productName;
+  final String unit;
   final int quantity;
-  final String? expirationDate; // ISO date
+  final DateTime? expirationDate;
   final int? storageLocationId;
   final String status; // active, consumed, missing, deleted
-  final String? imagePath;
-  final int addedBy;
-  final String addedAt;
-  final String? consumedAt;
 
   InventoryEntry({
     required this.id,
     required this.productId,
+    required this.productName,
+    required this.unit,
     required this.quantity,
     this.expirationDate,
     this.storageLocationId,
     required this.status,
-    this.imagePath,
-    required this.addedBy,
-    required this.addedAt,
-    this.consumedAt,
   });
 
   factory InventoryEntry.fromJson(Map<String, dynamic> json) => _$InventoryEntryFromJson(json);

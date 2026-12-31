@@ -14,7 +14,7 @@ void main() {
         'username': 'testuser',
         'role': 'admin',
         'active': true,
-        'createdAt': '2024-01-15T10:00:00',
+        'created_at': '2024-01-15T10:00:00',
       };
       final user = User.fromJson(json);
       expect(user.id, 1);
@@ -29,7 +29,7 @@ void main() {
         'username': 'normaluser',
         'role': 'user',
         'active': true,
-        'createdAt': '2024-01-15T10:00:00',
+        'created_at': '2024-01-15T10:00:00',
       };
       final user = User.fromJson(json);
       expect(user.role, 'user');
@@ -38,19 +38,20 @@ void main() {
   });
 
   group('InventoryEntry', () {
-    test('all status values accepted', () {
-      const statuses = ['active', 'consumed', 'missing', 'deleted'];
-      for (final s in statuses) {
-        final entry = InventoryEntry(
-          id: 1,
-          productId: 42,
-          quantity: 3,
-          status: s,
-          addedBy: 1,
-          addedAt: '2024-01-01',
-        );
-        expect(entry.status, s);
-      }
+    test('liest das Format des Backends', () {
+      final entry = InventoryEntry.fromJson({
+        'id': 1,
+        'product_id': 42,
+        'product_name': 'Milch',
+        'unit': 'Stück',
+        'quantity': 3,
+        'expiration_date': '2027-05-12',
+        'storage_location_id': null,
+        'status': 'active',
+      });
+      expect(entry.productId, 42);
+      expect(entry.productName, 'Milch');
+      expect(entry.expirationDate, DateTime(2027, 5, 12));
     });
   });
 
