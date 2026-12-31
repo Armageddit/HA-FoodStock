@@ -57,6 +57,12 @@ The default placeholder JWT secret must never be used for a real installation.
 
 A future hardening step should explicitly reject known placeholder secrets during startup.
 
+## Home Assistant Access
+
+The add-on sets `homeassistant_api: true`. According to the Home Assistant documentation, it thereby acts as an administrator of Home Assistant.
+
+FoodStock only uses this access to set its four sensors and to send the daily message. `SUPERVISOR_TOKEN` must be treated like an administrator password: it is never stored, logged or returned by the API.
+
 ## Product Image Uploads
 
 The current API accepts:

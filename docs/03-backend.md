@@ -17,6 +17,7 @@ The backend is responsible for:
 -   Product image storage
 -   Barcode lookup
 -   Recipe-prompt generation
+-   Home Assistant sensors and daily expiration message
 -   PostgreSQL access
 
 The backend is authoritative for all business-critical inventory operations.
@@ -72,10 +73,22 @@ FoodStock-Home
 │
 ├── Recipe prompt generation
 │
+├── Home Assistant connection (app/homeassistant.py)
+│
 └── PostgreSQL
 ```
 
 The backend is intentionally kept as the single authority for persistent application state.
+
+## Home Assistant Connection
+
+`app/homeassistant.py` runs in a background thread and talks to Home Assistant through the Supervisor proxy (`http://supervisor/core/api`, `homeassistant_api: true`, `SUPERVISOR_TOKEN`).
+
+-   Every committed database session wakes the thread. It also refreshes once a minute, because states set through the API do not survive a restart of Home Assistant.
+-   The daily message is sent at most once a day. The date of the last message is stored in `homeassistant-last-message.txt` in the data directory.
+-   Without `SUPERVISOR_TOKEN` the connection stays off. If Home Assistant does not answer, API requests are not affected and the problem is logged once.
+
+Sensors, options and a dashboard example are described in `backend/foodstock/README.md`.
 
 ## Database Access
 

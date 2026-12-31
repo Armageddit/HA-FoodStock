@@ -23,6 +23,59 @@ Erzeuge den `jwt_secret` zum Beispiel auf dem Windows-Entwicklungsrechner mit `p
 
 Version 1.0.2 verwendet für neue Passwörter den sicheren, in Python enthaltenen `scrypt`-Algorithmus. Dadurch besteht keine Abhängigkeit von `passlib`/`bcrypt`, die mit dem aktuellen Python-3.14-Image nicht kompatibel sind. Da der bisherige Add-on-Start beim ersten Administrator fehlgeschlagen ist, wurden dabei noch keine alten Benutzerpasswörter angelegt.
 
+## Anzeige in Home Assistant
+
+Das Add-on legt vier Sensoren an und hält sie aktuell: wenige Sekunden nach jeder Buchung und zusätzlich jede Minute. Nach einem Neustart von Home Assistant sind sie deshalb spätestens nach gut einer Minute wieder da.
+
+| Sensor | Wert |
+|---|---|
+| `sensor.foodstock_abgelaufen` | Einträge, deren MHD vorbei ist |
+| `sensor.foodstock_bald_ablaufend` | Einträge, deren MHD heute oder in den nächsten Tagen erreicht wird (`expiring_days`) |
+| `sensor.foodstock_einkaufsliste` | Artikel, die noch zu kaufen sind |
+| `sensor.foodstock_bestand` | Summe aller eingelagerten Mengen |
+
+Die Produkte stehen im Attribut `produkte`, höchstens 50 je Sensor, mit `name`, `menge` und `einheit`, bei den ersten beiden auch mit `mhd` und `tage` (Tage bis zum MHD). `weitere` nennt die Anzahl der nicht aufgeführten.
+
+Einmal am Tag kommt eine Meldung, wenn etwas abgelaufen ist oder bald abläuft. Läuft das Add-on zur eingestellten Zeit nicht, kommt sie nach dem Start, aber nie zweimal am selben Tag. Das gilt auch, wenn die Uhrzeit oder der Dienst geändert wird.
+
+| Option | Vorgabe | Bedeutung |
+|---|---|---|
+| `expiring_days` | `7` | So viele Tage vor dem MHD gilt ein Artikel als bald ablaufend |
+| `notification_enabled` | `true` | Tagesmeldung ein oder aus |
+| `notification_time` | `"08:00"` | Uhrzeit in der Zeitzone von Home Assistant |
+| `notification_service` | leer | Leer: Benachrichtigung in Home Assistant. Fürs Handy der Dienst der Home-Assistant-App, zum Beispiel `notify.mobile_app_handy` |
+
+Nach einer Änderung das Add-on neu starten. Bestehende Installationen übernehmen die Vorgaben von selbst.
+
+Beispiel für ein Dashboard: **Karte hinzufügen → Manuell** und einfügen:
+
+```yaml
+type: markdown
+title: FoodStock
+content: |-
+  **{{ states('sensor.foodstock_abgelaufen') }} abgelaufen, {{ states('sensor.foodstock_bald_ablaufend') }} bald ablaufend**
+  {% for p in (state_attr('sensor.foodstock_abgelaufen', 'produkte') or []) + (state_attr('sensor.foodstock_bald_ablaufend', 'produkte') or []) -%}
+  - {{ p.name }}, {{ p.menge }} {{ p.einheit }}, MHD {{ p.mhd }}
+  {% endfor %}
+  **{{ states('sensor.foodstock_einkaufsliste') }} einkaufen**
+  {% for p in state_attr('sensor.foodstock_einkaufsliste', 'produkte') or [] -%}
+  - {{ p.name }}, {{ p.menge }} {{ p.einheit }}
+  {% endfor %}
+```
+
+Die Sensoren haben keine eindeutige ID und lassen sich deshalb nicht in der Oberfläche umbenennen. Wird das Add-on gestoppt, bleiben die letzten Werte bis zum Neustart von Home Assistant stehen.
+
+### Noch zu prüfen
+
+Getestet ist die Anbindung nur mit einem nachgebauten Home Assistant. So lässt sie sich nach dem Update prüfen:
+
+1. Im Protokoll des Add-ons steht `Home Assistant: verbunden, Sensoren sind aktuell` und die Uhrzeit hinter `jetzt ist es` stimmt.
+2. In den Entwicklerwerkzeugen unter **Zustände** nach `foodstock` suchen: Es erscheinen vier Sensoren, die Zahlen passen zur App.
+3. Einen Artikel einlagern: Der Bestand steigt nach wenigen Sekunden.
+4. Home Assistant neu starten: Nach gut einer Minute sind die Sensoren wieder da.
+5. Ist etwas abgelaufen oder läuft bald ab, kommt die erste Meldung gleich nach dem Update, vor 8 Uhr erst um 8 Uhr. Nach einem Neustart des Add-ons kommt am selben Tag keine zweite, am nächsten Tag zur eingestellten Uhrzeit wieder eine.
+6. Den Dienst fürs Handy in den Entwicklerwerkzeugen unter **Aktionen** mit einem kurzen Text ausprobieren und erst dann in `notification_service` eintragen.
+
 ## Persistenter Speicher
 
 Das Add-on nutzt ausschließlich das von Home Assistant vorgesehene, persistente `/data`-Verzeichnis. Die integrierte Verwaltungsoberfläche ist nach dem Start direkt im Home-Assistant-Menü **FoodStock** (Ingress) und im Heimnetz unter `http://<Home-Assistant-IP>:8000/ui/` erreichbar:
@@ -48,6 +101,7 @@ Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID 
 
 * PostgreSQL-Port nicht veröffentlichen; die Datenbank ist nur für FoodStock im Add-on-Netzwerk bestimmt.
 * Den API-Port nur im Heimnetz und extern ausschließlich über das WireGuard-VPN der FRITZ!Box verwenden. Für den Produktivbetrieb vor der Android-Verteilung HTTPS über einen geeigneten Home-Assistant-Ingress/Reverse-Proxy aktivieren.
+* Für die Sensoren hat das Add-on mit `homeassistant_api` Zugriff auf Home Assistant, laut Home Assistant mit den Rechten eines Administrators. FoodStock setzt damit nur die vier Sensoren und verschickt die Tagesmeldung. Der Zugangsschlüssel kommt vom Supervisor, wird nicht gespeichert und nicht protokolliert.
 * Sichere Passwörter, regelmäßig aktualisierte Add-ons und mindestens ein externes Backup der PostgreSQL-Datenbank **und** von `/data/foodstock` verwenden. Eine Wiederherstellung regelmäßig testen.
 
 ## Tests
@@ -57,4 +111,4 @@ cd backend/foodstock
 python -m unittest discover tests
 ```
 
-Die Tests nutzen eine temporäre SQLite-Datenbank und fragen Open Food Facts nicht wirklich ab.
+Die Tests nutzen eine temporäre SQLite-Datenbank und fragen weder Open Food Facts noch Home Assistant wirklich ab.

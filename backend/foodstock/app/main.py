@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from app import homeassistant
 from app.database import Base, SessionLocal, engine
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
@@ -199,6 +200,10 @@ def startup():
             raise RuntimeError("Für den ersten Start sind initial_admin_username und ein mindestens 12-stelliges initial_admin_password erforderlich.")
         if username and password and not db.scalar(select(User).where(User.username == username)):
             db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN)); db.commit()
+    homeassistant.start(SessionLocal, DATA_DIR)
+
+@app.on_event("shutdown")
+def shutdown(): homeassistant.stop()
 
 @app.get("/", tags=["system"])
 def root(): return {"application": "FoodStock", "status": "ok", "version": API_VERSION}
