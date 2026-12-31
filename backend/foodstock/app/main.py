@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from app import homeassistant
 from app.database import Base, SessionLocal, engine
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
@@ -211,6 +212,10 @@ def startup():
         # Repairs entries written by versions that updated the list incompletely.
         for product in db.scalars(select(Product)).all(): update_shopping(db, product, None)
         db.commit()
+    homeassistant.start(SessionLocal, DATA_DIR)
+
+@app.on_event("shutdown")
+def shutdown(): homeassistant.stop()
 
 @app.get("/", tags=["system"])
 def root(): return {"application": "FoodStock", "status": "ok", "version": API_VERSION}

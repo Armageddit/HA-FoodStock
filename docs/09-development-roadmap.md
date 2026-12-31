@@ -126,8 +126,7 @@ Possible future work:
 -   direct AI provider integration
 -   meal planning
 -   expiration-date image retention
--   Home Assistant entities and automations
--   configurable expiration thresholds
+-   configurable expiration thresholds in the API and the app (Home Assistant: `expiring_days`)
 -   richer audit history
 -   generalized file storage
 -   API versioning
