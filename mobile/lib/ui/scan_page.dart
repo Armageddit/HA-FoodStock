@@ -49,6 +49,10 @@ class ScanPage extends StatefulWidget {
   final ScanEngine? engine;
   const ScanPage({super.key, required this.active, required this.onNavigateToHome, this.engine});
 
+  /// Der Gerätetest startet die ganze App und ersetzt hier das Kamerabild.
+  @visibleForTesting
+  static ScanEngine Function() createEngine = ScanEngine.new;
+
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
@@ -56,7 +60,7 @@ class ScanPage extends StatefulWidget {
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   static const _hintAfter = Duration(seconds: 6);
 
-  late final ScanEngine _engine = widget.engine ?? ScanEngine();
+  late final ScanEngine _engine = widget.engine ?? ScanPage.createEngine();
   final _scan = ScanService();
   final _inventory = InventoryService();
   final _outbox = Outbox();

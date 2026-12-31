@@ -155,8 +155,12 @@ void main() {
     await t.pump(const Duration(milliseconds: 1500));
   }
 
-  /// Startet die ganze App, angemeldet bei [server].
+  /// Startet die ganze App, angemeldet bei [server]. Die Kamera läuft, sieht aber
+  /// nichts: Eine Packung vor dem Handy würde sonst mitten im Test erkannt.
   Future<void> startApp(WidgetTester t, String server) async {
+    _SceneDriver.scene = await t.runAsync(() => syntheticFrame((_) {}));
+    ScanPage.createEngine = () => ScanEngine(camera: ScanCamera(_SceneDriver.new));
+    addTearDown(() => ScanPage.createEngine = ScanEngine.new);
     // Ohne Anmeldung der Testeingabe verwirft ein Release-Build den Text.
     t.testTextInput.register();
     addTearDown(t.testTextInput.unregister);
