@@ -12,7 +12,7 @@ import 'text_layout.dart';
 abstract class FrameRecognizer {
   /// Alle gültigen Barcodes im Bild, mit ihrer Lage im aufrechten Bild.
   Future<List<BarcodeHit>> barcodes(CameraFrame frame);
-  /// Text im Bild. Angeschnittene Zahlen sind durch [cutMark] ersetzt.
+  /// Text im Bild. Angeschnittene Zahlen sind durch [cutMark] ersetzt, siehe [joinWords].
   Future<String> text(CameraFrame frame);
   Future<String> textFromFile(String path);
   Future<void> close();
@@ -66,13 +66,21 @@ class MlKitRecognizer implements FrameRecognizer {
   /// Text und Lage der erkannten Zeilen, wie [joinWords] sie braucht.
   static String joinLines(List<TextLine> lines, Size image) {
     final filled = [for (final line in lines) if (line.elements.isNotEmpty) line];
-    return joinWords(
-      [
-        for (final line in filled) [for (final e in line.elements) (text: e.text, box: e.boundingBox)],
-      ],
-      image,
-      turns: [for (final line in filled) quarterTurns(_direction(line))],
-    );
+    final words = [
+      for (final line in filled) [for (final e in line.elements) (text: e.text, box: e.boundingBox)],
+    ];
+    final turns = [for (final line in filled) quarterTurns(_direction(line))];
+    // „4.“ ist fast so hoch wie breit und scheint deshalb schräg zu laufen. Bei
+    // so kurzen Zeilen zählt die Richtung der nächsten längeren.
+    bool short(int i) => words[i].fold(0, (sum, w) => sum + w.text.length) < 4;
+    Offset center(int i) => words[i].map((w) => w.box).reduce((a, b) => a.expandToInclude(b)).center;
+    final long = [for (var i = 0; i < words.length; i++) if (!short(i)) i];
+    for (var i = 0; i < words.length && long.isNotEmpty; i++) {
+      if (!short(i)) continue;
+      double far(int j) => (center(j) - center(i)).distance;
+      turns[i] = turns[long.reduce((a, b) => far(b) < far(a) ? b : a)];
+    }
+    return joinWords(words, image, turns: turns);
   }
 
   /// Vom ersten zum letzten Zeichen der Zeile. [TextLine.angle] taugt dafür

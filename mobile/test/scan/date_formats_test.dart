@@ -24,6 +24,8 @@ void main() {
     'TT MON JJJJ': (d) => '${two(d.day)} ${german[d.month - 1]} ${d.year}',
     'TTMONJJ': (d) => '${two(d.day)}${english[d.month - 1]}${two(d.year)}',
     'TTMMJJ': (d) => '${two(d.day)}${two(d.month)}${two(d.year)}',
+    'MON TT JJJJ': (d) => '${english[d.month - 1]} ${two(d.day)} ${d.year}',
+    'MON TT, JJJJ': (d) => '${english[d.month - 1]} ${two(d.day)}, ${d.year}',
   };
   final withoutDay = <String, String Function(DateTime)>{
     'MM/JJJJ': (d) => '${two(d.month)}/${d.year}',
@@ -31,6 +33,8 @@ void main() {
     'MM/JJ': (d) => '${two(d.month)}/${two(d.year)}',
     'MM.JJ': (d) => '${two(d.month)}.${two(d.year)}',
     'MON JJJJ': (d) => '${english[d.month - 1]} ${d.year}',
+    'JJJJ/MM': (d) => '${d.year}/${two(d.month)}',
+    'MM JJJJ': (d) => '${two(d.month)} ${d.year}',
   };
   const surroundings = [
     ('', ''),
@@ -85,12 +89,13 @@ void main() {
     // Streng, aber nicht unbrauchbar: Fast alles muss lesbar bleiben.
     result.forEach((name, count) {
       // Sechs Ziffern ohne Trennzeichen könnten auch JJMMTT oder eine Losnummer sein.
-      final least = name == 'TTMMJJ' ? 0.35 : 0.92;
+      // „05 2027“ zählt nur direkt hinter einem Schlüsselwort.
+      final least = switch (name) { 'TTMMJJ' => 0.35, 'MM JJJJ' => 0.4, 'JJJJ/MM' => 0.7, _ => 0.92 };
       expect(count.$1 / count.$2, greaterThan(least), reason: '$name: ${count.$1} von ${count.$2} gelesen');
     });
   });
 
-  test('Lesefehler: abgetrennte und verwechselte Zeichen', () {
+  test('Lesefehler: abgetrennte und verwechselte Zeichen, Zeilenumbruch im Datum', () {
     // Nicht dabei ist, was sich nicht erkennen lässt: eine ganz übersehene
     // Ziffer oder ein fehlender Punkt in „1.1.2027“.
     List<String> misread(String c) => switch (c) {
@@ -103,7 +108,10 @@ void main() {
     check((print) => [
       for (final before in ['', 'MHD '])
         for (var i = 0; i < print.length; i++) ...[
-          if (i > 0) '$before${print.substring(0, i)} ${print.substring(i)}',
+          if (i > 0) ...[
+            '$before${print.substring(0, i)} ${print.substring(i)}',
+            '$before${print.substring(0, i)}\n${print.substring(i)}',
+          ],
           for (final c in misread(print[i])) '$before${print.substring(0, i)}$c${print.substring(i + 1)}',
         ],
     ], wrong);

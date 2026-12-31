@@ -172,6 +172,64 @@ void main() {
     });
   });
 
+  test('ungeschützt sind nur öffentliche Adressen ohne https', () {
+    for (final url in [
+      '10.0.0.5:8002', '172.16.0.1', '172.31.255.255', '192.168.1.10:8000', 'http://192.168.1.10', '100.64.0.1', //
+      '100.127.1.1', '127.0.0.1', 'localhost:8002', 'homeassistant', 'http://[fd12:3456::1]:8002', '[::1]', //
+      'homeassistant.local:8002', 'server.lan', 'ha.home', 'nas.fritz.box', 'fritz.box', 'HA.Local', 'ha.local.', //
+      'https://foodstock.example.com', 'https://8.8.8.8', '',
+    ]) {
+      expect(ApiConfig.isUnprotected(url), isFalse, reason: url);
+    }
+    for (final url in [
+      'foodstock.example.com', 'http://foodstock.example.com:8002', '8.8.8.8:8002', '172.15.0.1', '172.32.0.1', //
+      '192.169.1.1', '100.63.0.1', '100.128.0.1', '11.0.0.1', 'http://[2001:db8::1]:8002', '10.0.0.5.example.com', //
+      'local.example.com', 'meinlan.de', '3232235786',
+    ]) {
+      expect(ApiConfig.isUnprotected(url), isTrue, reason: url);
+    }
+  });
+
+  testWidgets('vor dem Anmelden ohne Verschlüsselung übers Internet wird gewarnt', (t) async {
+    saved();
+    await start(t);
+    Future<void> login(String url) async {
+      await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse'), url);
+      await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), 'test');
+      await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'geheim');
+      await tap(t, find.text('Anmelden'));
+    }
+
+    await login('foodstock.example.com');
+    expect(find.text('Verbindung ist nicht geschützt'), findsOneWidget);
+    expect(find.textContaining('http://foodstock.example.com'), findsOneWidget);
+    await tap(t, find.text('Adresse ändern'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Verbindung ist nicht geschützt'), findsNothing);
+    expect(backend.requests, isEmpty, reason: 'das Passwort ist noch nicht unterwegs');
+    expect(await stored('foodstock_home_url'), 'http://zuhause:8002');
+
+    // Verboten ist es nicht.
+    await tap(t, find.text('Anmelden'));
+    await tap(t, find.text('Trotzdem anmelden'));
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(await stored('foodstock_home_url'), 'http://foodstock.example.com');
+  });
+
+  testWidgets('mit https oder im Heimnetz gibt es keine Warnung', (t) async {
+    for (final url in ['https://foodstock.example.com', '192.168.1.10:8002']) {
+      saved();
+      backend = FakeBackend();
+      await t.pumpWidget(const SizedBox());
+      await start(t);
+      await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse'), url);
+      await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), 'test');
+      await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'geheim');
+      await tap(t, find.text('Anmelden'));
+      expect(find.byType(NavigationBar), findsOneWidget, reason: url);
+    }
+  });
+
   test('Adresse und Token liegen im selben, verschlüsselten Speicher', () {
     // Liest nur einer der beiden unverschlüsselt, verschiebt das Plugin beim
     // nächsten Token-Zugriff auch die Adresse, und sie ist dort nicht mehr zu finden.

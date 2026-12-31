@@ -602,10 +602,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         SizedBox(
           height: height * 0.36,
           child: ValueListenableBuilder(
-            valueListenable: _engine.tooCloseToEdge,
-            builder: (_, tooClose, _) => CameraPane(
+            valueListenable: _engine.dateHint,
+            builder: (_, hint, _) => CameraPane(
               engine: _engine,
-              label: tooClose ? 'Datum weiter in die Mitte halten' : 'MHD mittig in den Rahmen halten',
+              label: switch (hint) {
+                DateHint.none => 'MHD mittig in den Rahmen halten',
+                DateHint.nearEdge => 'Datum weiter in die Mitte halten',
+                DateHint.sideways => 'Packung oder Handy drehen',
+              },
               windowHeight: 96,
             ),
           ),

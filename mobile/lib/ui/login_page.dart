@@ -55,11 +55,35 @@ class _LoginPageState extends State<LoginPage> {
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _login() => _run(() async {
-        await widget.auth.login(_user.text.trim(), _password.text);
-        _password.clear();
-        widget.onLoggedIn();
-      });
+  Future<void> _login() async {
+    if (_form.currentState!.validate() && ApiConfig.isUnprotected(_url.text) && !await _acceptUnprotected()) return;
+    if (!mounted) return;
+    await _run(() async {
+      await widget.auth.login(_user.text.trim(), _password.text);
+      _password.clear();
+      widget.onLoggedIn();
+    });
+  }
+
+  /// Warnt, bevor das Passwort lesbar durchs Internet geht. Verboten wird es nicht.
+  Future<bool> _acceptUnprotected() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: Icon(Icons.no_encryption_outlined, color: Theme.of(context).colorScheme.error),
+          title: const Text('Verbindung ist nicht geschützt'),
+          content: Text(
+            '${ApiConfig.normalize(_url.text)} liegt nicht im Heimnetz. Benutzername und Passwort gehen '
+            'unverschlüsselt durchs Internet, andere könnten sie mitlesen.\n\n'
+            'Kann der Server https, gib die Adresse mit „https://“ am Anfang ein.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Trotzdem anmelden')),
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Adresse ändern')),
+          ],
+        ),
+      ) ??
+      false;
 
   Future<void> _tryReconnect() => _run(() async {
         final session = await widget.auth.checkSession();

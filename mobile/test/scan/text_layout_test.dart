@@ -53,6 +53,35 @@ void main() {
     expect(date([[word('bis', 0, 40), word('04.02.2027', 60, 280), word('L1234', 600, 700)]]), '4.2.2027');
   });
 
+  test('eine einzelne Zahl zählt nur, wenn sie auf gleicher Höhe links steht', () {
+    final month = [word('05/2027', 300, 440)];
+    for (final other in ['14.', '14', '3', 'A1']) {
+      expect(date([month, [word(other, 240, 280)]]), isNull, reason: '$other links daneben');
+      expect(date([[word(other, 240, 280)], month]), isNull, reason: '$other links daneben');
+    }
+    for (final other in ['3', 'A1', '12']) {
+      expect(date([month, [word(other, 480, 510)]]), '31.5.2027', reason: '$other rechts');
+      expect(date([month, [word(other, 300, 330, top: 140, bottom: 170)]]), '31.5.2027', reason: '$other darunter');
+    }
+    expect(date([[word('3', 240, 260)], [word('MHD', 300, 360), word('05/2027', 380, 520)]]), '31.5.2027');
+    // Mit Punkt ist es ein Tag, und zwischen „MHD“ und dem Monat erst recht.
+    expect(date([[word('14.', 240, 290)], [word('MHD', 300, 360), word('05.2027', 380, 520)]]), isNull);
+    expect(date([[word('14', 340, 375)], [word('MHD', 260, 330), word('05.2027', 390, 530)]]), isNull);
+    expect(date([[word('3', 240, 260)], [word('12.05.2027', 300, 500)]]), '12.5.2027');
+  });
+
+  test('hochkant abgeschnittene Daten werden gemeldet', () {
+    final cut = [word('02.2027', 330, 350, top: 5, bottom: 190)], upright = [word('14.02.2027', 0, 200)];
+    expect(joinWords([cut], image, turns: [1]), contains(sidewaysMark));
+    expect(joinWords([cut], image, turns: [3]), contains(sidewaysMark));
+    expect(joinWords([cut], image, turns: [2]), isNot(contains(sidewaysMark)));
+    // Steht daneben ein aufrechtes Datum, hilft Drehen nicht.
+    expect(joinWords([cut, upright], image, turns: [1, 0]), isNot(contains(sidewaysMark)));
+    expect(joinWords([[word('Zutaten', 330, 350, top: 5, bottom: 190)]], image, turns: [1]),
+        isNot(contains(sidewaysMark)));
+    expect(joinWords([[word('27', 330, 350, top: 80, bottom: 110)]], image, turns: [1]), isNot(contains(sidewaysMark)));
+  });
+
   /// Lage im Bild, wenn die Schrift aus [box] um [turn] Vierteldrehungen gedreht
   /// aufgedruckt ist. [size] ist das Bild, aus Sicht der Schrift aufrecht.
   Rect turned(Rect box, Size size, int turn) => switch (turn) {
