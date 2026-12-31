@@ -329,12 +329,22 @@ def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
     db.add(entry); db.flush(); add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert", entry.id); update_shopping(db, p, user.id); db.commit()
     return {"status": "created", "inventory_id": entry.id, "stock": stock(db, p.id)}
+def chosen_entry(db: Session, p: Product, active: list[Inventory], data: ConsumeIn) -> Inventory:
+    """Return exactly the requested inventory entry if it can supply the whole quantity."""
+    entry = db.get(Inventory, data.inventory_id)
+    if not entry or entry.product_id != p.id: raise HTTPException(404, "Diese Packung gehört nicht zu diesem Produkt")
+    if entry not in active: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
+    if entry.quantity < data.quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {data.quantity} angefordert")
+    return entry
 @app.post("/products/{product_id}/consume", tags=["inventory"])
 def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
     if duplicate(db, data.client_operation_id): return {"status": "already_applied", "stock": stock(db, product_id)}
     p = ensure_product(db, product_id); remaining = data.quantity
-    if data.inventory_id is not None: return consume_entry(db, p, data, user)
     entries = list(db.scalars(select(Inventory).where(Inventory.product_id == product_id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at).with_for_update()))
+    if data.inventory_id is not None:
+        # A parallel retry waited for the lock above and must not be mistaken for a shortage.
+        if duplicate(db, data.client_operation_id): return {"status": "already_applied", "stock": stock(db, p.id)}
+        entries = [chosen_entry(db, p, entries, data)]
     for entry in entries:
         used = min(remaining, entry.quantity); entry.quantity -= used; remaining -= used
         if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
@@ -342,18 +352,6 @@ def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
         if not remaining: break
     if remaining:
         missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush(); add_audit(db, p.id, user.id, "consumed", -remaining, data.client_operation_id, data.reason, missing.id)
-    update_shopping(db, p, user.id); db.commit(); return {"status": "consumed", "stock": stock(db, p.id)}
-def consume_entry(db: Session, p: Product, data: ConsumeIn, user: User) -> dict:
-    """Take the quantity from exactly one inventory entry. Never touches other entries or creates missing stock."""
-    entry = db.scalar(select(Inventory).where(Inventory.id == data.inventory_id, Inventory.product_id == p.id).with_for_update())
-    if not entry: raise HTTPException(404, "Diese Packung gehört nicht zu diesem Produkt")
-    # A parallel retry waited for the lock above and must not be mistaken for a shortage.
-    if duplicate(db, data.client_operation_id): return {"status": "already_applied", "stock": stock(db, p.id)}
-    if entry.status != InventoryStatus.ACTIVE: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
-    if entry.quantity < data.quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {data.quantity} angefordert")
-    entry.quantity -= data.quantity
-    if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
-    add_audit(db, p.id, user.id, "consumed", -data.quantity, data.client_operation_id, data.reason, entry.id)
     update_shopping(db, p, user.id); db.commit(); return {"status": "consumed", "stock": stock(db, p.id)}
 @app.post("/products/{product_id}/correct", tags=["inventory"])
 def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
