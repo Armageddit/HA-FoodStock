@@ -758,5 +758,13 @@ The interactive documentation is available at:
 
 This generated specification should be treated as the most direct representation of the currently implemented endpoint surface.
 
+`openapi/openapi.yaml` is a copy of it. A backend test fails if the file no longer matches. It is
+written anew with:
+
+```bash
+cd backend/foodstock
+python tests/test_openapi.py --write
+```
+
 When the mobile application is developed, the API documentation and generated OpenAPI schema should be kept synchronized with the backend implementation.  
 :::{"fallbackMarkdown":"","reference":{"matched\_text":" ","prefix":null,"start\_idx":30033,"end\_idx":30033,"safe\_urls":\[\],"refs":\[\],"alt":"","prompt\_text":null,"type":"sources\_footnote","sources":\[{"title":"HA-FoodStock/docs/03-backend.md at docs · Armageddit/HA-FoodStock · GitHub","url":"https://github.com/Armageddit/HA-FoodStock/blob/docs/docs/03-backend.md","attribution":"GitHub"}\],"has\_images":false},"showLoginRequiredCard":false}

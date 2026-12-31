@@ -18,15 +18,16 @@ from pathlib import Path
 from secrets import token_bytes
 from threading import Lock
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
 import httpx
 import jwt
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
@@ -140,6 +141,36 @@ class CorrectIn(BaseModel):
     quantity_delta: int = Field(ge=-1000, le=1000); reason: Text = Field(min_length=3, max_length=1000)
     client_operation_id: UUID | None = None
 class ShoppingUpdate(BaseModel): status: ShoppingStatus
+class BookingOut(BaseModel):
+    """`already_applied` means that the same `client_operation_id` was booked before and nothing has changed now."""
+    status: Literal["created", "consumed", "corrected", "already_applied"]
+    inventory_id: int = Field(default=None, description="Only for `created`")
+    stock: int
+class InventoryOut(BaseModel):
+    id: int; product_id: int; product_name: str; manufacturer: str | None; unit: str; quantity: int
+    expiration_date: date | None; storage_location_id: int | None; status: InventoryStatus
+class ShoppingOut(BaseModel): product_id: int; name: str; manufacturer: str | None; unit: str; quantity: int; status: ShoppingStatus
+class ShoppingStatusOut(BaseModel): status: ShoppingStatus
+class TransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int; product_id: int; inventory_id: int | None; user_id: int; event: str; quantity_delta: int
+    reason: str | None; client_operation_id: UUID | None; created_at: datetime
+class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str
+class ExpiringCounts(BaseModel): expired: int; urgent: int; soon: int; upcoming: int
+class DashboardOut(BaseModel): inventory_units: int; expiring: ExpiringCounts; shopping_items: int
+class PromptOut(BaseModel): prompt: str
+class DeactivatedOut(BaseModel): status: Literal["deactivated"]; id: int
+class Suggestion(BaseModel): barcode: str; name: str | None; manufacturer: str | None; category: str | None; remote_image_url: str | None
+class ExternalOut(BaseModel): found: bool; source: Literal["openfoodfacts"] | None; suggestion: Suggestion | None
+class ScanOut(BaseModel):
+    """A known product comes with `product`, an unknown one with `suggestion`, which is null if Open Food Facts does not know it either."""
+    found: bool; source: Literal["local", "openfoodfacts"] | None; product: ProductOut = None; suggestion: Suggestion | None = None
+class Problem(BaseModel): detail: str = Field(description="German text that can be shown to the user")
+
+def problems(texts: dict[int, str]) -> dict:
+    """Describe the errors of an endpoint for the API documentation. See openapi() for 401, 403 and 422."""
+    return {status: {"model": Problem, "description": text} for status, text in texts.items()}
+NO_PRODUCT = {404: "Unknown product"}
 
 
 def hash_password(password: str) -> str:
@@ -328,7 +359,7 @@ def shutdown(): homeassistant.stop()
 
 @app.get("/", tags=["system"])
 def root(): return {"application": "FoodStock", "status": "ok", "version": API_VERSION}
-@app.get("/health", tags=["system"])
+@app.get("/health", tags=["system"], responses=problems({503: "Database not reachable"}))
 def health():
     try:
         with engine.connect() as con: con.exec_driver_sql("SELECT 1")
@@ -341,17 +372,17 @@ def database_configured():
     Passwords are intentionally never returned.
     """
     return {"database": engine.url.database, "driver": engine.url.drivername, "host": engine.url.host, "port": engine.url.port}
-@app.get("/dashboard", tags=["dashboard"])
+@app.get("/dashboard", response_model=DashboardOut, tags=["dashboard"])
 def dashboard(_: CurrentUser, db: DB):
     active_count = int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity), 0)).where(Inventory.status == InventoryStatus.ACTIVE)) or 0)
     expiring_rows = list(db.scalars(select(Inventory).where(Inventory.status == InventoryStatus.ACTIVE, Inventory.expiration_date.is_not(None), Inventory.expiration_date <= date.today() + timedelta(days=14))))
     shopping_count = int(db.scalar(select(func.count()).select_from(ShoppingListItem).where(ShoppingListItem.status.in_((ShoppingStatus.NEEDED, ShoppingStatus.ON_LIST)))) or 0)
     return {"inventory_units": active_count, "expiring": {"expired": sum(i.expiration_date < date.today() for i in expiring_rows), "urgent": sum(date.today() <= i.expiration_date <= date.today() + timedelta(days=3) for i in expiring_rows), "soon": sum(date.today() + timedelta(days=4) <= i.expiration_date <= date.today() + timedelta(days=7) for i in expiring_rows), "upcoming": sum(date.today() + timedelta(days=8) <= i.expiration_date <= date.today() + timedelta(days=14) for i in expiring_rows)}, "shopping_items": shopping_count}
-@app.get("/ai/prompt", tags=["recipes"])
+@app.get("/ai/prompt", response_model=PromptOut, tags=["recipes"])
 def recipe_prompt(_: CurrentUser, db: DB):
     return {"prompt": ai_prompt(db)}
 
-@app.post("/auth/token", response_model=Token, tags=["auth"])
+@app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
     who = (form.username[:80], request.client.host if request.client else "")
     if wait := count_attempt(who): raise HTTPException(429, f"Zu viele Anmeldeversuche. Bitte in {wait} Sekunden noch einmal versuchen.", headers={"Retry-After": str(wait)})
@@ -365,14 +396,15 @@ def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Reques
 def me(user: CurrentUser): return user
 @app.get("/users", response_model=list[UserOut], tags=["users"])
 def users(_: Admin, db: DB): return list(db.scalars(select(User).order_by(User.username)))
-@app.post("/users", response_model=UserOut, status_code=201, tags=["users"])
+@app.post("/users", response_model=UserOut, status_code=201, tags=["users"], responses=problems({409: "User name already exists"}))
 def create_user(data: UserCreate, _: Admin, db: DB):
     if db.scalar(select(User).where(User.username == data.username)): raise HTTPException(409, "Benutzername existiert bereits")
     user = User(username=data.username, password_hash=hash_password(data.password), role=data.role); db.add(user)
     with unique(db, "Benutzername existiert bereits"): db.commit()
     db.refresh(user); return user
-@app.patch("/users/{user_id}", response_model=UserOut, tags=["users"])
+@app.patch("/users/{user_id}", response_model=UserOut, tags=["users"], responses=problems({404: "Unknown user"}))
 def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
+    """A new password ends all sessions of the user. Administrators cannot deactivate or demote themselves."""
     user = db.get(User, user_id)
     if not user: raise HTTPException(404, "Benutzer nicht gefunden")
     if user.id == actor.id and data.active is False: raise HTTPException(422, "Der eigene Benutzer kann nicht deaktiviert werden")
@@ -384,8 +416,9 @@ def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
 
 @app.get("/storage-locations", response_model=list[LocationOut], tags=["locations"])
 def locations(_: CurrentUser, db: DB): return list(db.scalars(select(StorageLocation).where(StorageLocation.active).order_by(StorageLocation.name)))
-@app.post("/storage-locations", response_model=LocationOut, status_code=201, tags=["locations"])
+@app.post("/storage-locations", response_model=LocationOut, status_code=201, tags=["locations"], responses=problems({409: "Name already exists"}))
 def create_location(data: LocationIn, _: Admin, db: DB):
+    """A removed location with the same name is restored."""
     ensure_location(db, data.parent_id)
     location = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name))
     if location and location.active: raise HTTPException(409, "Lagerort existiert bereits")
@@ -393,8 +426,9 @@ def create_location(data: LocationIn, _: Admin, db: DB):
     else: location = StorageLocation(**data.model_dump()); db.add(location)
     with unique(db, "Lagerort existiert bereits"): db.commit()
     db.refresh(location); return location
-@app.patch("/storage-locations/{location_id}", response_model=LocationOut, tags=["locations"])
+@app.patch("/storage-locations/{location_id}", response_model=LocationOut, tags=["locations"], responses=problems({404: "Unknown location", 409: "Name already exists"}))
 def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
+    """Only the values sent are changed. `active: false` removes the location."""
     location = db.get(StorageLocation, location_id)
     if not location: raise HTTPException(404, "Lagerort nicht gefunden")
     ensure_location(db, data.parent_id)
@@ -409,18 +443,19 @@ def products(_: CurrentUser, db: DB, include_inactive: bool = Query(default=Fals
     statement = select(Product).order_by(Product.name)
     if not include_inactive: statement = statement.where(Product.active)
     return [product_out(db, p) for p in db.scalars(statement)]
-@app.get("/products/{product_id}", response_model=ProductOut, tags=["products"])
+@app.get("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems(NO_PRODUCT))
 def product(product_id: int, _: CurrentUser, db: DB):
     p = ensure_product(db, product_id); return product_out(db, p)
-@app.post("/products", response_model=ProductOut, status_code=201, tags=["products"])
+@app.post("/products", response_model=ProductOut, status_code=201, tags=["products"], responses=problems({409: "Barcode already exists"}))
 def create_product(data: ProductIn, user: CurrentUser, db: DB):
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode)): raise HTTPException(409, "Barcode existiert bereits")
     ensure_location(db, data.default_storage_location_id)
     p = Product(**data.model_dump()); db.add(p)
     with unique(db, "Barcode existiert bereits"): db.flush()
     update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
-@app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"])
+@app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 409: "Barcode already exists"}))
 def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
+    """Only the values sent are changed, `name` is always required."""
     p = lock_product(db, product_id)
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
     ensure_location(db, data.default_storage_location_id)
@@ -428,8 +463,9 @@ def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     with unique(db, "Barcode existiert bereits"): db.flush()
     # Changed target quantities must reach the shopping list without waiting for the next booking.
     update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
-@app.delete("/products/{product_id}", tags=["products"])
+@app.delete("/products/{product_id}", response_model=DeactivatedOut, tags=["products"], responses=problems(NO_PRODUCT))
 def deactivate_product(product_id: int, user: Admin, db: DB):
+    """Hide a product. Its history is kept, `PATCH` with `active: true` brings it back."""
     p = lock_product(db, product_id); p.active = False; update_shopping(db, p, user.id); db.commit()
     return {"status": "deactivated", "id": product_id}
 
@@ -480,8 +516,11 @@ async def uploaded_image(request: Request) -> tuple[str | None, bytes]:
         if len(content) > MAX_IMAGE_BYTES: raise HTTPException(413, "Bild ist größer als 10 MB")
         return file.content_type, content
 
-@app.get("/products/{product_id}/image", response_class=Response, tags=["products"])
-def product_image(product_id: int, request: Request, _: CurrentUser, db: DB):
+@app.get("/products/{product_id}/image", response_class=Response, tags=["products"], responses={
+    200: {"description": "Image file with an `ETag`", "content": {kind: {"schema": {"type": "string", "format": "binary"}} for kind in IMAGE_TYPES.values()}},
+    304: {"description": "The copy of the client is still current"}, **problems({404: "Unknown product or no image"}),
+})
+def product_image(product_id: int, _: CurrentUser, db: DB, if_none_match: Annotated[str, Header(description="`ETag` of the copy the client already has")] = ""):
     file = image_file(ensure_product(db, product_id))
     # Read at once instead of streamed: the file can be replaced or deleted at any moment.
     try: content = file.read_bytes() if file else None
@@ -489,19 +528,21 @@ def product_image(product_id: int, request: Request, _: CurrentUser, db: DB):
     if content is None: raise HTTPException(404, "Das Produkt hat kein Bild")
     # "no-cache" allows storing the image, but it is revalidated and a replaced one shows up at once.
     headers = {"ETag": f'"{sha256(content).hexdigest()}"', "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"}
-    known = [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]
+    known = [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
     if headers["ETag"] in known: return Response(status_code=304, headers=headers)
     return Response(content, media_type=IMAGE_TYPES[file.suffix], headers=headers)
-@app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"], openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}}})
+@app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 413: "Image is larger than 10 MB", 415: "Not a JPEG, PNG or WebP image"}), openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}}})
 async def upload_product_image(product_id: int, request: Request, _: Admin, db: DB):
+    """Upload or replace the product image: JPEG, PNG or WebP with at most 10 MB."""
     p = ensure_product(db, product_id)
     db.rollback()  # Returns the connection to the pool while waiting for the network.
     content_type, content = await uploaded_image(request)
     suffix = image_suffix(content_type, content)
     if not suffix: raise HTTPException(415, "Nur JPEG, PNG und WebP sind erlaubt")
     return store_image(db, p, suffix, content)
-@app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"])
+@app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems(NO_PRODUCT))
 def delete_product_image(product_id: int, _: Admin, db: DB):
+    """Deleting a missing image is not an error."""
     p = ensure_product(db, product_id); db.refresh(p, with_for_update=True)
     remove_image_files(p.id); p.image_path = None; db.commit(); db.refresh(p); return product_out(db, p)
 
@@ -519,15 +560,16 @@ async def open_food_facts(barcode: str) -> dict | None:
     if not isinstance(item, dict): raise ValueError("Unexpected answer")
     return {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url")}
 
-@app.get("/scan/{barcode}", tags=["products"])
+@app.get("/scan/{barcode}", tags=["products"], responses={200: {"model": ScanOut}})
 async def scan(barcode: Text, _: CurrentUser, db: DB):
+    """Look up a barcode in the own products, then at Open Food Facts. Nothing is stored."""
     local = db.scalar(select(Product).where(Product.barcode == barcode))
     if local: return {"found": True, "source": "local", "product": product_out(db, local)}
     try: suggestion = await open_food_facts(barcode)
     except (httpx.HTTPError, ValueError): suggestion = None
     return {"found": False, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
 
-@app.get("/products/{product_id}/external", tags=["products"])
+@app.get("/products/{product_id}/external", tags=["products"], responses={200: {"model": ExternalOut}, **problems({**NO_PRODUCT, 502: "Open Food Facts is not reachable"})})
 async def external_product_data(product_id: int, _: CurrentUser, db: DB):
     """Look up public data for a known product. Never changes the local product."""
     p = ensure_product(db, product_id)
@@ -563,7 +605,7 @@ async def download_image(url: str) -> tuple[str, bytes] | None:
                 return suffix, bytes(content)
     raise unusable
 
-@app.post("/products/{product_id}/image/external", response_model=ProductOut, tags=["products"])
+@app.post("/products/{product_id}/image/external", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or Open Food Facts has no image for it", 502: "Open Food Facts is not reachable or did not deliver a usable image"}))
 async def external_product_image(product_id: int, _: Admin, db: DB):
     """Replace the product image by the one Open Food Facts has for the barcode."""
     p = ensure_product(db, product_id); barcode = p.barcode
@@ -579,8 +621,9 @@ async def external_product_image(product_id: int, _: Admin, db: DB):
     if not image: raise HTTPException(404, "Open Food Facts hat kein Bild zu diesem Produkt")
     return store_image(db, p, *image)
 
-@app.post("/inventory", status_code=201, tags=["inventory"])
+@app.post("/inventory", response_model=BookingOut, response_model_exclude_unset=True, status_code=201, tags=["inventory"], responses=problems(NO_PRODUCT))
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
+    """Store new packages. Without a location, the default location of the product is used."""
     def add(p: Product) -> dict:
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
         entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
@@ -596,8 +639,9 @@ def chosen_entry(db: Session, p: Product, active: list[Inventory], data: Consume
     if entry not in active: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
     if entry.quantity < data.quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {data.quantity} angefordert")
     return entry
-@app.post("/products/{product_id}/consume", tags=["inventory"])
+@app.post("/products/{product_id}/consume", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({404: "Unknown product, or `inventory_id` does not belong to it", 409: "The entry given by `inventory_id` is not active or holds too little, nothing is booked"}))
 def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
+    """Take from the packages that expire first, or exactly from the one given by `inventory_id`."""
     def take(p: Product) -> dict:
         remaining = data.quantity
         entries = list(db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at)))
@@ -611,7 +655,7 @@ def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
             missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush(); add_audit(db, p.id, user.id, "consumed", -remaining, data.client_operation_id, data.reason, missing.id)
         return {"status": "consumed"}
     return book(db, product_id, user, data.client_operation_id, take)
-@app.post("/products/{product_id}/correct", tags=["inventory"])
+@app.post("/products/{product_id}/correct", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems(NO_PRODUCT))
 def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
     if data.quantity_delta == 0: raise HTTPException(422, "Korrektur darf nicht 0 sein")
     def change(p: Product) -> dict:
@@ -626,22 +670,39 @@ def inventory_rows(db: Session, *conditions) -> list[dict]:
     rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date)).all()
     return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status} for i, name, manufacturer, unit in rows]
 
-@app.get("/inventory", tags=["inventory"])
+@app.get("/inventory", response_model=list[InventoryOut], tags=["inventory"])
 def inventory(_: CurrentUser, db: DB, status_filter: InventoryStatus = InventoryStatus.ACTIVE):
     return inventory_rows(db, Inventory.status == status_filter)
-@app.get("/expiring", tags=["inventory"])
+@app.get("/expiring", response_model=list[InventoryOut], tags=["inventory"])
 def expiring(_: CurrentUser, db: DB, days: int = Query(default=14, ge=0, le=365)):
     return inventory_rows(db, Inventory.status == InventoryStatus.ACTIVE, Inventory.expiration_date.is_not(None), Inventory.expiration_date <= date.today() + timedelta(days=days))
 
-@app.get("/shopping-list", tags=["shopping"])
+@app.get("/shopping-list", response_model=list[ShoppingOut], tags=["shopping"])
 def shopping_list(_: CurrentUser, db: DB):
     rows = db.execute(select(ShoppingListItem, Product.name, Product.manufacturer, Product.unit).join(Product).order_by(Product.name)).all()
     return [{"product_id": i.product_id, "name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "status": i.status} for i, name, manufacturer, unit in rows]
-@app.patch("/shopping-list/{product_id}", tags=["shopping"])
+@app.patch("/shopping-list/{product_id}", response_model=ShoppingStatusOut, tags=["shopping"], responses=problems({404: "Product is not on the list"}))
 def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db: DB):
     lock_product(db, product_id); item = db.get(ShoppingListItem, product_id)
     if not item: raise HTTPException(404, "Einkaufslisteneintrag nicht gefunden")
     item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": item.status}
-@app.get("/transactions", tags=["audit"])
+@app.get("/transactions", response_model=list[TransactionRow], tags=["audit"])
 def transactions(_: Admin, db: DB, limit: int = Query(default=100, ge=1, le=500)):
-    return db.execute(select(Transaction, Product.name, User.username).join(Product).join(User).order_by(Transaction.created_at.desc()).limit(limit)).mappings().all()
+    return [dict(row) for row in db.execute(select(Transaction, Product.name, User.username).join(Product).join(User).order_by(Transaction.created_at.desc()).limit(limit)).mappings()]
+
+def openapi() -> dict:
+    """FastAPI's description of the API, completed by the answers it cannot know: missing login, missing rights, invalid input."""
+    if app.openapi_schema: return app.openapi_schema
+    spec = FastAPI.openapi(app)
+    def problem(text: str) -> dict: return {"description": text, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+    for route in app.routes:
+        if not isinstance(route, APIRoute): continue
+        for method in route.methods:
+            operation = spec["paths"][route.path][method.lower()]; responses = operation["responses"]
+            if "security" in operation: responses["401"] = problem("Not logged in, or the session has ended")
+            if Admin in route.endpoint.__annotations__.values(): responses["403"] = problem("Only for administrators")
+            if "422" in responses: responses["422"] = problem("Invalid input")
+            operation["responses"] = dict(sorted(responses.items()))
+    for unused in ("HTTPValidationError", "ValidationError"): spec["components"]["schemas"].pop(unused, None)
+    return spec
+app.openapi = openapi
