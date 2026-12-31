@@ -419,6 +419,9 @@ The current implementation supports status filtering.
 
 The default status filter is active inventory.
 
+Each entry contains `product_name` and `manufacturer`. `manufacturer` holds the brand. It is stored
+separately from the name, and clients put it in front of the name when they display a product.
+
 ### Expiring inventory
 
 ```http
@@ -426,7 +429,8 @@ GET /expiring?days=14
 Authorization: Bearer <token>
 ```
 
-Returns active inventory entries with an expiration date within the requested number of days.
+Returns active inventory entries with an expiration date within the requested number of days, in the
+same format as `GET /inventory`.
 
 The accepted range is currently:
 
@@ -483,6 +487,7 @@ The response includes product information such as:
 
 -   Product ID
 -   Product name
+-   Manufacturer (brand)
 -   Unit
 -   Required quantity
 -   Status

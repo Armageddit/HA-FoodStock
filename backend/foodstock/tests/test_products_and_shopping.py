@@ -5,6 +5,7 @@ Uses a temporary SQLite database and never contacts Open Food Facts.
 import os
 import tempfile
 import unittest
+from datetime import date
 from unittest.mock import AsyncMock, patch
 
 _tmp = tempfile.TemporaryDirectory()
@@ -62,6 +63,15 @@ class ProductsAndShopping(unittest.TestCase):
         self.assertEqual(self.shopping(changed), (4, "on_list"))
         self.patch(changed, name="Reis", minimum_stock=0, ideal_stock=None)
         self.assertIsNone(self.shopping(changed))
+
+    def test_lists_contain_the_brand(self):
+        pid = self.product("Cold Tea", manufacturer="Messmer", minimum_stock=5)
+        self.assertEqual(self.http.post("/inventory", json={"product_id": pid, "quantity": 1, "expiration_date": date.today().isoformat()}).status_code, 201)
+        for path in ("/inventory", "/expiring"):
+            entry = next(i for i in self.http.get(path).json() if i["product_id"] == pid)
+            self.assertEqual((entry["product_name"], entry["manufacturer"], entry["unit"], entry["quantity"]), ("Cold Tea", "Messmer", "Stück", 1))
+        item = next(i for i in self.http.get("/shopping-list").json() if i["product_id"] == pid)
+        self.assertEqual((item["name"], item["manufacturer"], item["quantity"]), ("Cold Tea", "Messmer", 4))
 
     def test_purchased_item_returns_after_the_next_shortage(self):
         pid = self.product("Nudeln", minimum_stock=2)

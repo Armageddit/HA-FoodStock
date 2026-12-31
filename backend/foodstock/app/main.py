@@ -349,18 +349,22 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
     p = ensure_product(db, product_id); state = InventoryStatus.ACTIVE if data.quantity_delta > 0 else InventoryStatus.MISSING
     entry = Inventory(product_id=p.id, quantity=abs(data.quantity_delta), status=state, added_by=user.id); db.add(entry); db.flush(); add_audit(db, p.id, user.id, "corrected", data.quantity_delta, data.client_operation_id, data.reason, entry.id); update_shopping(db, p, user.id); db.commit(); return {"status": "corrected", "stock": stock(db, p.id)}
 
+def inventory_rows(db: Session, *conditions) -> list[dict]:
+    """Inventory entries with their product data, earliest expiration date first."""
+    rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date)).all()
+    return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status} for i, name, manufacturer, unit in rows]
+
 @app.get("/inventory", tags=["inventory"])
 def inventory(_: CurrentUser, db: DB, status_filter: InventoryStatus = InventoryStatus.ACTIVE):
-    rows = db.execute(select(Inventory, Product.name, Product.unit).join(Product).where(Inventory.status == status_filter).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date)).all()
-    return [{"id": i.id, "product_id": i.product_id, "product_name": name, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status} for i, name, unit in rows]
+    return inventory_rows(db, Inventory.status == status_filter)
 @app.get("/expiring", tags=["inventory"])
 def expiring(_: CurrentUser, db: DB, days: int = Query(default=14, ge=0, le=365)):
-    return db.execute(select(Inventory, Product.name).join(Product).where(Inventory.status == InventoryStatus.ACTIVE, Inventory.expiration_date.is_not(None), Inventory.expiration_date <= date.today() + timedelta(days=days)).order_by(Inventory.expiration_date)).mappings().all()
+    return inventory_rows(db, Inventory.status == InventoryStatus.ACTIVE, Inventory.expiration_date.is_not(None), Inventory.expiration_date <= date.today() + timedelta(days=days))
 
 @app.get("/shopping-list", tags=["shopping"])
 def shopping_list(_: CurrentUser, db: DB):
-    rows = db.execute(select(ShoppingListItem, Product.name, Product.unit).join(Product).order_by(Product.name)).all()
-    return [{"product_id": i.product_id, "name": name, "unit": unit, "quantity": i.quantity, "status": i.status} for i, name, unit in rows]
+    rows = db.execute(select(ShoppingListItem, Product.name, Product.manufacturer, Product.unit).join(Product).order_by(Product.name)).all()
+    return [{"product_id": i.product_id, "name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "status": i.status} for i, name, manufacturer, unit in rows]
 @app.patch("/shopping-list/{product_id}", tags=["shopping"])
 def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db: DB):
     item = db.get(ShoppingListItem, product_id)
