@@ -418,9 +418,9 @@ If no storage location is supplied, the product's default storage location is us
 
 A successful response contains the created inventory ID and current product stock.
 
-If stock is missing, the new entry settles it first and holds only the rest. If nothing is left, the
-entry is `consumed` right away. The transaction still shows the full quantity, and its reason names
-the settled part, for example `eingelagert, 2 mit Fehlmenge verrechnet`.
+The new entry always holds the full quantity. If the product has no other packages but missing stock,
+the missing stock is written off first: a stock of -1 becomes 2 after adding 2, not 1. This is recorded
+as a transaction `corrected` with the reason `Fehlmenge beim Einlagern ausgebucht`.
 
 ### Consume inventory
 
@@ -480,18 +480,59 @@ Inventory correction is an administrator operation.
 
 The request specifies:
 
--   Quantity delta
--   Reason
+-   `quantity_delta`: new total stock minus current `stock`, from -1000 to 1000
+-   `reason`: at least 3 characters
+-   `packages`: the packages that are gone, with their `id` from `GET /inventory`
 -   Optional `client_operation_id`
 
-A zero quantity delta is rejected.
+```json
+{
+  "quantity_delta": -3,
+  "reason": "Nachgezählt",
+  "packages": [
+    {"inventory_id": 7, "quantity": 2},
+    {"inventory_id": 9, "quantity": 1}
+  ],
+  "client_operation_id": "550e8400-e29b-41d4-a716-446655440000"
+}
+```
 
-Positive corrections create active stock without an expiration date.
+The quantities in `packages` must add up to what is on the list too much:
 
-Negative corrections reduce the active entries with the earliest expiration date first, like a
-consumption. Only what is not there becomes missing stock.
+```text
+sum of all active entries of the product - max(0, new total stock)
+```
+
+Normally this is the amount of the correction, or all packages if more is gone than was there. The
+rest then becomes missing stock.
+
+The backend never chooses between packages. `packages` can be left out, empty or `null` if there is
+nothing to choose: no package or every package is gone, or the product has only one active entry. A
+client can propose the first entries of `GET /inventory`, which are in the order of consumption.
+
+Positive corrections settle missing stock first. The rest becomes a new entry without an expiration date.
+
+If the correction is refused, nothing is booked:
+
+-   `404` if an entry does not exist or belongs to another product
+-   `409` if an entry is no longer active or holds less than the requested quantity
+-   `422` if `packages` is needed but missing, does not add up, or names an entry twice
+-   `422` if `quantity_delta` is 0, except to resolve a `surplus`
 
 Each entry touched is recorded as a transaction with the event `corrected`.
+
+### Surplus from older versions
+
+Until version 1.0.3, corrections downwards left the packages on the list. Such products list more than
+their `stock`, and `GET /products/{product_id}` reports the difference as `surplus`. It stays until a
+correction, because only the user knows which packages are gone. Example: `stock` 3, listed 5,
+`surplus` 2.
+
+-   3 are really there: `quantity_delta` 0 with `packages` of 2 together
+-   4 are really there: `quantity_delta` 1 with `packages` of 1 together
+-   5 are really there: `quantity_delta` 2 without `packages`
+
+After any correction `surplus` is 0.
 
 ### List inventory
 
@@ -611,6 +652,8 @@ The current result limit range is:
 ```
 
 The transaction response contains the transaction data together with associated product and user information.
+`expiration_date` is the date of the package that was changed. It is `null` for packages without a date
+and for missing stock.
 
 The transaction table is currently the authoritative history of inventory mutations.
 

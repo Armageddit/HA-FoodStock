@@ -975,7 +975,12 @@ paths:
       tags:
       - inventory
       summary: Add Inventory
-      description: Store new packages. Without a location, the default location of the product is used.
+      description: 'Store new packages. Without a location, the default location of the product is used.
+
+
+        The new entry always holds the whole quantity. If only missing stock is open, it is written off first:
+
+        whoever took more than was booked had packages that were never booked.'
       operationId: add_inventory_inventory_post
       security:
       - OAuth2PasswordBearer: []
@@ -1116,8 +1121,19 @@ paths:
       tags:
       - inventory
       summary: Correct
-      description: Downwards, packages that expire first are reduced first, like when consuming. Upwards, a new entry without
-        expiration date is added.
+      description: 'Change the total stock. Afterwards, the packages on the list match it again.
+
+
+        `packages` names the packages that are gone. Their quantities add up to what is on the list too much:
+
+        the sum of all packages minus the new stock. The server never chooses between packages. `packages` can
+
+        be left out if none or all of them are gone, or if there is only one entry. What exceeds all packages
+
+        becomes missing stock. Upwards, a new entry without expiration date is added.
+
+
+        `quantity_delta` may only be 0 to choose packages for a product with a `surplus`.'
       operationId: correct_products__product_id__correct_post
       security:
       - OAuth2PasswordBearer: []
@@ -1154,7 +1170,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '404':
-          description: Unknown product
+          description: Unknown product, or one of the `packages` does not belong to it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: One of the `packages` is not active or holds too little, nothing is booked
           content:
             application/json:
               schema:
@@ -1434,6 +1456,14 @@ components:
           maxLength: 1000
           minLength: 3
           title: Reason
+        packages:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/PackageIn'
+            type: array
+          - type: 'null'
+          title: Packages
+          description: The packages that are gone. Required if it is not clear which ones
         client_operation_id:
           anyOf:
           - type: string
@@ -1665,6 +1695,20 @@ components:
           title: Active
       type: object
       title: LocationUpdate
+    PackageIn:
+      properties:
+        inventory_id:
+          type: integer
+          title: Inventory Id
+        quantity:
+          type: integer
+          minimum: 1.0
+          title: Quantity
+      type: object
+      required:
+      - inventory_id
+      - quantity
+      title: PackageIn
     Problem:
       properties:
         detail:
@@ -1786,6 +1830,12 @@ components:
         stock:
           type: integer
           title: Stock
+          default: 0
+        surplus:
+          type: integer
+          title: Surplus
+          description: By how much the packages in `GET /inventory` exceed `stock`. Only possible with data from before 1.0.4,
+            a correction resolves it
           default: 0
       type: object
       required:
@@ -2055,11 +2105,19 @@ components:
         username:
           type: string
           title: Username
+        expiration_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiration Date
+          description: Expiration date of the package that was changed
       type: object
       required:
       - Transaction
       - name
       - username
+      - expiration_date
       title: TransactionRow
     UserCreate:
       properties:

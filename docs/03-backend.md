@@ -267,9 +267,9 @@ This preserves the distinction between:
 
 The corresponding transaction is recorded as well.
 
-New stock first settles open missing inventory, only the rest is available. The total stock is the same with or without this step. A product therefore has either active or missing inventory, never both.
+New stock always appears in the inventory with its full quantity. If only missing inventory is open at that moment, it is written off first and recorded as a correction: whoever took more than was booked had packages that were never booked. A product therefore has either active or missing inventory, never both.
 
-Until version 1.0.3 both could exist at once. The update does not change such data. The next booking of the product puts it in order, earliest expiration date first, without changing the total stock.
+Until version 1.0.3 both could exist at once, so the list showed more packages than the total stock. The update does not change such data, and neither do consumption and new stock. The product reports the difference as `surplus` until an administrator corrects it and names the packages that are gone.
 
 ## Inventory Corrections
 
@@ -283,7 +283,9 @@ A correction must have a non-zero quantity delta.
 
 Positive corrections add active inventory.
 
-Negative corrections reduce active inventory in FEFO order, like a consumption. Only what is not there becomes missing inventory.
+Negative corrections reduce the packages the administrator names. The backend never chooses between packages: if it is not clear which ones are gone, it refuses the correction. Only what exceeds all packages becomes missing inventory.
+
+After a correction, the packages and the total stock match again.
 
 Corrections are recorded in the transaction history.
 

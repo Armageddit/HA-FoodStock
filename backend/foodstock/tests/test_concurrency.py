@@ -103,7 +103,7 @@ class AtTheSameTime(unittest.TestCase):
             total += self.together(
                 ("POST", "/inventory", {"product_id": p, "quantity": 5}), ("POST", "/inventory", {"product_id": p, "quantity": 1}),
                 *[("POST", f"/products/{p}/consume", {"quantity": 1, "inventory_id": entry}) for entry in entries],
-                ("POST", f"/products/{p}/consume", {"quantity": 2}), ("POST", f"/products/{p}/correct", {"quantity_delta": -1, "reason": "gezählt"}),
+                ("POST", f"/products/{p}/consume", {"quantity": 2}), ("POST", f"/products/{p}/correct", {"quantity_delta": -1, "reason": "gezählt", "packages": [{"inventory_id": entries[1], "quantity": 1}]}),
             )
             self.assertEqual((self.stock(p), self.shopping(p)), (9, 13))
         self.assertEqual(total, {"201 created": 2 * ROUNDS, "200 consumed": 3 * ROUNDS, "200 corrected": ROUNDS})
@@ -117,12 +117,19 @@ class AtTheSameTime(unittest.TestCase):
             self.assertEqual(self.together(*[("POST", f"/products/{p}/consume", {"quantity": 2})] * 4), {"200 consumed": 4})
             self.assertEqual((self.stock(p), self.shopping(p)), (-4, 8))
 
-    def test_missing_stock_is_settled_once(self):
+    def entries(self, product_id, status="active"): return {i["id"]: i["quantity"] for i in self.http.get("/inventory", params={"status_filter": status}).json() if i["product_id"] == product_id}
+
+    def test_missing_stock_is_written_off_once(self):
         for _ in range(ROUNDS):
             p = self.product(); self.http.post(f"/products/{p}/consume", json={"quantity": 5})
-            self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 2})] * 4, *[("POST", f"/products/{p}/correct", {"quantity_delta": -1, "reason": "gezählt"})] * 2)
-            left = {status: sum(i["quantity"] for i in self.http.get("/inventory", params={"status_filter": status}).json() if i["product_id"] == p) for status in ("active", "missing")}
-            self.assertEqual((self.stock(p), left), (1, {"active": 1, "missing": 0}))
+            self.assertEqual(self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 2})] * 4), {"201 created": 4})
+            self.assertEqual((self.stock(p), list(self.entries(p).values()), self.entries(p, "missing")), (8, [2] * 4, {}))
+
+    def test_two_corrections_of_the_same_packages(self):
+        for _ in range(ROUNDS):
+            p = self.product(); first, second = self.add(p, 2), self.add(p, 3)
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/correct", {"quantity_delta": -3, "reason": "gezählt", "packages": [{"inventory_id": first, "quantity": 2}, {"inventory_id": second, "quantity": 1}]})] * 3), {"200 corrected": 1, "409": 2})
+            self.assertEqual((self.stock(p), self.entries(p), self.entries(p, "missing")), (2, {second: 2}, {}))
 
     def test_an_exhausted_package_is_refused(self):
         for _ in range(ROUNDS):
@@ -132,14 +139,14 @@ class AtTheSameTime(unittest.TestCase):
 
     def test_bookings_while_product_and_list_are_changed(self):
         for _ in range(ROUNDS):
-            p = self.product(minimum_stock=1)
+            p = self.product(minimum_stock=2); self.add(p)
             total = self.together(
                 ("POST", "/inventory", {"product_id": p, "quantity": 2}), ("PATCH", f"/products/{p}", {"name": "x", "minimum_stock": 5}),
                 ("PATCH", f"/shopping-list/{p}", {"status": "purchased"}), ("POST", f"/products/{p}/consume", {"quantity": 1}),
             )
             # The entry can be gone already when its status is changed.
             self.assertEqual({status for status in total if status.startswith("5")}, set(), total)
-            self.assertEqual((self.stock(p), self.shopping(p)), (1, 4))
+            self.assertEqual((self.stock(p), self.shopping(p)), (2, 3))
 
     def test_images_while_bookings_are_repeated_or_refused(self):
         image = IMAGES[0]

@@ -60,7 +60,7 @@ A `MISSING` inventory entry represents the shortage.
 
 This avoids silently modifying a product-level stock counter.
 
-Missing entries are settled by the next new stock. Corrections downwards reduce existing packages first, so that packages which no longer exist do not cause expiration warnings.
+The backend never removes a package without being asked. Corrections downwards name the packages that are gone, so that packages which no longer exist do not cause expiration warnings. New stock writes missing entries off instead of being reduced by them.
 
 ## ADR-008: Transaction-based idempotency
 

@@ -32,7 +32,7 @@ from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import case, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -66,7 +66,7 @@ DB = Annotated[Session, Depends(db_session)]
 FIELD_NAMES = {
     "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
     "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
-    "product_id": "Produkt", "inventory_id": "Packung", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
+    "product_id": "Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
 }
 PROBLEMS = {
     "missing": "fehlt", "string_too_short": "braucht mindestens {min_length} Zeichen", "string_too_long": "darf höchstens {max_length} Zeichen haben",
@@ -75,7 +75,8 @@ PROBLEMS = {
 @app.exception_handler(RequestValidationError)
 async def invalid_input(_: Request, error: RequestValidationError):
     """Answer with one readable text like all other errors, instead of FastAPI's English list."""
-    texts = [f"{FIELD_NAMES.get(e['loc'][-1], e['loc'][-1])} {PROBLEMS.get(e['type'], 'ist ungültig').format(**e.get('ctx', {}))}" for e in error.errors() if e["type"] != "json_invalid"]
+    def field(loc: tuple) -> str: name = next(part for part in reversed(loc) if isinstance(part, str)); return FIELD_NAMES.get(name, name)  # Numbers are positions in a list.
+    texts = [f"{field(e['loc'])} {PROBLEMS.get(e['type'], 'ist ungültig').format(**e.get('ctx', {}))}" for e in error.errors() if e["type"] != "json_invalid"]
     return JSONResponse({"detail": ", ".join(texts) or "Die Anfrage ist nicht lesbar"}, 422)
 @app.exception_handler(DataError)
 async def unstorable_input(_: Request, error: DataError):
@@ -132,6 +133,7 @@ class ProductOut(BaseModel):
     default_storage_location_id: int | None; minimum_stock: int; ideal_stock: int | None
     id: int; image_path: str | None; active: bool; created_at: datetime; updated_at: datetime
     stock: int = 0
+    surplus: int = Field(default=0, description="By how much the packages in `GET /inventory` exceed `stock`. Only possible with data from before 1.0.4, a correction resolves it")
 class InventoryIn(BaseModel):
     product_id: int; quantity: int = Field(default=1, ge=1, le=1000)
     expiration_date: date | None = None; storage_location_id: int | None = None
@@ -139,9 +141,17 @@ class InventoryIn(BaseModel):
 class ConsumeIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
     inventory_id: int | None = None; client_operation_id: UUID | None = None
+class PackageIn(BaseModel): inventory_id: int; quantity: int = Field(ge=1)
 class CorrectIn(BaseModel):
     quantity_delta: int = Field(ge=-1000, le=1000); reason: Text = Field(min_length=3, max_length=1000)
+    packages: list[PackageIn] | None = Field(default=None, description="The packages that are gone. Required if it is not clear which ones")
     client_operation_id: UUID | None = None
+
+    @field_validator("packages")
+    @classmethod
+    def each_package_once(cls, packages: list[PackageIn] | None) -> list[PackageIn] | None:
+        if packages and len({i.inventory_id for i in packages}) < len(packages): raise ValueError("enthält eine Packung doppelt")
+        return packages
 class ShoppingUpdate(BaseModel): status: ShoppingStatus
 class BookingOut(BaseModel):
     """`already_applied` means that the same `client_operation_id` was booked before and nothing has changed now."""
@@ -157,7 +167,7 @@ class TransactionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int; product_id: int; inventory_id: int | None; user_id: int; event: str; quantity_delta: int
     reason: str | None; client_operation_id: UUID | None; created_at: datetime
-class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str
+class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str; expiration_date: date | None = Field(description="Expiration date of the package that was changed")
 class ExpiringCounts(BaseModel): expired: int; urgent: int; soon: int; upcoming: int
 class DashboardOut(BaseModel): inventory_units: int; expiring: ExpiringCounts; shopping_items: int
 class PromptOut(BaseModel): prompt: str
@@ -279,13 +289,16 @@ def unique(db: Session, message: str):
     except IntegrityError: db.rollback(); raise HTTPException(409, message)
 def ensure_location(db: Session, location_id: int | None):
     if location_id is not None and not db.get(StorageLocation, location_id): raise HTTPException(422, "Den gewählten Lagerort gibt es nicht")
-def stock_query(product_id: int):
-    return select(func.coalesce(func.sum(case((Inventory.status == InventoryStatus.ACTIVE, Inventory.quantity), (Inventory.status == InventoryStatus.MISSING, -Inventory.quantity), else_=0)), 0)).where(Inventory.product_id == product_id)
-def stock(db: Session, product_id: int) -> int: return int(db.scalar(stock_query(product_id)) or 0)
+def amounts(db: Session, product_id: int) -> tuple[int, int]:
+    """Return the quantity in packages and the missing quantity."""
+    sums = dict(db.execute(select(Inventory.status, func.sum(Inventory.quantity)).where(Inventory.product_id == product_id).group_by(Inventory.status)).all())
+    return int(sums.get(InventoryStatus.ACTIVE, 0)), int(sums.get(InventoryStatus.MISSING, 0))
+def stock(db: Session, product_id: int) -> int: listed, missing = amounts(db, product_id); return listed - missing
 def product_out(db: Session, product: Product) -> ProductOut:
     """Build the public product representation with its derived stock."""
     data = {column.name: getattr(product, column.name) for column in Product.__table__.columns}
-    data["stock"] = stock(db, product.id)
+    listed, missing = amounts(db, product.id)
+    data["stock"] = listed - missing; data["surplus"] = listed - max(0, listed - missing)
     return ProductOut(**data)
 def update_shopping(db: Session, product: Product, actor_id: int | None):
     """Bring the list entry in line with the stock. Without an actor, a status set by a user stays."""
@@ -645,69 +658,95 @@ async def external_product_image(product_id: int, _: Admin, db: DB):
 def active_entries(db: Session, p: Product) -> list[Inventory]:
     """What is there, in the order in which it is to be used up."""
     return list(db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at, Inventory.id)))
-def reduce(entry: Inventory, quantity: int):
-    entry.quantity -= quantity
-    if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
-def take(db: Session, p: Product, user: User, entries: list[Inventory], quantity: int, event: str, data: ConsumeIn | CorrectIn):
-    """Take a quantity from the entries, one after the other. What they cannot supply becomes missing stock."""
-    remaining = quantity
+def earliest(entries: list[Inventory], quantity: int) -> list[tuple[Inventory, int]]:
+    """Spread a quantity over the entries in their order. Stops when they are used up."""
+    parts = []
     for entry in entries:
-        used = min(remaining, entry.quantity); reduce(entry, used); remaining -= used
-        add_audit(db, p.id, user.id, event, -used, data.client_operation_id if remaining == 0 else None, data.reason, entry.id)
-        if not remaining: return
-    missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush()
-    add_audit(db, p.id, user.id, event, -remaining, data.client_operation_id, data.reason, missing.id)
-def settle_missing(db: Session, p: Product) -> int:
-    """Offset missing stock against what is there and return the quantity. The total stock stays the same.
+        if used := min(quantity, entry.quantity): parts.append((entry, used)); quantity -= used
+    return parts
+def take(db: Session, p: Product, user: User, parts: list[tuple[Inventory, int]], short: int) -> list[tuple[int, int]]:
+    """Take quantities out of packages. What is needed but not there becomes missing stock. Returns the changes by entry."""
+    changes = []
+    for entry, quantity in parts:
+        entry.quantity -= quantity; changes.append((entry.id, -quantity))
+        if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
+    if short:
+        missing = Inventory(product_id=p.id, quantity=short, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush()
+        changes.append((missing.id, -short))
+    return changes
+def settle_missing(db: Session, p: Product, quantity: int) -> list[tuple[int, int]]:
+    """Reduce missing stock by up to this quantity. Returns the changes by entry."""
+    entries = list(db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.MISSING).order_by(Inventory.id)))
+    parts = earliest(entries, quantity)
+    for entry, used in parts:
+        entry.quantity -= used
+        if entry.quantity == 0: entry.status = InventoryStatus.DELETED
+    return [(entry.id, used) for entry, used in parts]
+def chosen_entry(db: Session, p: Product, active: list[Inventory], inventory_id: int, quantity: int) -> Inventory:
+    """Return exactly the requested inventory entry if it can supply the whole quantity."""
+    entry = db.get(Inventory, inventory_id)
+    if not entry or entry.product_id != p.id: raise HTTPException(404, "Diese Packung gehört nicht zu diesem Produkt")
+    if entry not in active: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
+    if entry.quantity < quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {quantity} angefordert")
+    return entry
+def record(db: Session, p: Product, user: User, event: str, changes: list[tuple[int, int]], reason: str | None, operation_id: UUID | None):
+    """Write one line of history for each entry. The operation number is unique, so only the first one gets it."""
+    for inventory_id, delta in changes: add_audit(db, p.id, user.id, event, delta, operation_id, reason, inventory_id); operation_id = None
 
-    Until 1.0.3 both could exist at once, because corrections only added missing stock. The update itself
-    changes nothing: such a product is put in order here, together with its next booking.
-    """
-    db.flush(); active, settled = active_entries(db, p), 0
-    for missing in db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.MISSING).order_by(Inventory.id)).all():
-        for entry in active:
-            used = min(missing.quantity, entry.quantity)
-            if used: reduce(entry, used); missing.quantity -= used; settled += used
-        if missing.quantity == 0: missing.status = InventoryStatus.DELETED
-    return settled
 @app.post("/inventory", response_model=BookingOut, response_model_exclude_unset=True, status_code=201, tags=["inventory"], responses=problems({**NO_PRODUCT, **BUSY}))
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
-    """Store new packages. Without a location, the default location of the product is used."""
+    """Store new packages. Without a location, the default location of the product is used.
+
+    The new entry always holds the whole quantity. If only missing stock is open, it is written off first:
+    whoever took more than was booked had packages that were never booked.
+    """
     def add(p: Product) -> dict:
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
+        listed, missing = amounts(db, p.id)
+        # Next to packages, missing stock comes from before 1.0.4. Only a correction can tell what is really there.
+        if not listed: record(db, p, user, "corrected", settle_missing(db, p, missing), "Fehlmenge beim Einlagern ausgebucht", None)
         entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
-        db.add(entry); db.flush(); settled = settle_missing(db, p)
-        add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert" + (f", {settled} mit Fehlmenge verrechnet" if settled else ""), entry.id)
+        db.add(entry); db.flush(); record(db, p, user, "added", [(entry.id, data.quantity)], "eingelagert", data.client_operation_id)
         # Bought too little: what is still missing has to be bought again. book() removes the item if nothing is missing.
         if item := db.get(ShoppingListItem, p.id): item.status = ShoppingStatus.ON_LIST
         return {"status": "created", "inventory_id": entry.id}
     return book(db, data.product_id, user, data.client_operation_id, add)
-def chosen_entry(db: Session, p: Product, active: list[Inventory], data: ConsumeIn) -> Inventory:
-    """Return exactly the requested inventory entry if it can supply the whole quantity."""
-    entry = db.get(Inventory, data.inventory_id)
-    if not entry or entry.product_id != p.id: raise HTTPException(404, "Diese Packung gehört nicht zu diesem Produkt")
-    if entry not in active: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
-    if entry.quantity < data.quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {data.quantity} angefordert")
-    return entry
 @app.post("/products/{product_id}/consume", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({404: "Unknown product, or `inventory_id` does not belong to it", 409: "The entry given by `inventory_id` is not active or holds too little, nothing is booked", **BUSY}))
 def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
     """Take from the packages that expire first, or exactly from the one given by `inventory_id`."""
     def use(p: Product) -> dict:
         entries = active_entries(db, p)
-        if data.inventory_id is not None: entries = [chosen_entry(db, p, entries, data)]
-        take(db, p, user, entries, data.quantity, "consumed", data); settle_missing(db, p)
+        if data.inventory_id is not None: entries = [chosen_entry(db, p, entries, data.inventory_id, data.quantity)]
+        parts = earliest(entries, data.quantity)
+        record(db, p, user, "consumed", take(db, p, user, parts, data.quantity - sum(used for _, used in parts)), data.reason, data.client_operation_id)
         return {"status": "consumed"}
     return book(db, product_id, user, data.client_operation_id, use)
-@app.post("/products/{product_id}/correct", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({**NO_PRODUCT, **BUSY}))
+@app.post("/products/{product_id}/correct", response_model=BookingOut, response_model_exclude_unset=True, tags=["inventory"], responses=problems({404: "Unknown product, or one of the `packages` does not belong to it", 409: "One of the `packages` is not active or holds too little, nothing is booked", **BUSY}))
 def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
-    """Downwards, packages that expire first are reduced first, like when consuming. Upwards, a new entry without expiration date is added."""
-    if data.quantity_delta == 0: raise HTTPException(422, "Korrektur darf nicht 0 sein")
+    """Change the total stock. Afterwards, the packages on the list match it again.
+
+    `packages` names the packages that are gone. Their quantities add up to what is on the list too much:
+    the sum of all packages minus the new stock. The server never chooses between packages. `packages` can
+    be left out if none or all of them are gone, or if there is only one entry. What exceeds all packages
+    becomes missing stock. Upwards, a new entry without expiration date is added.
+
+    `quantity_delta` may only be 0 to choose packages for a product with a `surplus`.
+    """
     def change(p: Product) -> dict:
-        if data.quantity_delta < 0: take(db, p, user, active_entries(db, p), -data.quantity_delta, "corrected", data)
-        else:
-            entry = Inventory(product_id=p.id, quantity=data.quantity_delta, added_by=user.id); db.add(entry); db.flush()
-            add_audit(db, p.id, user.id, "corrected", data.quantity_delta, data.client_operation_id, data.reason, entry.id)
-        settle_missing(db, p)
+        entries = active_entries(db, p); listed, missing = amounts(db, p.id)
+        gone = max(0, listed - max(0, listed - missing + data.quantity_delta))
+        if not gone and not data.quantity_delta: raise HTTPException(422, "Korrektur darf nicht 0 sein")
+        if data.packages:
+            parts = [(chosen_entry(db, p, entries, i.inventory_id, i.quantity), i.quantity) for i in data.packages]; chosen = sum(i.quantity for i in data.packages)
+            if chosen != gone: raise HTTPException(422, f"Die gewählten Packungen ergeben zusammen {chosen} {p.unit}, es müssen {gone} {p.unit} sein")
+        elif len(entries) > 1 and 0 < gone < listed: raise HTTPException(422, f"Bitte auswählen, welche Packungen es nicht mehr gibt: zusammen {gone} {p.unit}")
+        else: parts = earliest(entries, gone)
+        rest = data.quantity_delta + gone  # Below 0: more is gone than was on the list. Above 0: more is there than was known.
+        changes = take(db, p, user, parts, max(0, -rest))
+        settled = settle_missing(db, p, max(0, rest)); new = max(0, rest) - sum(used for _, used in settled)
+        if new: entry = Inventory(product_id=p.id, quantity=new, added_by=user.id); db.add(entry); db.flush(); changes.append((entry.id, new))
+        record(db, p, user, "corrected", changes, data.reason, data.client_operation_id)
+        record(db, p, user, "corrected", settled, f"{data.reason}, Fehlmenge ausgeglichen", None if changes else data.client_operation_id)
         return {"status": "corrected"}
     return book(db, product_id, user, data.client_operation_id, change)
 
@@ -735,7 +774,7 @@ def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db
         item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": data.status}
 @app.get("/transactions", response_model=list[TransactionRow], tags=["audit"])
 def transactions(_: Admin, db: DB, limit: int = Query(default=100, ge=1, le=500)):
-    return [dict(row) for row in db.execute(select(Transaction, Product.name, User.username).join(Product).join(User).order_by(Transaction.created_at.desc()).limit(limit)).mappings()]
+    return [dict(row) for row in db.execute(select(Transaction, Product.name, User.username, Inventory.expiration_date).join(Product, Transaction.product_id == Product.id).join(User, Transaction.user_id == User.id).outerjoin(Inventory, Transaction.inventory_id == Inventory.id).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)).mappings()]
 
 def openapi() -> dict:
     """FastAPI's description of the API, completed by the answers it cannot know: missing login, missing rights, invalid input."""
