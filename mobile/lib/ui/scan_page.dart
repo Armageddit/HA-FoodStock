@@ -382,7 +382,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final first = DateTime(now.year - 2), last = DateTime(now.year + 15, 12, 31);
+    final first = DateTime(now.year - 5), last = DateTime(now.year + 15, 12, 31);
     var initial = _capture?.reading?.date ?? _date ?? now;
     if (initial.isBefore(first) || initial.isAfter(last)) initial = now;
     final picked = await showDatePicker(

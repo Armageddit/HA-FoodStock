@@ -292,7 +292,7 @@ The current development focus is validation of the complete Home Assistant insta
 
 ### FoodStock-Mobile
 
-The Android application is in development. The current version is **0.2.3**.
+The Android application is in development. The current version is **0.2.4**.
 
 Login, dashboard, barcode scanning, expiration-date OCR, stock intake and consumption, inventory, expiring items, shopping list, products, and storage-location settings are implemented. Offline operation, recipe assistance, product images and the English UI are not implemented yet.
 
