@@ -22,7 +22,7 @@ os.environ.update(
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import app, open_food_facts, startup  # noqa: E402
+from app.main import app, open_food_facts, startup, update_shopping  # noqa: E402
 from app.database import SessionLocal  # noqa: E402
 from app.models import ShoppingListItem, ShoppingStatus  # noqa: E402
 
@@ -119,6 +119,22 @@ class ProductsAndShopping(unittest.TestCase):
         self.assertIsNone(self.shopping(full))
         self.assertEqual(self.shopping(needed), (3, "needed"))
         self.assertEqual(self.shopping(purchased), (3, "purchased"))
+
+    def test_a_broken_entry_never_prevents_the_start(self):
+        broken, missing = self.product("Kaputt", minimum_stock=2), self.product("Danach", minimum_stock=2)
+        with SessionLocal() as db:
+            db.delete(db.get(ShoppingListItem, missing)); db.commit()
+        def update(db, product, actor_id):
+            update_shopping(db, product, actor_id)
+            if product.id == broken:
+                db.get(ShoppingListItem, broken).quantity = None
+                db.flush()
+        with patch("app.main.update_shopping", update), self.assertLogs(level="WARNING") as logs:
+            startup()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(f"Produkt {broken} ", logs.output[0])
+        self.assertEqual(self.shopping(broken), (2, "on_list"))
+        self.assertEqual(self.shopping(missing), (2, "on_list"))
 
     def test_a_removed_location_can_be_created_again(self):
         create = lambda name: self.http.post("/storage-locations", json={"name": name})

@@ -5,6 +5,7 @@ Assistant add-on.  All changes go through transactional server-side commands,
 which also makes offline replay idempotent.
 """
 import asyncio
+import logging
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as BinasciiError
@@ -168,6 +169,12 @@ def update_shopping(db: Session, product: Product, actor_id: int | None):
     elif item:
         # Also drops purchased entries, otherwise the product would never return to the list.
         db.delete(item)
+def repair_shopping_list(db: Session):
+    """Correct entries written by older versions. A broken entry must never keep the server from starting."""
+    for product_id in db.scalars(select(Product.id)).all():
+        try: update_shopping(db, db.get(Product, product_id), None); db.commit()
+        except Exception as error:
+            db.rollback(); logging.warning("Einkaufsliste: Produkt %s nicht berichtigt (%s)", product_id, type(error).__name__)
 def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
 def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int, operation_id: UUID | None, reason: str | None, inventory_id: int | None = None):
@@ -209,9 +216,7 @@ def startup():
             raise RuntimeError("Für den ersten Start sind initial_admin_username und ein mindestens 12-stelliges initial_admin_password erforderlich.")
         if username and password and not db.scalar(select(User).where(User.username == username)):
             db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN)); db.commit()
-        # Repairs entries written by versions that updated the list incompletely.
-        for product in db.scalars(select(Product)).all(): update_shopping(db, product, None)
-        db.commit()
+        repair_shopping_list(db)
     homeassistant.start(SessionLocal, DATA_DIR)
 
 @app.on_event("shutdown")

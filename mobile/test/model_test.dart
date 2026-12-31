@@ -14,7 +14,7 @@ void main() {
         'username': 'testuser',
         'role': 'admin',
         'active': true,
-        'createdAt': '2024-01-15T10:00:00',
+        'created_at': '2024-01-15T10:00:00',
       };
       final user = User.fromJson(json);
       expect(user.id, 1);
@@ -29,7 +29,7 @@ void main() {
         'username': 'normaluser',
         'role': 'user',
         'active': true,
-        'createdAt': '2024-01-15T10:00:00',
+        'created_at': '2024-01-15T10:00:00',
       };
       final user = User.fromJson(json);
       expect(user.role, 'user');
