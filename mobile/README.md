@@ -107,6 +107,10 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
 - Beim Verringern sagt der Nutzer, welche Packungen fehlen. Vorgeschlagen ist das früheste MHD. Die App
   nennt dem Server immer die Packungen, auch wenn es nichts zu wählen gab. So fällt auf, wenn
   inzwischen jemand anders etwas entnommen hat.
+- Ist der Bestand im Minus, fragt die App vor dem Einlagern, ob das Entnommene aus dieser Packung war
+  (`PendingBooking.alreadyTaken`, am Server `settle_missing`). Auch diese Antwort übersieht ein älterer
+  Server, deshalb gilt derselbe Schutz wie bei der Packungswahl. Das Minus steht nur beim Produkt,
+  nicht in den Packungen, `OfflineCache` merkt es sich nach jeder Buchung.
 - Ein älterer Server ließ beim Verringern alle Packungen stehen. Zeigt „Bestand“ deshalb mehr, als da
   ist (`surplus`), lässt es sich ab 1.0.4 mit „Korrigieren“ richtigstellen, auch ohne die Menge zu
   ändern. „Welche fehlen?“ richtet sich deshalb nach den Packungen in der Liste, nicht nach der

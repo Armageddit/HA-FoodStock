@@ -446,6 +446,56 @@ void main() {
     });
   });
 
+  group('Einlagern bei einem Bestand im Minus', () {
+    PendingBooking answered(int? already) => PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id(), productId: 1, barcode: milk, //
+        name: 'Milch', quantity: 6, alreadyTaken: already);
+    setUp(() {
+      backend
+        ..version = '1.0.4'
+        ..stockUp(1, 2, null);
+      backend.inventory.last['status'] = 'missing';
+    });
+
+    for (final (already, total) in [(2, 4), (0, 6), (null, 6)]) {
+      test('die Antwort $already übersteht Warten und Neustart, die Vorschau stimmt', () async {
+        await OfflineCache.refresh();
+        await bookOffline([answered(already)]);
+        await restart();
+        final (known, _) = (await OfflineCache.readInventory())!;
+        expect(stockAfter(known, Outbox().waiting).single.quantity, total);
+        await Outbox().flush();
+        final sent = jsonDecode(backend.sent('POST', '/inventory').single.body) as Map;
+        expect((sent.containsKey('settle_missing'), sent['settle_missing']),
+            (already != null, already == null ? null : already > 0));
+        expect(stock(1), total);
+        expect((await OfflineCache.readInventory())!.$1.single.quantity, total);
+        expect((await OfflineCache.find(milk))!.$1.stock, total);
+      });
+    }
+
+    test('der Bestand nach der Buchung, auch wenn mehr fehlt', () {
+      expect([for (final n in [2, 0, null]) answered(n).applyTo(-2)], [4, 6, 4]);
+      expect(answered(6).applyTo(-8), -2);
+      expect(stockAfterAdding([], answered(6)), isEmpty);
+      expect(answered(0).applyTo(3), 9);
+    });
+
+    for (final already in [2, 0]) {
+      test('ein älterer Server würde $already übersehen, deshalb bucht er nichts', () async {
+        await bookOffline([answered(already)]);
+        backend.version = '1.0.3';
+        await Outbox().flush();
+        expect(backend.sent('POST', '/inventory'), isEmpty);
+        expect((Outbox().waiting.single.rejected, Outbox().waiting.single.error),
+            (true, 'Zum Verrechnen mit schon Entnommenem braucht der Server FoodStock 1.0.4 oder neuer.'));
+        backend.version = '1.0.4';
+        await Outbox().retry(Outbox().waiting.single);
+        expect(stock(1), 6 - already);
+      });
+    }
+  });
+
   group('gewählte Packung', () {
     const consume = '/products/1/consume';
     List<Object?> quantities() => [for (final i in backend.inventory) if (i['product_id'] == 1) i['quantity']];

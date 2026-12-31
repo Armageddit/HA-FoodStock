@@ -518,6 +518,174 @@ void main() {
     await close(t);
   });
 
+  group('Einlagern bei einem Bestand im Minus', () {
+    const question = 'Schon etwas entnommen?';
+    void missing(int quantity) {
+      backend.stockUp(1, quantity, null);
+      backend.inventory.last['status'] = 'missing';
+    }
+
+    List<Object?> packages() => [
+          for (final i in backend.inventory)
+            if (i['status'] == 'active' && i['quantity'] != 0) i['quantity'],
+        ];
+    setUp(() => backend
+      ..version = '1.0.4'
+      ..addProduct(milk, 'Milch', location: 2));
+
+    /// Scannt die Milch, stellt die Menge ein und tippt auf „Einlagern“.
+    Future<void> store(WidgetTester t, int quantity) async {
+      ocr.nextBarcode = milk;
+      await run(t);
+      ocr.nextBarcode = null;
+      await tap(t, 'Ohne MHD');
+      for (var i = 1; i < quantity; i++) {
+        await t.ensureVisible(find.byTooltip('Mehr'));
+        await t.tap(find.byTooltip('Mehr'));
+        await t.pump();
+      }
+      await tap(t, 'Einlagern');
+    }
+
+    for (final (gap, quantity, text, answer, settle, left, stock, done) in [
+      (2, 6, '2 Stück wurden schon vorher entnommen. Waren sie aus diesen 6?', 'Ja, dann sind es noch 4', true, [4], 4,
+          '6 × Milch eingelagert, 2 davon schon entnommen'),
+      (2, 6, '2 Stück wurden schon vorher entnommen. Waren sie aus diesen 6?', 'Nein, es sind 6', false, [6], 6,
+          '6 × Milch eingelagert'),
+      (1, 1, '1 Stück wurde schon vorher entnommen. War es aus dieser Packung?', 'Ja, es ist nichts mehr da', true,
+          <int>[], 0, '1 × Milch eingelagert, 1 davon schon entnommen'),
+      (8, 6, 'es fehlen weiter 2 Stück', 'Ja, es ist nichts mehr da', true, <int>[], -2,
+          '6 × Milch eingelagert, 6 davon schon entnommen'),
+      (8, 6, 'es fehlen weiter 2 Stück', 'Nein, es sind 6', false, [6], 6, '6 × Milch eingelagert'),
+    ]) {
+      testWidgets('-$gap und $quantity dazu: $answer', (t) async {
+        missing(gap);
+        await open(t);
+        await store(t, quantity);
+        expect(find.text(question), findsOneWidget);
+        expect(find.textContaining(text), findsOneWidget);
+        expect(backend.sent('POST', '/inventory'), isEmpty);
+        await tap(t, answer);
+        expect(bodyOf(backend.sent('POST', '/inventory').single)['settle_missing'], settle);
+        expect(packages(), left);
+        expect(find.text(done), findsOneWidget);
+        ocr.nextBarcode = milk;
+        await run(t);
+        ocr.nextBarcode = null;
+        await tap(t, 'Ohne MHD');
+        expect(find.text('Bekannt, aktuell $stock im Bestand'), findsOneWidget);
+        await close(t);
+      });
+    }
+
+    testWidgets('Abbrechen bucht nichts und behält die Eingaben', (t) async {
+      missing(2);
+      await open(t);
+      await store(t, 3);
+      await tap(t, 'Abbrechen');
+      expect(find.text(question), findsNothing);
+      expect(backend.sent('POST', '/inventory'), isEmpty);
+      await tap(t, 'Einlagern');
+      await tap(t, 'Ja, dann ist es noch 1');
+      expect(packages(), [1]);
+      await close(t);
+    });
+
+    testWidgets('ändert sich der Bestand während der Frage, wird neu gefragt', (t) async {
+      missing(2);
+      await open(t);
+      await store(t, 6);
+      missing(1);
+      for (final s in [
+        AppLifecycleState.inactive, AppLifecycleState.hidden, //
+        AppLifecycleState.inactive, AppLifecycleState.resumed,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await run(t);
+      await tap(t, 'Ja, dann sind es noch 4');
+      expect(backend.sent('POST', '/inventory'), isEmpty);
+      await tap(t, 'Ja, dann sind es noch 3');
+      expect(packages(), [3]);
+      await close(t);
+    });
+
+    for (final (name, prepare) in <(String, void Function())>[
+      ('ohne Minus', () {}),
+      ('mit Packungen', () => backend.stockUp(1, 2, '2031-05-01')),
+      ('neben Packungen aus der Zeit vor 1.0.4', () {
+        backend.stockUp(1, 1, '2031-05-01');
+        missing(3);
+      }),
+      ('Server 1.0.3', () {
+        backend.version = '1.0.3';
+        missing(2);
+      }),
+    ]) {
+      testWidgets('keine Frage: $name', (t) async {
+        prepare();
+        await open(t);
+        await store(t, 2);
+        expect(find.text(question), findsNothing);
+        expect(bodyOf(backend.sent('POST', '/inventory').single).containsKey('settle_missing'), isFalse);
+        expect(find.text('2 × Milch eingelagert'), findsOneWidget);
+        await close(t);
+      });
+    }
+
+    testWidgets('ohne Verbindung zählt Wartendes mit, die Antwort geht später raus', (t) async {
+      backend.stockUp(1, 1, '2031-05-01');
+      await OfflineCache.refresh();
+      // Online entnimmt jemand mehr, als eingelagert war. Das Handy merkt sich das Minus.
+      await Outbox().book(PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: 'a', productId: 1, barcode: milk, //
+          name: 'Milch', quantity: 3));
+      ServerVersion.restart();
+      backend.offline = true;
+      await open(t);
+      await store(t, 6);
+      expect(find.textContaining('2 Stück wurden schon vorher entnommen.'), findsOneWidget);
+      await tap(t, 'Ja, dann sind es noch 4');
+      expect(find.textContaining('6 × Milch eingelagert, 2 davon schon entnommen. Auf dem Handy'), findsOneWidget);
+
+      // Beim nächsten Mal ist das Minus schon verrechnet.
+      await store(t, 1);
+      expect(find.text(question), findsNothing);
+      await tap(t, '2 Buchungen warten');
+      await t.pumpAndSettle();
+      expect(find.textContaining('2 davon schon entnommen'), findsOneWidget);
+      await t.pageBack();
+      await run(t);
+      await tap(t, 'Auslagern');
+      ocr.nextBarcode = milk;
+      await run(t);
+      ocr.nextBarcode = null;
+      expect(find.text('5 Stück im Bestand'), findsOneWidget);
+
+      backend.offline = false;
+      await Outbox().flush();
+      final answers = [for (final r in backend.sent('POST', '/inventory')) bodyOf(r)['settle_missing']];
+      expect(answers, containsAll([true, null]));
+      expect(packages(), [4, 1]);
+      await close(t);
+    });
+
+    testWidgets('ist der Server inzwischen zu alt, wird nichts gebucht und danach ohne Frage', (t) async {
+      missing(2);
+      await open(t);
+      await store(t, 6);
+      backend.version = '1.0.3';
+      await tap(t, 'Ja, dann sind es noch 4');
+      expect(find.text('Zum Verrechnen mit schon Entnommenem braucht der Server FoodStock 1.0.4 oder neuer.'),
+          findsOneWidget);
+      expect(backend.sent('POST', '/inventory'), isEmpty);
+      await tap(t, 'Einlagern');
+      expect(find.text(question), findsNothing);
+      expect(bodyOf(backend.sent('POST', '/inventory').single).containsKey('settle_missing'), isFalse);
+      await close(t);
+    });
+  });
+
   group('entferntes Produkt', () {
     setUp(() {
       backend

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -337,6 +338,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       final version = _mode == _Mode.stockOut ? ServerVersion.refresh() : null;
       final result = await _scan.lookup(code);
       final id = result.product?.id;
+      // Vor der Rückfrage zum Minus muss klar sein, ob der Server die Antwort beachtet.
+      if (_mode == _Mode.stockIn && (result.product?.stock ?? 0) < 0) await ServerVersion.refresh();
       final entries =
           _mode == _Mode.stockOut && id != null ? await _inventory.getInventoryForProduct(id) : <InventoryEntry>[];
       await version;
@@ -397,8 +400,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (_quantity > _available && _entries.isNotEmpty) _quantity = _available;
     _asOf = asOf;
     _error = lost ? 'Die gewählte Packung steht nicht mehr zur Wahl. $_firstAgain' : null;
-    final server = asOf == null ? product?.stock ?? 0 : entries.fold(0, (sum, e) => sum + e.quantity);
-    _stock = waiting.fold(server, (sum, b) => sum + b.change);
+    final stock = product?.stock ?? 0;
+    // Auf dem Handy sind die Packungen neuer als die Produkte. Ein Minus steht aber nur dort.
+    final server = asOf == null
+        ? stock
+        : entries.isEmpty
+            ? min(0, stock)
+            : entries.fold(0, (sum, e) => sum + e.quantity);
+    _stock = waiting.fold(server, (sum, b) => b.applyTo(sum));
     final name = product?.name ?? '';
     _lookup = known
         ? _Lookup.known
@@ -641,7 +650,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
   }
 
-  PendingBooking _booking({String? takeId, String? addId, int? quantity, DateTime? until, int? locationId}) {
+  PendingBooking _booking(
+      {String? takeId, String? addId, int? quantity, DateTime? until, int? alreadyTaken, int? locationId}) {
     final known = _lookup == _Lookup.known, package = takeId == null ? null : _package;
     return PendingBooking(
       server: ApiConfig.baseUrl,
@@ -657,19 +667,36 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       inventoryId: package?.id,
       packageText: package == null ? null : packageText(package, _places[package.storageLocationId]),
       expirationDate: until,
+      alreadyTaken: alreadyTaken,
       locationId: locationId,
       locationName: _locations?.where((l) => l.id == locationId).firstOrNull?.name,
     );
   }
 
-  Future<void> _store() => _book(
-        _booking(
-          addId: _operationId('add $_quantity $_date $_locationId'),
-          until: _date,
-          locationId: _locationId,
-        ),
-        '$_quantity × $_title eingelagert',
-      );
+  /// So viel wurde mehr entnommen als eingelagert war. Nur dann ist zu klären,
+  /// woraus. Stehen noch Packungen da, rechnet der Server nichts um.
+  int get _missingStock =>
+      ServerVersion.isRecent && _entries.isEmpty && (_product?.surplus ?? 0) == 0 ? max(0, -_stock) : 0;
+
+  Future<void> _store() async {
+    final run = _run, missing = _missingStock;
+    int? already;
+    if (missing > 0) {
+      final fromHere = await askAlreadyTaken(context, missing: missing, quantity: _quantity);
+      if (fromHere == null || !mounted || run != _run) return;
+      if (missing != _missingStock) return _store(); // Inzwischen neu geladen, die Frage war eine andere.
+      already = fromHere ? min(missing, _quantity) : 0;
+    }
+    await _book(
+      _booking(
+        addId: _operationId('add $_quantity $_date $_locationId $already'),
+        until: _date,
+        alreadyTaken: already,
+        locationId: _locationId,
+      ),
+      '$_quantity × $_title eingelagert${already == null || already == 0 ? '' : ', $already davon schon entnommen'}',
+    );
+  }
 
   Future<void> _take() =>
       _book(_booking(takeId: _operationId('take $_quantity $_packageId')), '$_quantity × $_title ausgelagert');

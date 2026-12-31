@@ -41,6 +41,9 @@ class ProductSuggestion {
   final int? defaultStorageLocationId;
   final int stock;
 
+  /// Wie bei `Product`: so viel steht mehr unter „Bestand“, als [stock] sagt.
+  final int? surplus;
+
   /// false, wenn das Produkt aus der Produktliste entfernt wurde.
   final bool active;
 
@@ -55,6 +58,7 @@ class ProductSuggestion {
     this.updatedAt,
     this.defaultStorageLocationId,
     this.stock = 0,
+    this.surplus,
     this.active = true,
   });
 
@@ -72,6 +76,7 @@ class ProductSuggestion {
     updatedAt: json['updated_at'] as String?,
     defaultStorageLocationId: json['default_storage_location_id'] as int?,
     stock: json['stock'] as int? ?? 0,
+    surplus: json['surplus'] as int?,
     active: json['active'] as bool? ?? true,
   );
 
@@ -86,6 +91,7 @@ class ProductSuggestion {
     'updated_at': updatedAt,
     'default_storage_location_id': defaultStorageLocationId,
     'stock': stock,
+    'surplus': surplus,
     'active': active,
   };
 }

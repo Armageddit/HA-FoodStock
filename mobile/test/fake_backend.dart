@@ -254,12 +254,19 @@ class FakeBackend {
       }
       if (!products.any((p) => p['id'] == id)) return (404, {'detail': 'Produkt nicht gefunden'});
       _applied.add(b['client_operation_id'] as String);
+      var used = 0;
       if (_recent && !inventory.any((i) => i['product_id'] == id && i['status'] == 'active' && i['quantity'] != 0)) {
+        final open = max(0, -_stock(id));
         for (final gap in inventory.where((i) => i['product_id'] == id)) {
           gap['quantity'] = 0;
         }
+        if (b['settle_missing'] == true) {
+          used = min(open, b['quantity'] as int);
+          if (open > used) _miss(id, open - used);
+        }
       }
-      stockUp(id, b['quantity'] as int, b['expiration_date'] as String?, location: b['storage_location_id'] as int?);
+      stockUp(id, (b['quantity'] as int) - used, b['expiration_date'] as String?,
+          location: b['storage_location_id'] as int?);
       return (201, {'status': 'created', 'inventory_id': inventory.last['id'], 'stock': _stock(id)});
     }
     if (path == '/ai/prompt') return (200, {'prompt': 'Erstelle 3 Rezeptvorschläge'});

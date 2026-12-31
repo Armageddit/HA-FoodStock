@@ -20,18 +20,22 @@ class InventoryService {
   Future<List<InventoryEntry>> getInventoryForProduct(int productId) async =>
       (await getInventory()).where((e) => e.productId == productId).toList();
 
+  /// [settleMissing] sagt, ob ein Minus im Bestand aus dieser Packung stammt.
+  /// Dann vorher [ServerVersion.require] fragen, ein älterer Server übersieht es.
   Future<int?> add({
     required int productId,
     required int quantity,
     required String operationId,
     DateTime? expirationDate,
     int? storageLocationId,
+    bool? settleMissing,
   }) async {
     return _confirm(await _api.postJson('/inventory', {
       'product_id': productId,
       'quantity': quantity,
       'expiration_date': expirationDate == null ? null : isoDate(expirationDate),
       'storage_location_id': storageLocationId,
+      'settle_missing': ?settleMissing,
       'client_operation_id': operationId,
     }));
   }

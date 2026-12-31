@@ -133,6 +133,38 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
       },
     );
 
+/// Vor dem Einlagern bei einem Bestand im Minus: Gehört das schon Entnommene zu
+/// den [quantity] Stück? Gibt null zurück, wenn abgebrochen wurde.
+Future<bool?> askAlreadyTaken(BuildContext context, {required int missing, required int quantity}) {
+  final left = quantity - missing, one = missing == 1;
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Schon etwas entnommen?'),
+      content: Text(
+        '$missing Stück ${one ? 'wurde' : 'wurden'} schon vorher entnommen. ${one ? 'War es' : 'Waren sie'} aus '
+        '${quantity == 1 ? 'dieser Packung' : 'diesen $quantity'}?'
+        '${left < 0 ? '\n\nBei „Ja“ ist alles davon schon verbraucht, und es fehlen weiter ${-left} Stück.' : ''}',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton.tonal(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(quantity == 1 ? 'Nein, es ist 1' : 'Nein, es sind $quantity'),
+        ),
+        FilledButton.tonal(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(switch (left) {
+            <= 0 => 'Ja, es ist nichts mehr da',
+            1 => 'Ja, dann ist es noch 1',
+            _ => 'Ja, dann sind es noch $left',
+          }),
+        ),
+      ],
+    ),
+  );
+}
+
 /// „Wie lange ist das Produkt nach dem Öffnen haltbar?“ Gibt das neue MHD
 /// zurück. Es darf nicht nach dem aufgedruckten [original] liegen.
 Future<DateTime?> askOpenedUntil(BuildContext context, {DateTime? original}) =>

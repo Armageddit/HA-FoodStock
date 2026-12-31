@@ -218,11 +218,16 @@ class Outbox extends ChangeNotifier {
     }
     if (b.addId != null) {
       _sameServer(b);
+      if (b.alreadyTaken != null) {
+        await ServerVersion.require('Zum Verrechnen mit schon Entnommenem');
+        _sameServer(b);
+      }
       final total = await _inventory.add(
         productId: id,
         quantity: b.quantity,
         expirationDate: b.expirationDate,
         storageLocationId: b.locationId,
+        settleMissing: b.alreadyTaken == null ? null : b.alreadyTaken! > 0,
         operationId: b.addId!,
       );
       await OfflineCache.apply(b, total, stockAfterAdding);

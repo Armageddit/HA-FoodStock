@@ -1,7 +1,9 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -224,6 +226,28 @@ void main() {
         if (t.productId == product.id && t.quantityDelta < 0) t.expirationDate,
     };
     expect(dates, {DateTime(2031, 5), DateTime(2031, 8)}, reason: 'der Verlauf nennt das MHD');
+  }, skip: skip);
+
+  test('ein Minus im Bestand gehört zum Eingelagerten oder nicht', () async {
+    final products = ProductService(), inventory = InventoryService();
+    await AuthService().login(user!, password!);
+    final api = jsonEncode(await FoodStockApiClient().getJson('/openapi.json'));
+    if (!api.contains('settle_missing')) return markTestSkipped('Das Backend kennt settle_missing noch nicht.');
+    for (final (i, (missing, settle, left, stock)) in [
+      (2, true, [4], 4), (8, true, <int>[], -2), (2, false, [6], 6), (8, false, [6], 6), (0, true, [6], 6), //
+    ].indexed) {
+      final barcode = (DateTime.now().millisecondsSinceEpoch + 10 + i).toString().substring(0, 13);
+      final product = await products.createProduct(barcode: barcode, name: 'Joghurt $barcode');
+      if (missing > 0) await inventory.consume(productId: product.id, quantity: missing, operationId: id());
+      expect((await ScanService().lookup(barcode)).product!.stock, -missing);
+      final booking = PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id(), productId: product.id, barcode: barcode, //
+          name: 'Joghurt', quantity: 6, alreadyTaken: settle ? min(missing, 6) : 0);
+      expect(await Outbox().book(booking), BookingResult.sent);
+      expect([for (final e in await inventory.getInventoryForProduct(product.id)) e.quantity], left);
+      expect((await products.getProduct(product.id)).stock, stock);
+      expect(booking.applyTo(-missing), stock, reason: 'die Vorschau rechnet genauso');
+    }
   }, skip: skip);
 
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung

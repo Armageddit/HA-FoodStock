@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'brand.dart';
 
 /// Eine Buchung, die der Server noch nicht bestätigt hat.
@@ -23,6 +25,10 @@ class PendingBooking {
   final int? inventoryId;
   final String? packageText; // für die Anzeige
   final DateTime? expirationDate;
+
+  /// So viel vom Eingelagerten war vorher schon entnommen und steckt noch als
+  /// Minus im Bestand. 0 heißt „nicht aus dieser Packung“, null „nicht gefragt“.
+  final int? alreadyTaken;
   final int? locationId;
   final String? locationName; // für die Anzeige
 
@@ -52,6 +58,7 @@ class PendingBooking {
     this.inventoryId,
     this.packageText,
     this.expirationDate,
+    this.alreadyTaken,
     this.locationId,
     this.locationName,
     this.user,
@@ -59,13 +66,18 @@ class PendingBooking {
     this.rejected = false,
     this.error,
   }) : assert(takeId != null || addId != null),
-       assert(inventoryId == null || takeId != null);
+       assert(inventoryId == null || takeId != null),
+       assert(alreadyTaken == null || addId != null && alreadyTaken <= quantity);
 
   bool get isOpening => takeId != null && addId != null;
   String get title => brandedName(name, brand);
 
-  /// Um so viel ändert die Buchung den Bestand noch.
-  int get change => (addId == null ? 0 : quantity) - (takeId == null || taken ? 0 : quantity);
+  /// Der Bestand [stock] nach dieser Buchung. Gehört ein Minus nicht zum
+  /// Eingelagerten, bucht der Server es vorher aus.
+  int applyTo(int stock) =>
+      (alreadyTaken == 0 ? max(0, stock) : stock) +
+      (addId == null ? 0 : quantity) -
+      (takeId == null || taken ? 0 : quantity);
 
   /// Produktnummer im angezeigten Bestand. Ein Produkt, das der Server noch
   /// nicht kennt, bekommt vorläufig seinen Barcode mit Minus davor.
@@ -88,6 +100,7 @@ class PendingBooking {
     inventoryId: json['inventory_id'] as int?,
     packageText: json['package_text'] as String?,
     expirationDate: json['expiration_date'] == null ? null : DateTime.parse(json['expiration_date'] as String),
+    alreadyTaken: json['already_taken'] as int?,
     locationId: json['location_id'] as int?,
     locationName: json['location_name'] as String?,
     user: json['user'] as String?,
@@ -110,6 +123,7 @@ class PendingBooking {
     'inventory_id': inventoryId,
     'package_text': packageText,
     'expiration_date': expirationDate?.toIso8601String(),
+    'already_taken': alreadyTaken,
     'location_id': locationId,
     'location_name': locationName,
     'user': user,

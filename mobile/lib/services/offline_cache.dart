@@ -63,13 +63,17 @@ abstract final class OfflineCache {
     return (product, [...?stock?.$1.where((e) => e.productId == product.id)], stock?.$2 ?? known!.$2);
   }
 
-  /// Ein Produkt, wie der Server es gerade genannt hat: neu oder zurückgeholt.
+  /// Ein Produkt, wie der Server es gerade genannt hat.
   static Future<void> remember(ProductSuggestion product, {String? server}) async {
     server ??= ApiConfig.baseUrl;
     final known = await _read(products, server);
-    if (known == null || known.$1.any((p) => p['id'] == product.id && p['active'] == product.active)) return;
+    if (known == null) return;
+    final now = product.toJson();
+    if (known.$1.any((p) => p['id'] == product.id && ['active', 'stock', 'surplus'].every((k) => p[k] == now[k]))) {
+      return;
+    }
     final others = known.$1.where((p) => p['id'] != product.id);
-    await _write(products, server, known.$2, [...others, product.toJson()]);
+    await _write(products, server, known.$2, [...others, now]);
   }
 
   /// Merkt sich den Bestand nach einer bestätigten Buchung von [b]. [total] ist
@@ -78,6 +82,7 @@ abstract final class OfflineCache {
   /// Dann wird neu geladen.
   static Future<void> apply(PendingBooking b, int? total,
       List<InventoryEntry> Function(List<InventoryEntry>, PendingBooking) booking) async {
+    if (total != null) await _rememberStock(b, total);
     final known = _parse(await _read(inventory, b.server), InventoryEntry.fromJson);
     if (known == null) return;
     final stock = booking(known.$1, b);
@@ -89,6 +94,16 @@ abstract final class OfflineCache {
     } on FoodStockApiException catch (e) {
       debugPrint('Bestand nicht neu geladen: $e');
     }
+  }
+
+  /// Ein Minus steht nur beim Produkt, in den Packungen ist es nicht zu sehen.
+  static Future<void> _rememberStock(PendingBooking b, int total) async {
+    final known = await _read(products, b.server);
+    if (known == null) return;
+    await _write(products, b.server, known.$2, [
+      for (final p in known.$1)
+        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total} else p,
+    ]);
   }
 
   static (List<T>, DateTime)? _parse<T>((List<dynamic>, DateTime)? saved, T Function(Map<String, dynamic>) fromJson) =>
@@ -140,8 +155,11 @@ List<InventoryEntry> stockAfterTaking(List<InventoryEntry> stock, PendingBooking
   ];
 }
 
-/// Neue Chargen reihen sich wie beim Backend nach MHD ein.
+/// Neue Chargen reihen sich wie beim Backend nach MHD ein. Was davon schon
+/// entnommen war, steht nicht mehr darin.
 List<InventoryEntry> stockAfterAdding(List<InventoryEntry> stock, PendingBooking b) {
+  final left = b.quantity - (b.alreadyTaken ?? 0);
+  if (left == 0) return stock;
   final date = b.expirationDate;
   final next = date == null ? -1 : stock.indexWhere((e) => e.expirationDate?.isAfter(date) ?? true);
   return [...stock]..insert(
@@ -152,7 +170,7 @@ List<InventoryEntry> stockAfterAdding(List<InventoryEntry> stock, PendingBooking
         productName: b.name,
         manufacturer: b.brand,
         unit: stock.where((e) => e.productId == b.stockId).firstOrNull?.unit ?? 'Stück',
-        quantity: b.quantity,
+        quantity: left,
         expirationDate: date,
         storageLocationId: b.locationId,
         status: 'active',
