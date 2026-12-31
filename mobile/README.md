@@ -36,6 +36,8 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 - Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
 - Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
   (`BarcodeVote`), sie rät nie.
+- Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
+  Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ## Test gegen ein echtes Backend

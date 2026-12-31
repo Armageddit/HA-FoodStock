@@ -9,6 +9,7 @@ import 'date_parser.dart';
 import 'frame_recognizer.dart';
 import 'plugin_camera_driver.dart';
 import 'scan_camera.dart';
+import 'text_layout.dart' show cutMark;
 
 enum ScanTarget { none, barcode, date }
 
@@ -43,6 +44,9 @@ class ScanEngine {
   /// Zuletzt erkannter Rohtext, für den Debug-Modus.
   final ValueNotifier<String> rawText = ValueNotifier('');
 
+  /// Kein Datum gelesen, aber am Bildrand könnte etwas fehlen.
+  final ValueNotifier<bool> tooCloseToEdge = ValueNotifier(false);
+
   /// Ausschnitt des aufrechten Kamerabildes, der ausgewertet wird (0 bis 1).
   Rect area = const Rect.fromLTRB(0.08, 0.35, 0.92, 0.65);
 
@@ -54,6 +58,7 @@ class ScanEngine {
     _barcodeVote.reset();
     _vote.reset();
     rawText.value = '';
+    tooCloseToEdge.value = false;
   }
 
   final _vote = DateVote();
@@ -88,7 +93,9 @@ class ScanEngine {
       final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
       if (round != _round) return;
       rawText.value = text;
-      final reading = _vote.add(parseBestBefore(text));
+      final read = parseBestBefore(text);
+      if (text.isNotEmpty) tooCloseToEdge.value = read == null && text.contains(cutMark);
+      final reading = _vote.add(read);
       if (reading == null) return;
       target = ScanTarget.none;
       onDate?.call(DateCapture(reading: reading, text: text, preview: cut.toPng()));

@@ -601,7 +601,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   List<Widget> _dateCamera(double height) => [
         SizedBox(
           height: height * 0.36,
-          child: CameraPane(engine: _engine, label: 'MHD in den Rahmen halten', windowHeight: 96),
+          child: ValueListenableBuilder(
+            valueListenable: _engine.tooCloseToEdge,
+            builder: (_, tooClose, _) => CameraPane(
+              engine: _engine,
+              label: tooClose ? 'Datum weiter in die Mitte halten' : 'MHD mittig in den Rahmen halten',
+              windowHeight: 96,
+            ),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

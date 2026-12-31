@@ -95,7 +95,7 @@ void main() {
     expect(vote.add(good), good);
   });
 
-  test('nur Monat und Jahr müssen über eine Sekunde ohne Tag lesbar sein', () {
+  test('nur Monat und Jahr müssen eine Weile ohne Tag lesbar sein', () {
     final month = DateReading(DateTime(2027, 2, 28), monthOnly: true, confidence: 3);
     final day = DateReading(DateTime(2027, 2, 4), confidence: 3);
     DateReading? feed(DateVote vote, List<(int, DateReading?)> readings) {
@@ -108,13 +108,13 @@ void main() {
       return null;
     }
 
-    expect(feed(DateVote(), [for (var t = 0; t <= 1200; t += 50) (t, month)]), month);
+    expect(feed(DateVote(), [for (var t = 0; t <= 400; t += 50) (t, month)]), month);
     // Der Tag taucht kurz vor Schluss auf und gewinnt.
-    expect(feed(DateVote(), [for (var t = 0; t <= 1100; t += 50) (t, month), (1150, day), (1200, day)]), day);
+    expect(feed(DateVote(), [for (var t = 0; t <= 350; t += 50) (t, month), (380, day), (420, day)]), day);
     // Einmal gesehen, setzt der Tag die Wartezeit zurück.
-    expect(feed(DateVote(), [for (var t = 0; t <= 1100; t += 50) (t, month), (1150, day), (1250, month), (1300, month)]), isNull);
+    expect(feed(DateVote(), [for (var t = 0; t <= 350; t += 50) (t, month), (380, day), (420, month), (460, month)]), isNull);
     // Zwei kurze Blicke mit Pause dazwischen zählen nicht zusammen.
-    expect(feed(DateVote(), [(0, month), (50, month), (1300, month), (1350, month)]), isNull);
+    expect(feed(DateVote(), [(0, month), (50, month), (700, month), (750, month)]), isNull);
   });
 
   test('DateVote gibt eindeutige Daten nach zwei Bildern frei', () {

@@ -42,6 +42,8 @@ const _end = r'(?![\d]|[.,/\-]\d)';
 const _noDayBefore = '(?<!$cutMark\\s*)(?<!(?:^|\\s)\\S{0,2}(?:[.,/]\\s*|-))';
 const _notCutAfter = '(?!\\s*$cutMark)';
 
+final _loneDigitAtEdge = RegExp('$cutMark\\s*\\d(?!\\d)|(?<!\\d)\\d\\s*$cutMark');
+
 final _ymd = RegExp('$_start(20\\d{2})$_sep(\\d{1,2})$_sep(\\d{1,2})$_end');
 final _dmy = RegExp('$_start(\\d{1,2})$_sep(\\d{1,2})$_sep(20\\d{2}|\\d{2})$_end');
 final _dMonY = RegExp('$_start(\\d{1,2})[\\s.\\-/]*([A-ZÄ]{3})[A-ZÄ]*[\\s.\\-/]*(20\\d{2}|\\d{2})$_end');
@@ -102,7 +104,8 @@ String _fixDigits(String line) => line.replaceAllMapped(RegExp(r'[^\s]+'), (m) {
 
 List<DateReading> _readLine(String line, bool keyword, DateTime today) {
   final result = <DateReading>[];
-  var rest = line;
+  // Einer einzelnen Ziffer am Bildrand fehlt vielleicht die zweite.
+  var rest = line.replaceAll(_loneDigitAtEdge, cutMark);
 
   void collect(RegExp pattern, DateReading? Function(RegExpMatch) read) {
     rest = rest.replaceAllMapped(pattern, (m) {
@@ -164,9 +167,10 @@ bool _plausible(DateTime date, DateTime today) =>
 /// wenn genug davon übereinstimmen. Ein einzelner OCR-Fehler reicht so nicht.
 ///
 /// Nur Monat und Jahr zählen erst, wenn sie [_monthOnlyFor] lang ohne Tag zu
-/// lesen waren. Beim Schwenken über ein volles Datum kommt der Tag oft zuletzt.
+/// lesen waren, falls die OCR den Tag in einzelnen Bildern übersieht. Ein Tag
+/// außerhalb des Bildes ist schon durch den Schutzrahmen ausgeschlossen.
 class DateVote {
-  static const _monthOnlyFor = Duration(milliseconds: 1200);
+  static const _monthOnlyFor = Duration(milliseconds: 400);
   static const _maxGap = Duration(milliseconds: 500);
   static const _needed = 5;
   static const _window = 12;

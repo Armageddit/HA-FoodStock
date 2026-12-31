@@ -88,7 +88,7 @@ void main() {
       ]) {
         final hits = await kit.barcodes((await barcodesFrame(codes, module: 2.5)).crop(barcodeArea));
         final named = nameByPosition(hits);
-        _log('Zwei Barcodes $name: ${[for (final (p, h) in named) '$p ${h.value} ${h.box}']}');
+        _log('Zwei Barcodes $name: ${[for (final (p, h) in named) '$p ${h.value}']}');
         expect([for (final (p, h) in named) (p, h.value)], [(expected[0], left), (expected[1], right)]);
       }
 
@@ -126,18 +126,21 @@ void main() {
       }
 
       // Schwenk über ein Datum: Teile davon dürfen nie als anderes Datum gelten.
-      for (final text in ['04.02.2027', '14.02.2027', '04. 02. 2027']) {
+      for (final (text, size) in [
+        ('04.02.2027', 40.0), ('14.02.2027', 40.0), ('14.02.2027', 24.0), ('14.02.2027', 64.0), ('04. 02. 2027', 40.0), //
+      ]) {
         final wanted = DateTime(2027, 2, text.startsWith('1') ? 14 : 4);
         final seen = <String, int>{};
         for (var shift = -460.0; shift <= 460; shift += 20) {
-          final raw = await kit.text((await textFrame(text, const PrintStyle(), shift)).crop(area));
+          final raw = await kit.text((await textFrame(text, PrintStyle(size: size), shift)).crop(area));
           final reading = parseBestBefore(raw);
           final key = reading == null ? 'nichts' : '${reading.date.day}.${reading.date.month}.${reading.monthOnly ? ' (nur Monat)' : ''}';
           seen[key] = (seen[key] ?? 0) + 1;
           if (reading != null && reading.date != wanted) _log('Schwenk $text bei $shift: "$raw" ergibt $key');
           if (reading != null && !reading.monthOnly) expect(reading.date, wanted, reason: '"$raw" bei $shift');
         }
-        _log('Schwenk über $text: $seen');
+        _log('Schwenk über $text in Größe ${size.round()}: $seen');
+        expect(seen['${wanted.day}.2.'] ?? 0, greaterThan(5), reason: 'in der Mitte muss $text lesbar bleiben');
         // „Nur Monat“ in einem einzelnen Bild fängt die Wartezeit von DateVote ab.
         expect(seen.entries.where((e) => e.key.contains('nur')).fold(0, (n, e) => n + e.value), lessThanOrEqualTo(2));
       }

@@ -31,7 +31,21 @@ void main() {
     expect(date([[word('4.', 0, 30), word('02.', 60, 110), word('2027', 140, 230)]]), isNull);
     // auch wenn die Erkennung ihn für eine eigene Zeile hält
     expect(date([[word('4.', 0, 30)], [word('02.2027', 60, 230)]]), isNull);
-    expect(date([[word('4.', 0, 30, top: 10, bottom: 50)], [word('02.2027', 60, 230)]]), '28.2.2027');
+    expect(date([[word('4.', 0, 30, top: 10, bottom: 50)], [word('02.2027', 160, 330)]]), '28.2.2027');
+  });
+
+  test('Schutzrahmen: neben einem kurzen Datum muss Platz für einen Tag sein', () {
+    // So kam es auf dem Galaxy S9+ vor: Die 1 von 14 ist gerade aus dem Bild.
+    expect(date([[word('4.02.2027', 38, 218)]]), isNull);
+    expect(date([[word('4 FEB 2027', 38, 238)]]), isNull);
+    expect(date([[word('2027-02-1', 470, 650)]]), isNull);
+    expect(date([[word('02.2027', 80, 220)]]), isNull);
+    expect(date([[word('02.2027', 100, 240)]]), '28.2.2027');
+    expect(date([[word('4.02.2027', 150, 330)]]), '4.2.2027');
+    // Zwei Ziffern sind vollständig, da reicht der schmale Rand.
+    expect(date([[word('14.02.2027', 38, 238)]]), '14.2.2027');
+    // Links neben dem Datum steht ein Wort, dort fehlt also nichts.
+    expect(date([[word('MHD', 5, 65), word('02.2027', 80, 220)]]), '28.2.2027');
   });
 
   test('angeschnittene ganze Wörter stören nicht', () {

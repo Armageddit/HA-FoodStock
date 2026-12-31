@@ -97,9 +97,7 @@ void main() {
     ocr
       ..nextBarcode = rice
       ..nextText = '08/2032';
-    await run(t, 12);
-    expect(find.text('31.08.2032'), findsNothing, reason: 'ohne Tag erst nach einer Wartezeit');
-    await run(t, 8);
+    await run(t, 15);
     expect(find.text('31.08.2032'), findsOneWidget);
     expect(find.text('Basmatireis'), findsOneWidget);
     ocr.nextBarcode = null;
@@ -176,6 +174,21 @@ void main() {
     await tap(t, 'Übernehmen');
     expect(find.widgetWithText(TextField, 'Messmer Cold Tea Apfel'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Marke'), findsNothing);
+    await close(t);
+  });
+
+  testWidgets('Datum am Bildrand: Hinweis statt falschem Datum', (t) async {
+    backend.addProduct(milk, 'Milch', location: 1);
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = '… 4.02.2031';
+    await run(t, 20);
+    expect(find.text('Erkanntes Datum'), findsNothing);
+    expect(find.text('Datum weiter in die Mitte halten'), findsOneWidget);
+    ocr.nextText = '14.02.2031';
+    await run(t);
+    expect(find.text('14.02.2031'), findsOneWidget);
     await close(t);
   });
 
