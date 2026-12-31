@@ -4,11 +4,12 @@ It is intentionally a small, self-contained FastAPI service suited to a Home
 Assistant add-on.  All changes go through transactional server-side commands,
 which also makes offline replay idempotent.
 """
+import asyncio
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as BinasciiError
 from datetime import date, datetime, timedelta, timezone
-from hashlib import scrypt
+from hashlib import scrypt, sha256
 from hmac import compare_digest
 from pathlib import Path
 from secrets import token_bytes
@@ -17,7 +18,7 @@ from uuid import UUID
 
 import httpx
 import jwt
-from fastapi import Depends, FastAPI, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +34,9 @@ DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
 JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+EXTERNAL_IMAGE_SECONDS = 20
+IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 app = FastAPI(title="FoodStock API", version=API_VERSION, description="Private authenticated FoodStock API")
@@ -284,15 +288,78 @@ def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
 def deactivate_product(product_id: int, _: Admin, db: DB):
     p = ensure_product(db, product_id); p.active = False; db.commit()
     return {"status": "deactivated", "id": product_id}
-@app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"])
-async def product_image(product_id: int, file: UploadFile, _: Admin, db: DB):
+
+def image_suffix(content_type: str | None, content: bytes) -> str | None:
+    """Return the file suffix of an allowed image, otherwise None.
+
+    The declared type is only a claim by the sender, so the file signature decides.
+    """
+    if (content_type or "").split(";")[0].strip().lower() not in IMAGE_TYPES.values(): return None
+    if content.startswith(b"\xff\xd8\xff"): return ".jpg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"): return ".png"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP": return ".webp"
+    return None
+def image_file(p: Product) -> Path | None:
+    """Return the stored image, or None. A path from the database never leads out of the image folder."""
+    folder = (DATA_DIR / "products").resolve(); file = (DATA_DIR / (p.image_path or "")).resolve()
+    return file if file.parent == folder and file.suffix in IMAGE_TYPES and file.is_file() else None
+def remove_image_files(product_id: int, keep: Path | None = None):
+    for suffix in (*IMAGE_TYPES, ".tmp"):
+        file = DATA_DIR / "products" / f"{product_id}{suffix}"
+        if file != keep: file.unlink(missing_ok=True)
+def store_image(db: Session, p: Product, suffix: str, content: bytes) -> ProductOut:
+    """Replace the product image. Only the new file remains, even if the type changed."""
+    db.refresh(p, with_for_update=True)
+    target = DATA_DIR / "products" / f"{p.id}{suffix}"
+    # Swapped in one step: whoever loads the old image right now does not get a mixture of both.
+    temporary = target.with_suffix(".tmp"); temporary.write_bytes(content); temporary.replace(target)
+    # The path often stays the same, updated_at tells clients about the new image anyway.
+    p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); db.commit()
+    remove_image_files(p.id, keep=target)
+    db.refresh(p); return product_out(db, p)
+async def uploaded_image(request: Request) -> tuple[str | None, bytes]:
+    """Read the form field "file" and stop as soon as the request exceeds the limit.
+
+    An UploadFile parameter would store the whole request first, even before the login is checked.
+    FastAPI's max_body_size is no replacement: the add-on may run with a version that lacks it.
+    """
+    received = 0
+    async def receive():
+        nonlocal received
+        message = await request.receive(); received += len(message.get("body", b""))
+        if received > MAX_IMAGE_BYTES + 64 * 1024: raise HTTPException(413, "Bild ist größer als 10 MB")
+        return message
+    async with Request(request.scope, receive).form(max_files=1) as form:
+        file = form.get("file")
+        if file is None or isinstance(file, str): raise HTTPException(422, "Es wurde keine Bilddatei gesendet")
+        content = await file.read(MAX_IMAGE_BYTES + 1)
+        if len(content) > MAX_IMAGE_BYTES: raise HTTPException(413, "Bild ist größer als 10 MB")
+        return file.content_type, content
+
+@app.get("/products/{product_id}/image", response_class=Response, tags=["products"])
+def product_image(product_id: int, request: Request, _: CurrentUser, db: DB):
+    file = image_file(ensure_product(db, product_id))
+    # Read at once instead of streamed: the file can be replaced or deleted at any moment.
+    try: content = file.read_bytes() if file else None
+    except FileNotFoundError: content = None
+    if content is None: raise HTTPException(404, "Das Produkt hat kein Bild")
+    # "no-cache" allows storing the image, but it is revalidated and a replaced one shows up at once.
+    headers = {"ETag": f'"{sha256(content).hexdigest()}"', "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"}
+    known = [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]
+    if headers["ETag"] in known: return Response(status_code=304, headers=headers)
+    return Response(content, media_type=IMAGE_TYPES[file.suffix], headers=headers)
+@app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"], openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}}})
+async def upload_product_image(product_id: int, request: Request, _: Admin, db: DB):
     p = ensure_product(db, product_id)
-    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}: raise HTTPException(415, "Nur JPEG, PNG und WebP sind erlaubt")
-    suffix = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[file.content_type]
-    content = await file.read()
-    if len(content) > 10 * 1024 * 1024: raise HTTPException(413, "Bild ist größer als 10 MB")
-    target = DATA_DIR / "products" / f"{product_id}{suffix}"; target.write_bytes(content)
-    p.image_path = str(target.relative_to(DATA_DIR)); db.commit(); db.refresh(p); return product_out(db, p)
+    db.rollback()  # Returns the connection to the pool while waiting for the network.
+    content_type, content = await uploaded_image(request)
+    suffix = image_suffix(content_type, content)
+    if not suffix: raise HTTPException(415, "Nur JPEG, PNG und WebP sind erlaubt")
+    return store_image(db, p, suffix, content)
+@app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"])
+def delete_product_image(product_id: int, _: Admin, db: DB):
+    p = ensure_product(db, product_id); db.refresh(p, with_for_update=True)
+    remove_image_files(p.id); p.image_path = None; db.commit(); db.refresh(p); return product_out(db, p)
 
 async def open_food_facts(barcode: str) -> dict | None:
     """Return a product suggestion, or None if Open Food Facts does not know the barcode.
@@ -321,6 +388,49 @@ async def external_product_data(product_id: int, _: CurrentUser, db: DB):
     try: suggestion = await open_food_facts(p.barcode)
     except (httpx.HTTPError, ValueError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
     return {"found": suggestion is not None, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
+
+async def download_image(url: str) -> tuple[str, bytes] | None:
+    """Load an image from Open Food Facts as (suffix, content), or None if it does not exist there.
+
+    The address comes from outside, so every request may only go to openfoodfacts.org via https.
+    """
+    unusable = HTTPException(502, "Open Food Facts hat kein brauchbares Bild geliefert")
+    try: address = httpx.URL(str(url))
+    except httpx.InvalidURL: raise unusable
+    # Redirects are followed by hand: each target is checked, and httpx would load their body without a limit.
+    async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+        for _ in range(4):
+            allowed_host = address.host == "openfoodfacts.org" or address.host.endswith(".openfoodfacts.org")
+            if address.scheme != "https" or address.port not in (None, 443) or not allowed_host: raise unusable
+            # Only the unpacked file is accepted, a compressed one could exceed the limit in a single step.
+            async with client.stream("GET", address, headers={"Accept-Encoding": "identity"}) as response:
+                if response.next_request: address = response.next_request.url; continue
+                if response.status_code == 404: return None
+                response.raise_for_status()
+                content = bytearray()
+                async for chunk in response.aiter_raw():
+                    content += chunk
+                    if len(content) > MAX_IMAGE_BYTES: raise unusable
+                suffix = image_suffix(response.headers.get("content-type"), content)
+                if not suffix: raise unusable
+                return suffix, bytes(content)
+    raise unusable
+
+@app.post("/products/{product_id}/image/external", response_model=ProductOut, tags=["products"])
+async def external_product_image(product_id: int, _: Admin, db: DB):
+    """Replace the product image by the one Open Food Facts has for the barcode."""
+    p = ensure_product(db, product_id); barcode = p.barcode
+    if not barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
+    db.rollback()  # Returns the connection to the pool while waiting for the network.
+    try:
+        # The httpx timeout only covers single steps, a slow server could stretch them endlessly.
+        async with asyncio.timeout(EXTERNAL_IMAGE_SECONDS):
+            suggestion = await open_food_facts(barcode)
+            url = suggestion and suggestion["remote_image_url"]
+            image = await download_image(url) if url else None
+    except (httpx.HTTPError, ValueError, TimeoutError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
+    if not image: raise HTTPException(404, "Open Food Facts hat kein Bild zu diesem Produkt")
+    return store_image(db, p, *image)
 
 @app.post("/inventory", status_code=201, tags=["inventory"])
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):

@@ -268,13 +268,61 @@ image/png
 image/webp
 ```
 
+The form field is called `file`. Its declared type must be one of these, and the file signature must
+belong to one of these formats as well. The signature decides how the image is stored and delivered.
+
 Maximum upload size:
 
 ```text
 10 MB
 ```
 
-The image is stored in the persistent FoodStock filesystem.
+A larger upload is stopped while it is being received. The image is stored in the persistent FoodStock
+filesystem and replaces the previous one. The response is the product. Its `updated_at` changes with
+every new image, while `image_path` can stay the same.
+
+Returns `413` if the image is too large, `415` if it is not an allowed image and `422` if the file is
+missing.
+
+### Load product image
+
+```http
+GET /products/{product_id}/image
+Authorization: Bearer <token>
+If-None-Match: "<etag of the stored copy>"
+```
+
+Returns the image itself, or `404` if the product has none. The response contains an `ETag`. A client
+that sends it back in `If-None-Match` receives an empty `304` as long as the image is unchanged.
+
+### Take the image from Open Food Facts
+
+```http
+POST /products/{product_id}/image/external
+Authorization: Bearer <admin-token>
+```
+
+Looks up the product's barcode at Open Food Facts, stores the image found there and returns the
+product. All other product data stays unchanged. The request has no body and can take up to 20 seconds.
+
+The image is only loaded via HTTPS from `openfoodfacts.org` and its subdomains, also after redirects.
+The rules for uploads regarding size and format apply here too.
+
+-   `404` if Open Food Facts has no image
+-   `422` if the product has no barcode
+-   `502` if Open Food Facts cannot be reached or does not deliver a usable image
+
+In all these cases an existing image is kept.
+
+### Delete product image
+
+```http
+DELETE /products/{product_id}/image
+Authorization: Bearer <admin-token>
+```
+
+Removes the image and returns the product with `image_path: null`. Deleting a missing image is not an
+error.
 
 ## Barcode Lookup
 
@@ -567,6 +615,7 @@ Common examples include:
 ```text
 200 OK
 201 Created
+304 Not Modified
 400 Bad Request
 401 Unauthorized
 403 Forbidden
@@ -575,6 +624,7 @@ Common examples include:
 413 Payload Too Large
 415 Unsupported Media Type
 422 Validation Error
+502 Bad Gateway
 ```
 
 The exact response body depends on the endpoint and FastAPI validation behavior.
