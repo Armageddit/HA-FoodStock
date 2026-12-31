@@ -337,8 +337,7 @@ Der Mobile Client kommuniziert ausschließlich über REST/JSON mit dem Backend. 
    * Sensible Daten (Passwörter, JWT-Tokens, API-Keys) dürfen unter keinen Umständen im UI, in Formular-States oder in Log-Outputs (Logcat/Console) ausgegeben oder gespeichert werden.
    * Der Debug-Modus zeigt ausschließlich technische Metadaten (Kamera, OCR-Text, HTTP-Status) und niemals Zugangsdaten.
 3. **Implementierungs-Freigabe:**
-   * Dieses Lastenheft dient als fachliche Grundlage für die nachfolgende Architektur-, Security- und QA-Bewertung (Apollo / Athena).
-   * Keine Zeile Produktivcode im Mobile-Projekt wird vor der expliziten Freigabe dieses Lastenhefts durch den Projektleiter verändert.
+   * Dieses Lastenheft ist die fachliche Grundlage. Prüfung und Freigabe von Änderungen regelt [`AGENTS.md`](../../AGENTS.md).
 
 ---
 *Ende des Lastenhefts `spec_t_lastenheft_inout_module.md`*

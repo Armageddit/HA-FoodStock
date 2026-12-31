@@ -13,10 +13,12 @@ Diese Regeln gelten für jeden Agenten, der hier arbeitet. Der Eigentümer des P
 
 - Nichts ungefragt löschen, überschreiben oder verwerfen, auch keine nicht gespeicherten Änderungen.
 - Kein Force-Push, die Git-Historie wird nicht umgeschrieben.
+- Keine Passwörter, Schlüssel oder anderen Zugangsdaten ins Repository.
 
 ## Was ohne Rückfrage geht
 
-- Auf Arbeitsbranches: committen, hochladen und Pull Requests als Entwurf anlegen.
+- Auf Arbeitsbranches: committen, hochladen, Arbeitsbranches untereinander zusammenführen und Pull
+  Requests als Entwurf anlegen.
 - Nach `main` kommt etwas nur mit ausdrücklicher Zustimmung des Eigentümers.
 
 ## Vor `main`
@@ -24,11 +26,15 @@ Diese Regeln gelten für jeden Agenten, der hier arbeitet. Der Eigentümer des P
 1. Alle automatischen Tests bestehen.
 2. Ein unabhängiger Agent, der den Code nicht geschrieben hat, hat ihn geprüft. Bei Anmeldung,
    Rechten und Netzwerkzugriffen prüft er auch die Sicherheit.
-3. Der Eigentümer hat die App auf dem Handy getestet, wenn sie betroffen ist.
+3. Der Eigentümer hat getestet: Änderungen an der App auf dem Handy, Änderungen am Backend auf dem
+   Testserver.
 4. Der Eigentümer hat zugestimmt.
 
-Tests und Prüfung gelten nur für genau den Stand, der geprüft wurde. Nach einer Änderung sind sie
-zu wiederholen. Ist eine Prüfung nicht möglich, wird das gesagt und nicht übergangen.
+Reine Textänderungen, etwa an der Dokumentation, brauchen nur Punkt 4.
+
+Tests und Prüfung gelten nur für genau den Stand, der geprüft wurde. Nach einer Änderung laufen die
+automatischen Tests vollständig neu. Prüfer und Eigentümer sehen sich nur an, was sich geändert hat.
+Ist eine Prüfung nicht möglich, wird das gesagt und nicht übergangen.
 
 ## Ehrlich berichten
 
