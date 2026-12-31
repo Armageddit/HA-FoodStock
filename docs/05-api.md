@@ -188,6 +188,9 @@ Authorization: Bearer <admin-token>
 
 Storage locations support hierarchical relationships through `parent_id`.
 
+Names are unique. An existing name returns `409`. Creating a location whose name belongs to a
+deactivated location activates that location again.
+
 ## Products
 
 ### List products
@@ -481,7 +484,7 @@ GET /shopping-list
 Authorization: Bearer <token>
 ```
 
-Returns the current shopping-list entries.
+Returns the current shopping-list entries. Deactivated products are never listed.
 
 The response includes product information such as:
 

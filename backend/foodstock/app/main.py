@@ -13,6 +13,7 @@ from hmac import compare_digest
 from pathlib import Path
 from secrets import token_bytes
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -146,15 +147,19 @@ def product_out(db: Session, product: Product) -> ProductOut:
     data = {column.name: getattr(product, column.name) for column in Product.__table__.columns}
     data["stock"] = stock(db, product.id)
     return ProductOut(**data)
-def update_shopping(db: Session, product: Product, actor_id: int):
+def update_shopping(db: Session, product: Product, actor_id: int | None):
+    """Bring the list entry in line with the stock. Without an actor, a status set by a user stays."""
     db.flush()  # Sessions do not autoflush, the stock below would miss the current booking.
     amount = stock(db, product.id)
-    required = (product.ideal_stock if product.ideal_stock is not None else product.minimum_stock) - amount
     item = db.get(ShoppingListItem, product.id)
-    if amount < product.minimum_stock:
-        if not item: item = ShoppingListItem(product_id=product.id); db.add(item)
-        if item.status not in (ShoppingStatus.PURCHASED, ShoppingStatus.STOCKED): item.status = ShoppingStatus.ON_LIST
-        item.quantity, item.updated_by = required, actor_id
+    if product.active and amount < product.minimum_stock:
+        if not item:
+            item = ShoppingListItem(product_id=product.id, status=ShoppingStatus.ON_LIST); db.add(item)
+        elif actor_id is not None and item.status not in (ShoppingStatus.PURCHASED, ShoppingStatus.STOCKED):
+            item.status = ShoppingStatus.ON_LIST
+        # An ideal stock below the minimum would ask for zero or negative quantities.
+        item.quantity = max(product.ideal_stock or 0, product.minimum_stock) - amount
+        if actor_id is not None: item.updated_by = actor_id
     elif item:
         # Also drops purchased entries, otherwise the product would never return to the list.
         db.delete(item)
@@ -199,6 +204,9 @@ def startup():
             raise RuntimeError("Für den ersten Start sind initial_admin_username und ein mindestens 12-stelliges initial_admin_password erforderlich.")
         if username and password and not db.scalar(select(User).where(User.username == username)):
             db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN)); db.commit()
+        # Repairs entries written by versions that updated the list incompletely.
+        for product in db.scalars(select(Product)).all(): update_shopping(db, product, None)
+        db.commit()
 
 @app.get("/", tags=["system"])
 def root(): return {"application": "FoodStock", "status": "ok", "version": API_VERSION}
@@ -253,11 +261,17 @@ def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
 def locations(_: CurrentUser, db: DB): return list(db.scalars(select(StorageLocation).where(StorageLocation.active).order_by(StorageLocation.name)))
 @app.post("/storage-locations", response_model=LocationOut, status_code=201, tags=["locations"])
 def create_location(data: LocationIn, _: Admin, db: DB):
-    location = StorageLocation(**data.model_dump()); db.add(location); db.commit(); db.refresh(location); return location
+    location = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name))
+    if location and location.active: raise HTTPException(409, "Lagerort existiert bereits")
+    if location: location.active, location.parent_id = True, data.parent_id  # Removed earlier, names are unique.
+    else: location = StorageLocation(**data.model_dump()); db.add(location)
+    db.commit(); db.refresh(location); return location
 @app.patch("/storage-locations/{location_id}", response_model=LocationOut, tags=["locations"])
 def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
     location = db.get(StorageLocation, location_id)
     if not location: raise HTTPException(404, "Lagerort nicht gefunden")
+    other = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name, StorageLocation.id != location_id)) if data.name else None
+    if other: raise HTTPException(409, "Lagerort existiert bereits" if other.active else "Ein entfernter Lagerort heißt schon so. Lege ihn neu an, dann ist er wieder da.")
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(location, key, value)
     db.commit(); db.refresh(location); return location
 
@@ -281,8 +295,8 @@ def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     # Changed target quantities must reach the shopping list without waiting for the next booking.
     update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
 @app.delete("/products/{product_id}", tags=["products"])
-def deactivate_product(product_id: int, _: Admin, db: DB):
-    p = ensure_product(db, product_id); p.active = False; db.commit()
+def deactivate_product(product_id: int, user: Admin, db: DB):
+    p = ensure_product(db, product_id); p.active = False; update_shopping(db, p, user.id); db.commit()
     return {"status": "deactivated", "id": product_id}
 @app.post("/products/{product_id}/image", response_model=ProductOut, tags=["products"])
 async def product_image(product_id: int, file: UploadFile, _: Admin, db: DB):
@@ -300,9 +314,12 @@ async def open_food_facts(barcode: str) -> dict | None:
     Raises httpx.HTTPError or ValueError if the service cannot be reached or answers nonsense.
     """
     async with httpx.AsyncClient(timeout=5) as client:
-        response = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json", params={"fields": "product_name,brands,categories,image_url"})
-    data = response.json(); item = data.get("product", {}) if data.get("status") == 1 else {}
+        response = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{quote(barcode, safe='')}.json", params={"fields": "product_name,brands,categories,image_url"})
+    data = response.json()
+    if not isinstance(data, dict): raise ValueError("Unexpected answer")
+    item = data.get("product") if data.get("status") == 1 else None
     if not item: return None
+    if not isinstance(item, dict): raise ValueError("Unexpected answer")
     return {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url")}
 
 @app.get("/scan/{barcode}", tags=["products"])

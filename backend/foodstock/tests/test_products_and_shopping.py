@@ -2,6 +2,7 @@
 
 Uses a temporary SQLite database and never contacts Open Food Facts.
 """
+import asyncio
 import os
 import tempfile
 import unittest
@@ -20,7 +21,9 @@ os.environ.update(
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import app  # noqa: E402
+from app.main import app, open_food_facts, startup  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.models import ShoppingListItem, ShoppingStatus  # noqa: E402
 
 NUTELLA = {"barcode": "3017620422003", "name": "Nutella", "manufacturer": "Ferrero", "category": "Spreads", "remote_image_url": None}
 
@@ -80,6 +83,73 @@ class ProductsAndShopping(unittest.TestCase):
         self.assertIsNone(self.shopping(pid))
         self.consume(pid, 1)
         self.assertEqual(self.shopping(pid), (1, "on_list"))
+
+    def test_removed_products_leave_the_shopping_list(self):
+        pid = self.product("Senf", minimum_stock=2)
+        self.add(pid, 1)
+        self.assertEqual(self.http.delete(f"/products/{pid}").status_code, 200)
+        self.assertIsNone(self.shopping(pid))
+        self.consume(pid, 1)
+        self.assertIsNone(self.shopping(pid))
+        self.patch(pid, name="Senf", minimum_stock=4)
+        self.assertIsNone(self.shopping(pid))
+        self.patch(pid, name="Senf", active=True)
+        self.assertEqual(self.shopping(pid), (4, "on_list"))
+
+    def test_ideal_stock_below_the_minimum_never_asks_for_less_than_the_minimum(self):
+        pid = self.product("Mehl", minimum_stock=5, ideal_stock=2)
+        self.add(pid, 3)
+        self.assertEqual(self.shopping(pid), (2, "on_list"))
+
+    def test_start_repairs_the_list_and_keeps_a_status_set_by_a_user(self):
+        missing, full = self.product("Fehlt", minimum_stock=2), self.product("Voll", minimum_stock=1)
+        needed, purchased = self.product("Benötigt", minimum_stock=3), self.product("Gekauft", minimum_stock=3)
+        self.add(full, 1)
+        self.http.patch(f"/shopping-list/{needed}", json={"status": "needed"})
+        self.http.patch(f"/shopping-list/{purchased}", json={"status": "purchased"})
+        with SessionLocal() as db:
+            db.delete(db.get(ShoppingListItem, missing))
+            db.add(ShoppingListItem(product_id=full, quantity=1, status=ShoppingStatus.PURCHASED))
+            db.commit()
+        self.assertIsNone(self.shopping(missing))
+        self.assertEqual(self.shopping(full), (1, "purchased"))
+        startup()
+        self.assertEqual(self.shopping(missing), (2, "on_list"))
+        self.assertIsNone(self.shopping(full))
+        self.assertEqual(self.shopping(needed), (3, "needed"))
+        self.assertEqual(self.shopping(purchased), (3, "purchased"))
+
+    def test_a_removed_location_can_be_created_again(self):
+        create = lambda name: self.http.post("/storage-locations", json={"name": name})
+        rename = lambda pk, **fields: self.http.patch(f"/storage-locations/{pk}", json=fields)
+        fridge = create("Kühlschrank").json()["id"]
+        self.assertEqual(create("Kühlschrank").status_code, 409)
+        self.assertEqual(rename(fridge, active=False).status_code, 200)
+        cellar = create("Keller").json()["id"]
+        self.assertEqual(rename(cellar, name="Kühlschrank").status_code, 409)
+        again = create("Kühlschrank")
+        self.assertEqual((again.status_code, again.json()["id"], again.json()["active"]), (201, fridge, True))
+        self.assertEqual(rename(cellar, name="Kühlschrank").status_code, 409)
+        self.assertEqual(rename(cellar, name="Keller").status_code, 200)
+
+    def test_open_food_facts_survives_odd_barcodes_and_answers(self):
+        seen, answer = [], {"status": 1, "product": {"product_name": "Tee"}}
+        client = httpx.AsyncClient
+        def handler(request):
+            seen.append(request.url)
+            return httpx.Response(200, json=answer)
+        def lookup(barcode):
+            with patch("app.main.httpx.AsyncClient", lambda **options: client(transport=httpx.MockTransport(handler), **options)):
+                return asyncio.run(open_food_facts(barcode))
+        for barcode in ("4006381333931", "../../x?y=1#z", "1\n2"):
+            self.assertEqual(lookup(barcode)["name"], "Tee")
+            self.assertEqual(seen[-1].host, "world.openfoodfacts.org")
+            self.assertTrue(seen[-1].raw_path.startswith(b"/api/v2/product/"), seen[-1])
+            self.assertEqual(list(seen[-1].params), ["fields"])
+        answer = {"status": 0}
+        self.assertIsNone(lookup("1"))
+        for answer in ([], "x", {"status": 1, "product": ["x"]}):
+            with self.assertRaises(ValueError): lookup("1")
 
     def test_patch_rejects_a_barcode_of_another_product(self):
         self.product("A", barcode="11111111")
