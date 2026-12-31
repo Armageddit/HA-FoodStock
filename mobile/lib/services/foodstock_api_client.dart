@@ -42,9 +42,18 @@ class FoodStockApiClient {
 
   String? _accessToken;
   String? get accessToken => _accessToken;
-  bool get hasToken => _accessToken != null && _accessToken!.isNotEmpty;
-  void setAccessToken(String token) => _accessToken = token;
-  void clearAccessToken() => _accessToken = null;
+
+  /// Adresse, bei der der Token ausgestellt wurde. Nur dorthin wird er geschickt.
+  String? _tokenServer;
+
+  /// Ob es für den eingestellten Server eine Anmeldung gibt.
+  bool get hasToken => _accessToken != null && _accessToken!.isNotEmpty && _tokenServer == ApiConfig.baseUrl;
+  void setAccessToken(String token, {String? server}) {
+    _accessToken = token;
+    _tokenServer = server ?? ApiConfig.baseUrl;
+  }
+
+  void clearAccessToken() => _accessToken = _tokenServer = null;
 
   Future<dynamic> getJson(String path) => _json('GET', path);
   Future<dynamic> postJson(String path, Map<String, dynamic> body, {Duration? timeout}) =>
@@ -70,8 +79,10 @@ class FoodStockApiClient {
 
   Future<dynamic> _json(String method, String path,
       {Map<String, dynamic>? body, (Uint8List, String)? file, Duration? timeout}) async {
+    final token = _accessToken;
     final response = await send(method, path, json: body, file: file, timeout: timeout);
-    if (response.statusCode == 401 && hasToken) onUnauthorized?.call();
+    // Eine späte Ablehnung gilt nicht für eine Anmeldung, die es erst seitdem gibt.
+    if (response.statusCode == 401 && hasToken && token == _accessToken) onUnauthorized?.call();
     final data = _decode(response);
     successes.value++;
     return data;
@@ -102,8 +113,9 @@ class FoodStockApiClient {
     String? baseUrl,
     Duration? timeout,
   }) async {
-    final own = baseUrl == null || baseUrl == ApiConfig.baseUrl;
-    final uri = Uri.parse('${baseUrl ?? ApiConfig.baseUrl}$path');
+    final server = baseUrl ?? ApiConfig.baseUrl;
+    final own = server == ApiConfig.baseUrl;
+    final uri = Uri.parse('$server$path');
     FoodStockApiException noAnswer(String message) {
       if (own) reachable = false;
       return FoodStockApiException(0, message);
@@ -112,9 +124,9 @@ class FoodStockApiClient {
     Future<http.Response> attempt() async {
       final request = file == null ? http.Request(method, uri) : http.MultipartRequest(method, uri);
       request.headers.addAll(headers);
-      // Der Token geht nur an den eingestellten Server, nie an eine Adresse,
-      // die gerade erst geprüft wird.
-      if (hasToken && (baseUrl == null || baseUrl == ApiConfig.baseUrl)) {
+      // Der Token geht nur an den Server, der ihn ausgestellt hat, nie an eine
+      // Adresse, die gerade erst geprüft wird.
+      if (hasToken && server == _tokenServer) {
         request.headers['Authorization'] = 'Bearer $_accessToken';
       }
       if (request is http.MultipartRequest) {

@@ -14,6 +14,10 @@ class FakeHardware {
   int opened = 0, openNow = 0, maxOpen = 0;
   bool failOpen = false, hangOpen = false, denied = false;
   Duration permissionDelay = Duration.zero;
+
+  /// Wie oft Android gefragt wurde, und was nach jeder Antwort noch geschieht.
+  int requests = 0;
+  void Function()? afterRequest;
   FakeDriver? current;
 
   CameraDriver create() => current = FakeDriver(this);
@@ -31,9 +35,15 @@ class FakeDriver implements CameraDriver {
 
   @override
   Future<bool> requestPermission() async {
+    hardware.requests++;
     if (hardware.permissionDelay > Duration.zero) await Future<void>.delayed(hardware.permissionDelay);
+    final after = hardware.afterRequest;
+    if (after != null) Timer(const Duration(milliseconds: 1), after);
     return !hardware.denied;
   }
+
+  @override
+  Future<bool> hasPermission() async => !hardware.denied;
 
   @override
   Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError}) async {

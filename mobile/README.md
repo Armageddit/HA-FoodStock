@@ -37,7 +37,8 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 - Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
   (`BarcodeVote`), sie rät nie.
 - Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
-  Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre.
+  Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
+  Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ### Buchen ohne Verbindung

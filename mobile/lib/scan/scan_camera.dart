@@ -10,6 +10,9 @@ import 'camera_frame.dart';
 abstract class CameraDriver {
   /// Fragt bei Bedarf nach der Berechtigung. Darf beliebig lange dauern.
   Future<bool> requestPermission();
+
+  /// Sieht nur nach, ohne zu fragen.
+  Future<bool> hasPermission();
   Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError});
   Future<void> close();
   Future<void> setTorch(bool on);
@@ -28,6 +31,11 @@ enum CameraStatus { off, starting, running, denied, error }
 /// ihn her, sodass sich Öffnen und Schließen nie überschneiden, egal wie
 /// schnell umgeschaltet wird. Bleiben Bilder aus, startet die Kamera von selbst
 /// neu, nach mehreren Fehlversuchen meldet sie [CameraStatus.error].
+///
+/// Nach der Berechtigung wird nur einmal gefragt. Android schickt die App dafür
+/// in den Hintergrund und wieder nach vorn, auch wenn es gar nichts anzeigt.
+/// Jeder neue [start] würde sonst gleich die nächste Frage auslösen. Nach einer
+/// Ablehnung sieht [start] deshalb nur nach, ob sie inzwischen erlaubt ist.
 class ScanCamera extends ChangeNotifier {
   ScanCamera(
     this._createDriver, {
@@ -64,7 +72,6 @@ class ScanCamera extends ChangeNotifier {
   void start() {
     if (_wanted) return;
     _wanted = true;
-    _denied = false;
     _error = null;
     _restarts = 0;
     _reconcile();
@@ -91,18 +98,21 @@ class ScanCamera extends ChangeNotifier {
   }
 
   Future<void> _open() async {
-    _set(CameraStatus.starting);
+    // Der Hinweis auf die fehlende Berechtigung bleibt beim Nachsehen stehen.
+    if (!_denied) _set(CameraStatus.starting);
     final driver = _createDriver();
     _driver = driver;
     try {
       // Zählt nicht zur Startzeit: hier wartet Android auf eine Antwort.
-      if (!await driver.requestPermission()) {
+      if (!await (_denied ? driver.hasPermission() : driver.requestPermission())) {
         _denied = true;
         _wanted = false;
         await _close();
         return;
       }
+      _denied = false;
       if (!_wanted) return;
+      _set(CameraStatus.starting);
       await driver
           .open(onFrame: (f) => _frame(driver, f), onError: (m) => _failed(driver, m))
           .timeout(openTimeout);

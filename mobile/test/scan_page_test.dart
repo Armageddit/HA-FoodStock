@@ -116,6 +116,19 @@ void main() {
     expect(hw.openNow, 0);
   });
 
+  testWidgets('ein längst abgelaufenes Datum wird auch so angezeigt', (t) async {
+    backend.addProduct(milk, 'Milch', location: 2);
+    final year = DateTime.now().year - 2;
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 28.06.${year % 100}';
+    await run(t);
+    expect(find.text('28.06.$year'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'seit \d+ Tagen abgelaufen')), findsOneWidget);
+    await close(t);
+  });
+
   testWidgets('zwei Barcodes im Bild: die Mitte zählt, sonst wird gefragt', (t) async {
     backend
       ..addProduct(milk, 'Milch', location: 1)
@@ -890,6 +903,32 @@ void main() {
     await run(t, 5);
     expect(hw.openNow, 1);
     expect(hw.maxOpen, 1);
+    await close(t);
+  });
+
+  testWidgets('Kamera abgelehnt: der Hinweis bleibt stehen, nach dem Erlauben startet sie von selbst', (t) async {
+    void lifecycle(List<AppLifecycleState> states) => states.forEach(t.binding.handleAppLifecycleStateChanged);
+    // Android legt für die Frage ein Fenster über die App und meldet danach
+    // „resumed“, auch wenn es wegen „nicht mehr fragen“ gar nichts anzeigt.
+    hw
+      ..denied = true
+      ..permissionDelay = const Duration(milliseconds: 50)
+      ..afterRequest = () => lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    await open(t);
+    for (var i = 0; i < 50; i++) {
+      await run(t, 1);
+      expect(find.text('Einstellungen öffnen'), findsOneWidget);
+    }
+    expect(hw.requests, 1);
+
+    lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
+    await run(t, 5);
+    hw.denied = false;
+    lifecycle([AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    await run(t, 5);
+    expect(find.text('Einstellungen öffnen'), findsNothing);
+    expect(camera.status, CameraStatus.running);
+    expect(hw.requests, 1);
     await close(t);
   });
 }

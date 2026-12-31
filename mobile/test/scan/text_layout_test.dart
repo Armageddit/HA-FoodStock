@@ -53,36 +53,90 @@ void main() {
     expect(date([[word('bis', 0, 40), word('04.02.2027', 60, 280), word('L1234', 600, 700)]]), '4.2.2027');
   });
 
-  // Ein 20 Punkte breites Zeichen nach dem anderen kommt ins Bild.
+  /// Lage im Bild, wenn die Schrift aus [box] um [turn] Vierteldrehungen gedreht
+  /// aufgedruckt ist. [size] ist das Bild, aus Sicht der Schrift aufrecht.
+  Rect turned(Rect box, Size size, int turn) => switch (turn) {
+        1 => Rect.fromLTRB(size.height - box.bottom, box.left, size.height - box.top, box.right),
+        2 => Rect.fromLTRB(size.width - box.right, size.height - box.bottom, size.width - box.left, size.height - box.top),
+        3 => Rect.fromLTRB(box.top, size.width - box.right, box.bottom, size.width - box.left),
+        _ => box,
+      };
+
+  test('Schriftrichtung in Vierteldrehungen, schräge Schrift ist keine', () {
+    expect(quarterTurns(const Offset(100, 10)), 0);
+    expect(quarterTurns(const Offset(-10, 100)), 1);
+    expect(quarterTurns(const Offset(-100, 10)), 2);
+    expect(quarterTurns(const Offset(-100, -10)), 2);
+    expect(quarterTurns(const Offset(10, -100)), 3);
+    expect(quarterTurns(const Offset(100, 60)), isNull);
+    expect(quarterTurns(const Offset(-100, -100)), isNull);
+    expect(quarterTurns(Offset.zero), 0, reason: 'ein einzelnes Zeichen');
+  });
+
+  test('gedrehte Packung: der Schutzrahmen folgt der Schrift', () {
+    String? read(String text, Rect box, int? turn) {
+      final reading = parseBestBefore(joinWords([[(text: text, box: box)]], image, turns: [turn]), now: now);
+      return reading == null ? null : '${reading.date.day}.${reading.date.month}.${reading.date.year}';
+    }
+
+    // Kopfüber beginnt das Datum rechts, dort fehlt die 1 von 14.
+    expect(read('4.02.2027', const Rect.fromLTRB(482, 80, 662, 120), 2), isNull);
+    expect(read('02.2027', const Rect.fromLTRB(480, 80, 640, 120), 2), isNull);
+    expect(read('4.02.2027', const Rect.fromLTRB(260, 80, 440, 120), 2), '4.2.2027');
+    // Nach unten laufende Schrift beginnt oben, nach oben laufende unten.
+    expect(read('4.02.2027', const Rect.fromLTRB(330, 20, 350, 120), 1), isNull);
+    expect(read('4.02.2027', const Rect.fromLTRB(330, 60, 350, 160), 1), '4.2.2027');
+    expect(read('4.02.2027', const Rect.fromLTRB(330, 80, 350, 180), 3), isNull);
+    expect(read('4.02.2027', const Rect.fromLTRB(330, 40, 350, 140), 3), '4.2.2027');
+    // Bei schräger Schrift lässt sich nicht sagen, was fehlt.
+    expect(read('14.02.2027', const Rect.fromLTRB(260, 40, 440, 160), null), isNull);
+  });
+
+  test('ein kopfüber stehender Text stört das aufrechte MHD nicht', () {
+    final text = joinWords([
+      [word('L1234', 450, 550, top: 20, bottom: 50)],
+      [word('MHD', 150, 210), word('14.02.2027', 230, 430)],
+    ], image, turns: [2, 0]);
+    expect(parseBestBefore(text, now: now)?.date, DateTime(2027, 2, 14));
+  });
+
+  // Ein Zeichen nach dem anderen kommt ins Bild, auch bei gedrehter Packung.
   for (final (print, expected) in [
     ('04.02.2027', DateTime(2027, 2, 4)),
     ('14.02.2027', DateTime(2027, 2, 14)),
     ('31.12.27', DateTime(2027, 12, 31)),
     ('04. 02. 2027', DateTime(2027, 2, 4)),
     ('02 11 2028', DateTime(2028, 11, 2)),
+    ('28.05.2028', DateTime(2028, 5, 28)),
+    ('2028-02-27', DateTime(2028, 2, 27)),
+    ('14 FEB 2027', DateTime(2027, 2, 14)),
   ]) {
-    for (final toRight in [true, false]) {
-      test('Schwenk über $print ${toRight ? 'von links' : 'von rechts'} ergibt nie ein falsches Datum', () {
+    for (final (toRight, turn) in [for (var turn = 0; turn < 4; turn++) ...[(true, turn), (false, turn)]]) {
+      test('Schwenk über $print ${toRight ? 'von links' : 'von rechts'}, $turn Vierteldrehungen: nie ein falsches Datum', () {
+        // Quer zum schmalen Ausschnitt passt nur kleinere Schrift.
+        final size = turn.isOdd ? image.flipped : image;
+        final w = turn.isOdd ? 10.0 : 20.0;
         final vote = DateVote();
         DateReading? result;
         var time = now;
-        final start = toRight ? -300.0 : 750.0;
+        final start = toRight ? -15 * w : size.width + 2.5 * w;
         for (var step = 0; step < 260 && result == null; step++) {
-          final x = start + (toRight ? 4 : -4) * step;
+          final x = start + (toRight ? w : -w) / 5 * step;
           final words = <Word>[];
           for (final m in RegExp(r'\S+').allMatches(print)) {
             // Nur Zeichen, die mindestens zur Hälfte im Bild sind, sind lesbar.
             final seen = [
               for (var i = m.start; i < m.end; i++)
-                if (x + i * 20 + 10 > 0 && x + i * 20 + 10 < image.width) i,
+                if (x + i * w + w / 2 > 0 && x + i * w + w / 2 < size.width) i,
             ];
             if (seen.isEmpty) continue;
-            words.add(word(print.substring(seen.first, seen.last + 1), math.max(0, x + seen.first * 20),
-                math.min(image.width, x + seen.last * 20 + 20), top: 80, bottom: 115));
+            final box = Rect.fromLTRB(math.max(0, x + seen.first * w), 80, math.min(size.width, x + seen.last * w + w), 80 + w * 1.75);
+            words.add((text: print.substring(seen.first, seen.last + 1), box: turned(box, size, turn)));
           }
           time = time.add(const Duration(milliseconds: 45));
           withClock(Clock.fixed(time), () {
-            result = vote.add(parseBestBefore(joinWords([if (words.isNotEmpty) words], image), now: now));
+            final text = joinWords([if (words.isNotEmpty) words], image, turns: [if (words.isNotEmpty) turn]);
+            result = vote.add(parseBestBefore(text, now: now));
           });
         }
         expect(result?.date, expected);

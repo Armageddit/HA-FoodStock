@@ -15,29 +15,65 @@ typedef Word = ({String text, Rect box});
 /// gibt es einen Schutzrahmen, der mit der Schriftgröße wächst:
 /// Zahlen direkt am Rand zählen gar nicht, und eine Zeile gilt nur dann als
 /// vollständig, wenn daneben noch Platz für einen Tag wäre.
-String joinWords(List<List<Word>> lines, Size image) {
-  final cut = {
-    for (final line in lines)
-      for (final word in line)
-        if (_isCut(word, image)) word,
-  };
-  return lines.map((line) {
-    final sorted = [...line]..sort((a, b) => a.box.left.compareTo(b.box.left));
-    final first = sorted.first, last = sorted.last;
-    final box = line.map((w) => w.box).reduce((a, b) => a.expandToInclude(b));
-    // Ein angeschnittener Tag kann als eigene Zeile erkannt worden sein.
-    final beside = cut.where((w) =>
-        !line.contains(w) && w.box.center.dy > box.top && w.box.center.dy < box.bottom);
-    final before = first.box.left < _charWidth(first) * 4.5 || beside.any((w) => w.box.center.dx < box.center.dx);
-    final after = last.box.right > image.width - _charWidth(last) * 2.5 ||
-        beside.any((w) => w.box.center.dx > box.center.dx);
-    return [
-      if (before) cutMark,
-      for (final word in line) cut.contains(word) ? cutMark : word.text,
-      if (after) cutMark,
-    ].join(' ');
-  }).join('\n');
+///
+/// [turns] nennt je Zeile die Schriftrichtung aus [quarterTurns], ohne Angabe
+/// steht alles aufrecht. Gedrehte Zeilen werden mitsamt dem Bild aufgerichtet,
+/// damit „daneben“ auch bei einer Packung auf dem Kopf stimmt. Von schrägen
+/// Zeilen bleibt nur [cutMark].
+String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
+  final result = <String>[];
+  for (final turn in turns == null ? const {0} : turns.nonNulls.toSet()) {
+    final upright = [
+      for (final line in lines) [for (final w in line) (text: w.text, box: _turnBack(w.box, image, turn))],
+    ];
+    final size = turn.isOdd ? image.flipped : image;
+    final cut = {
+      for (final line in upright)
+        for (final word in line)
+          if (_isCut(word, size)) word,
+    };
+    for (final (i, line) in upright.indexed) {
+      if (turns == null || turns[i] == turn) result.add(_joinLine(line, cut, size));
+    }
+  }
+  if (turns != null && turns.contains(null)) result.add(cutMark);
+  return result.join('\n');
 }
+
+String _joinLine(List<Word> line, Set<Word> cut, Size image) {
+  final sorted = [...line]..sort((a, b) => a.box.left.compareTo(b.box.left));
+  final first = sorted.first, last = sorted.last;
+  final box = line.map((w) => w.box).reduce((a, b) => a.expandToInclude(b));
+  // Ein angeschnittener Tag kann als eigene Zeile erkannt worden sein.
+  final beside = cut.where((w) =>
+      !line.contains(w) && w.box.center.dy > box.top && w.box.center.dy < box.bottom);
+  final before = first.box.left < _charWidth(first) * 4.5 || beside.any((w) => w.box.center.dx < box.center.dx);
+  final after = last.box.right > image.width - _charWidth(last) * 2.5 ||
+      beside.any((w) => w.box.center.dx > box.center.dx);
+  return [
+    if (before) cutMark,
+    for (final word in line) cut.contains(word) ? cutMark : word.text,
+    if (after) cutMark,
+  ].join(' ');
+}
+
+/// Wohin die Schrift läuft, in Vierteldrehungen im Uhrzeigersinn: 0 nach
+/// rechts, 1 nach unten, 2 nach links (kopfüber), 3 nach oben. null bei
+/// schräger Schrift, dort lässt sich nicht sagen, was am Rand fehlt.
+int? quarterTurns(Offset direction) {
+  final angle = direction.direction / (math.pi / 2);
+  final turns = angle.round();
+  return (angle - turns).abs() > 0.25 ? null : turns % 4;
+}
+
+/// Lage von [box], nachdem [image] so gedreht wurde, dass die Schrift aufrecht steht.
+Rect _turnBack(Rect box, Size image, int turns) => switch (turns) {
+      1 => Rect.fromLTRB(box.top, image.width - box.right, box.bottom, image.width - box.left),
+      2 => Rect.fromLTRB(
+          image.width - box.right, image.height - box.bottom, image.width - box.left, image.height - box.top),
+      3 => Rect.fromLTRB(image.height - box.bottom, box.left, image.height - box.top, box.right),
+      _ => box,
+    };
 
 double _charWidth(Word word) => math.max(word.box.width / word.text.length, word.box.shortestSide * 0.55);
 

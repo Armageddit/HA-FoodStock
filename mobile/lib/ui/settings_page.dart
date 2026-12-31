@@ -61,6 +61,8 @@ class _SettingsPageState extends State<SettingsPage> {
     await ApiConfig.setBaseUrl(_url.text);
     if (!mounted) return;
     _url.text = ApiConfig.baseUrl;
+    // Ein anderer Server kennt die Anmeldung nicht und soll sie auch nicht sehen.
+    if (!FoodStockApiClient().hasToken) return widget.onLogout();
     _say('Adresse gespeichert');
     await _load();
   }

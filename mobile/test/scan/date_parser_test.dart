@@ -84,6 +84,119 @@ void main() {
     });
   });
 
+  group('abgelaufene Ware bekommt nie ein Datum in der Zukunft', () {
+    const cases = {
+      'MHD 28.06.24': '2024-06-28',
+      '27.12.24': '2024-12-27',
+      'MHD 28.11.25': '2025-11-28',
+      '29.01.23': '2023-01-29',
+      '28.11.2025': '2025-11-28',
+      'MHD 06/2024': '2024-06-30',
+      'MHD 28.06.24\nRezept 12.05.2027': '2024-06-28',
+      // Ein altes Datum ohne Schlüsselwort verdrängt aber kein neueres.
+      'Stand 12.05.2023\n12.05.27': '2027-05-12',
+      '10/2023': null,
+      // Kein Jahr oder ein abgeschnittenes
+      '27.01. 14:35': null,
+      'MHD 28.01. 14:35': null,
+      '27.05.20 27': null,
+      '28.05.20 …': null,
+    };
+    cases.forEach((text, expected) => test(text.replaceAll('\n', ' / '), () => expect(read(text), expected)));
+  });
+
+  group('Losnummern und Uhrzeiten sind kein Datum', () {
+    const cases = {
+      'MHD 12.05.27 L260828': '2027-05-12',
+      'MHD 12.05.27 L 260831': '2027-05-12',
+      'EXP 12.05.27 LOT 280131': '2027-05-12',
+      'MHD 12.05.27 CH 280131': '2027-05-12',
+      'MHD 12.05.27 280131': '2027-05-12',
+      'MHD:\n12.05.27 L260828': '2027-05-12',
+      'MHD\n130829\n12.05.27': '2027-05-12',
+      'MHD 05/2027 L260828': '2027-05-31',
+      'MHD L120527': null,
+      'MHD LOT: 120527': null,
+      'MHD Ch.-B. 120527': null,
+      'LOT-Nr. 12.05.2027': null,
+      // JJMMTT oder TTMMJJ? Das lässt sich nicht sagen.
+      'MHD 250528': null,
+      'L14 05/2027': '2027-05-31',
+      'L 14 05/2027': '2027-05-31',
+      '14:12 05/2027': '2027-05-31',
+      '12.05.27/14:32': '2027-05-12',
+      // Das könnte auch die 14 sein.
+      'L4 05.2027': null,
+      '6 x 12 05/2027': null,
+      '6 x 12 MAI 2027': null,
+      'L6 14\n05 2027': null,
+      'Tel. 0800 12 11 27': null,
+    };
+    cases.forEach((text, expected) => test(text.replaceAll('\n', ' / '), () => expect(read(text), expected)));
+  });
+
+  group('eine abgetrennte oder falsch gelesene Ziffer geht nicht verloren', () {
+    for (final text in [
+      '1 4.02.2027', '1 2.05.27', 'MHD 1 2.05.27', '3 1.12.2027', '1 4 FEB 2027', '!4.02.2027', 'J4.02.2027', //
+      'T4.02.2027', '(4.02.2027', 'MHD:A2.05.2027', 'bisI4.02.2027', '1\n4.02.2027', '1 1.2027', '2027-02-1 4',
+      // Vom Tag ist etwas zu sehen, also nicht nur Monat und Jahr.
+      '12:05.2027', '12;05.2027', '12.0 5.2027', '12.1 1.2027', '15.1 2.27', '14.\n02.2027', '14\n02.2027', //
+      '02.2027\n14.', 'MHD 14.\n02.2027', '12.0\n5.2027', '31 FEB 2027',
+    ]) {
+      test(text.replaceAll('\n', ' / '), () => expect(read(text), isNull));
+    }
+    test('12..05.2027 ist trotzdem eindeutig', () => expect(read('12..05.2027'), '2027-05-12'));
+    test('i4.02.2027 auch', () => expect(read('i4.02.2027'), '2027-02-14'));
+    test('ein einstelliger Tag braucht mehr übereinstimmende Bilder', () {
+      expect(parseBestBefore('MHD 4.02.2027', now: now)!.confidence, 1);
+      expect(parseBestBefore('MHD 14.02.2027', now: now)!.confidence, 3);
+    });
+  });
+
+  group('nur echte Monatsnamen', () {
+    const cases = {
+      'Mais 28%': null,
+      'Mai 28 %': null,
+      'Marzipan 35 %': null,
+      'Margarine 27': null,
+      'Aprikosen 35 g': null,
+      '30 Maiskörner 28': null,
+      '12.05.27\nMais 28%': '2027-05-12',
+      'SEPT. 2027': '2027-09-30',
+      'MRZ 27': '2027-03-31',
+      '12 MRZ 27': '2027-03-12',
+      '12. Januar 2028': '2028-01-12',
+      '3 March 2028': '2028-03-03',
+    };
+    cases.forEach((text, expected) => test(text.replaceAll('\n', ' / '), () => expect(read(text), expected)));
+  });
+
+  group('Herstellung und Verpackung sind kein MHD', () {
+    const cases = {
+      'Abgepackt am 20.12.2026': null,
+      'Hergestellt 20.12.2026': null,
+      'Hergestellt am:\n20.12.2026': null,
+      'Herstellungsdatum\n20.12.2026': null,
+      'Eingefroren am 20.12.2026': null,
+      'PROD 01.12.2026 MHD 01.06.27': '2027-06-01',
+      'verpackt am 20.12.2026 zu verbrauchen bis 03.01.2027': '2027-01-03',
+      'Hergestellt am   Haltbar bis\n20.12.2026   20.06.2027': '2027-06-20',
+      'Hergestellt am\nHaltbar bis\n20.12.2026\n20.06.2027': '2027-06-20',
+      // Das steht oft über dem MHD und nennt kein Datum.
+      'Tiefgefroren\n12.05.2027': '2027-05-12',
+      'In Deutschland hergestellt\n12.05.2027': '2027-05-12',
+      'Unter Schutzatmosphäre verpackt\n12.05.2027': '2027-05-12',
+      'Hersteller: Müller GmbH\n12.05.2027': '2027-05-12',
+    };
+    cases.forEach((text, expected) => test(text.replaceAll('\n', ' / '), () => expect(read(text), expected)));
+  });
+
+  group('Preise, Uhrzeiten und Mengen', () {
+    for (final text in ['7.30 Uhr', '1.29 EUR', 'Mo-Fr 08.30 - 17.00 Uhr', 'bis 12.30 Uhr', 'Fett 1,2 30 g']) {
+      test(text, () => expect(read(text), isNull));
+    }
+  });
+
   test('DateVote verlangt übereinstimmende Lesungen', () {
     final vote = DateVote();
     final good = DateReading(DateTime(2027, 5, 12), confidence: 2);

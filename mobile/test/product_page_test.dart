@@ -101,6 +101,46 @@ void main() {
     expect(find.text('Die Daten stimmen schon mit Open Food Facts überein.'), findsOneWidget);
   });
 
+  testWidgets('nach geändertem Barcode erst speichern, dann aktualisieren', (t) async {
+    const other = '96385074';
+    backend
+      ..addProduct(code, 'Tee')
+      ..publicData[code] = {'barcode': code, 'name': 'Falscher Tee', 'manufacturer': null, 'category': null}
+      ..publicData[other] = {'barcode': other, 'name': 'Richtiger Tee', 'manufacturer': null, 'category': null};
+    const hint = 'Der Barcode ist geändert. Bitte erst speichern, dann aktualisieren.';
+    VoidCallback? refresh() => t
+        .widget<ButtonStyleButton>(
+            find.ancestor(of: find.text('Daten aktualisieren'), matching: find.bySubtype<ButtonStyleButton>()))
+        .onPressed;
+    await openProduct(t, 'Tee');
+    expect(refresh(), isNotNull);
+    expect(find.text(hint), findsNothing);
+
+    await t.enterText(find.widgetWithText(TextField, 'Barcode'), other);
+    await t.pumpAndSettle();
+    expect(refresh(), isNull);
+    expect(find.text(hint), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Barcode'), code);
+    await t.pumpAndSettle();
+    expect(refresh(), isNotNull, reason: 'wieder der gespeicherte');
+
+    await t.enterText(find.widgetWithText(TextField, 'Barcode'), other);
+    await t.pumpAndSettle();
+    await tap(t, find.text('Speichern'));
+    await tap(t, find.text('Tee'));
+    await tap(t, find.text('Daten aktualisieren'));
+    expect(find.text('Name: Richtiger Tee'), findsOneWidget);
+  });
+
+  testWidgets('auch ein neu eingetragener Barcode muss erst gespeichert werden', (t) async {
+    backend.addProduct('', 'Tee');
+    await openProduct(t, 'Tee');
+    expect(find.text('Daten aktualisieren'), findsNothing);
+    await t.enterText(find.widgetWithText(TextField, 'Barcode'), code);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Bitte erst speichern'), findsOneWidget);
+  });
+
   testWidgets('Bestand zeigt und findet die Marke', (t) async {
     backend
       ..addProduct(code, 'Cold Tea', brand: 'Meßmer')

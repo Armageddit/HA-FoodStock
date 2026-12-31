@@ -21,6 +21,9 @@ class PluginCameraDriver implements CameraDriver {
   Future<bool> requestPermission() async => (await Permission.camera.request()).isGranted;
 
   @override
+  Future<bool> hasPermission() => Permission.camera.isGranted;
+
+  @override
   Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError}) async {
     final cameras = await availableCameras();
     if (cameras.isEmpty) throw CameraException('noCamera', 'Keine Kamera gefunden');

@@ -126,21 +126,27 @@ void main() {
       }
 
       // Schwenk über ein Datum: Teile davon dürfen nie als anderes Datum gelten.
-      for (final (text, size) in [
-        ('04.02.2027', 40.0), ('14.02.2027', 40.0), ('14.02.2027', 24.0), ('14.02.2027', 64.0), ('04. 02. 2027', 40.0), //
+      // Der Winkel dreht die Packung, geschoben wird immer in Schriftrichtung.
+      for (final (text, size, angle) in [
+        ('04.02.2027', 40.0, 0.0), ('14.02.2027', 40.0, 0.0), ('14.02.2027', 24.0, 0.0), ('14.02.2027', 64.0, 0.0), //
+        ('04. 02. 2027', 40.0, 0.0), //
+        ('14.02.2027', 40.0, 180.0), ('14.02.2027', 24.0, 90.0), ('14.02.2027', 24.0, 270.0), ('14.02.2027', 40.0, 90.0), //
       ]) {
         final wanted = DateTime(2027, 2, text.startsWith('1') ? 14 : 4);
         final seen = <String, int>{};
         for (var shift = -460.0; shift <= 460; shift += 20) {
-          final raw = await kit.text((await textFrame(text, PrintStyle(size: size), shift)).crop(area));
+          final raw = await kit.text((await textFrame(text, PrintStyle(size: size, angle: angle), shift)).crop(area));
           final reading = parseBestBefore(raw);
           final key = reading == null ? 'nichts' : '${reading.date.day}.${reading.date.month}.${reading.monthOnly ? ' (nur Monat)' : ''}';
           seen[key] = (seen[key] ?? 0) + 1;
-          if (reading != null && reading.date != wanted) _log('Schwenk $text bei $shift: "$raw" ergibt $key');
+          if (reading != null && reading.date != wanted) _log('Schwenk $text, $angle Grad, bei $shift: "$raw" ergibt $key');
           if (reading != null && !reading.monthOnly) expect(reading.date, wanted, reason: '"$raw" bei $shift');
         }
-        _log('Schwenk über $text in Größe ${size.round()}: $seen');
-        expect(seen['${wanted.day}.2.'] ?? 0, greaterThan(5), reason: 'in der Mitte muss $text lesbar bleiben');
+        _log('Schwenk über $text in Größe ${size.round()}, ${angle.round()} Grad: $seen');
+        // Gedreht darf die Erkennung aufgeben, aber nie etwas Falsches liefern.
+        if (angle == 0) {
+          expect(seen['${wanted.day}.2.'] ?? 0, greaterThan(5), reason: 'in der Mitte muss $text lesbar bleiben');
+        }
         // „Nur Monat“ in einem einzelnen Bild fängt die Wartezeit von DateVote ab.
         expect(seen.entries.where((e) => e.key.contains('nur')).fold(0, (n, e) => n + e.value), lessThanOrEqualTo(2));
       }

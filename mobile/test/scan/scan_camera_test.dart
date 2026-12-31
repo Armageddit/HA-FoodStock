@@ -87,6 +87,32 @@ void main() {
     expect(camera.status, CameraStatus.denied);
   });
 
+  testWidgets('nach einer Ablehnung wird nur noch nachgesehen, bis die Berechtigung da ist', (t) async {
+    hw.denied = true;
+    camera.start();
+    await pass(t, const Duration(seconds: 1));
+    final seen = <CameraStatus>[];
+    camera.addListener(() => seen.add(camera.status));
+    for (var i = 0; i < 3; i++) {
+      camera.stop();
+      camera.start();
+      await pass(t, const Duration(seconds: 1));
+    }
+    expect(hw.requests, 1);
+    expect(camera.status, CameraStatus.denied);
+    expect(seen, isEmpty, reason: 'der Hinweis bleibt ohne Flackern stehen');
+
+    hw.denied = false; // in den Android-Einstellungen erlaubt
+    camera.stop();
+    camera.start();
+    await pass(t, const Duration(seconds: 1), frames: true);
+    expect(camera.status, CameraStatus.running);
+    expect(hw.requests, 1);
+    camera.stop();
+    await pass(t, const Duration(seconds: 1));
+    expect(camera.status, CameraStatus.off);
+  });
+
   testWidgets('langes Zögern bei der Berechtigung ist kein Kamerafehler', (t) async {
     hw.permissionDelay = const Duration(seconds: 20);
     camera.start();
