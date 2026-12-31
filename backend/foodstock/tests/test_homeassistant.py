@@ -47,13 +47,14 @@ class FakeHomeAssistant(httpx.BaseTransport):
         self.services = {PERSISTENT, PHONE}
         self.failure: int | Exception | None = None  # HTTP status or connection problem for all requests
         self.service_failure: int | Exception | None = None  # the same, only for services
+        self.refused: dict[str, int | Exception] = {}  # the same, only for single sensors
         self.changed = Condition()
 
     def handle_request(self, request):
         self.requests += 1
         prefix, path = str(request.url)[:len(homeassistant.API_URL)], str(request.url)[len(homeassistant.API_URL) + 1:]
         kind, _, name = path.partition("/")
-        failure = self.failure or (self.service_failure if kind == "services" else None)
+        failure = self.failure or (self.service_failure if kind == "services" else self.refused.get(name))
         if isinstance(failure, Exception): raise failure
         if failure: return httpx.Response(failure)
         if prefix != homeassistant.API_URL or request.method != "POST": return httpx.Response(404)
@@ -298,6 +299,31 @@ class Failures(HomeAssistantTest):
             for _ in range(50): connection.update()
         self.assertEqual([record.levelname for record in logs.records], ["WARNING", "INFO"])
         self.assertEqual(len(self.ha.states), 4)
+
+    def test_a_refused_sensor_stops_neither_the_others_nor_the_message(self):
+        self.stock("Joghurt", days=-1); self.clock.value = datetime(2027, 1, 5, 8, 0)
+        for number, failure in enumerate((400, 413, 500, httpx.ReadTimeout("slow"))):
+            with self.subTest(failure=failure):
+                self.ha.states.clear(); self.ha.calls.clear(); self.ha.refused = {"sensor.foodstock_abgelaufen": failure, "sensor.foodstock_bestand": failure}
+                self.clock.value += timedelta(days=1); connection = self.connect()
+                with self.assertLogs("uvicorn.error", "INFO") as logs:
+                    for _ in range(3): connection.update()
+                    self.ha.refused = {}; connection.update()
+                self.assertEqual([record.levelname for record in logs.records if "Tagesmeldung" not in record.getMessage()], ["WARNING", "INFO"])
+                self.assertEqual((len(self.ha.states), [name for name, _ in self.ha.calls]), (4, [PERSISTENT]))
+                if number == 0: self.assertIn("sensor.foodstock_abgelaufen: Anfrage abgelehnt (HTTP 400); sensor.foodstock_bestand: Anfrage abgelehnt (HTTP 400)", "".join(logs.output))
+
+    def test_a_failing_sensor_query_does_not_stop_the_message(self):
+        self.stock("Joghurt", days=-1); self.clock.value = datetime(2027, 1, 5, 8, 0); connection = self.connect()
+        with patch.object(connection, "sensors", side_effect=RuntimeError("database")), self.assertLogs("uvicorn.error", "WARNING"): connection.update()
+        self.assertEqual([name for name, _ in self.ha.calls], [PERSISTENT])
+
+    def test_without_a_connection_nothing_else_is_tried(self):
+        self.stock("Joghurt", days=-1); self.clock.value = datetime(2027, 1, 5, 8, 0); connection = self.connect()
+        for failure in (httpx.ConnectError("offline"), httpx.ConnectTimeout("offline"), 401, 502):
+            self.ha.failure, self.ha.requests = failure, 0
+            connection.update()
+            self.assertEqual(self.ha.requests, 1, failure)
 
     def test_token_never_reaches_the_log(self):
         self.stock("Joghurt", days=-1); self.clock.value = datetime(2027, 1, 5, 8, 0)

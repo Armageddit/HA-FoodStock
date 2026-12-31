@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 from threading import Event, Thread
 
@@ -109,6 +110,11 @@ def describe(error: Exception) -> str:
     return f"unerwarteter Fehler ({type(error).__name__})"
 
 
+def no_connection(error: Exception) -> bool:
+    """Tell whether a request certainly had no effect, and others will not have one either. After a timeout nobody knows."""
+    return isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)) or (isinstance(error, httpx.HTTPStatusError) and error.response.status_code in NOT_DELIVERED)
+
+
 class HomeAssistant:
     def __init__(self, sessions: sessionmaker, data_dir: Path, token: str, settings: Settings,
                  now: Callable[[], datetime] = datetime.now, transport: httpx.BaseTransport | None = None):
@@ -138,10 +144,19 @@ class HomeAssistant:
                 self._wake.clear()
 
     def update(self):
-        """Bring Home Assistant up to date. Logs a problem once, not every minute."""
-        try:
-            self.send_sensors(); self.send_daily_message(); problem = None
-        except Exception as error: problem = describe(error)
+        """Bring Home Assistant up to date. Logs a problem once, not every minute.
+
+        One refused sensor stops neither the other ones nor the message.
+        """
+        problems = []
+        try: steps = [(f"{name}: ", partial(self._post, f"/states/{name}", state)) for name, state in self.sensors().items()]
+        except Exception as error: steps = []; problems.append(describe(error))
+        for name, step in (*steps, ("", self.send_daily_message)):
+            try: step()
+            except Exception as error:
+                if no_connection(error): problems = [describe(error)]; break
+                problems.append(name + describe(error))
+        problem = "; ".join(problems) or None
         if problem == self._problem: return
         self._problem = problem
         if problem: log.warning("Home Assistant: %s", problem)
@@ -157,18 +172,18 @@ class HomeAssistant:
         entries = [product_entry(*row, today) for row in rows]
         return [e for e in entries if e["tage"] < 0], [e for e in entries if e["tage"] >= 0]
 
-    def send_sensors(self):
+    def sensors(self) -> dict[str, dict]:
         expired, soon = self.expiring()
         with self.sessions() as db:
             shopping = db.execute(select(Product.name, Product.manufacturer, Product.unit, ShoppingListItem.quantity).join_from(ShoppingListItem, Product).where(ShoppingListItem.status.in_((ShoppingStatus.NEEDED, ShoppingStatus.ON_LIST))).order_by(Product.name)).all()
             stock = db.execute(select(Product.name, Product.manufacturer, Product.unit, func.sum(Inventory.quantity)).join_from(Inventory, Product).where(Inventory.status == InventoryStatus.ACTIVE).group_by(Product.id, Product.name, Product.manufacturer, Product.unit).order_by(Product.name)).all()
         shopping, stock = [product_entry(*row) for row in shopping], [product_entry(*row) for row in stock]
-        for name, state in {
-            "abgelaufen": sensor("Abgelaufen", "mdi:food-off", len(expired), expired),
-            "bald_ablaufend": sensor("Bald ablaufend", "mdi:clock-alert-outline", len(soon), soon),
-            "einkaufsliste": sensor("Einkaufsliste", "mdi:cart-outline", len(shopping), shopping),
-            "bestand": sensor("Bestand", "mdi:fridge-outline", sum(e["menge"] for e in stock), stock),
-        }.items(): self._post(f"/states/sensor.foodstock_{name}", state)
+        return {
+            "sensor.foodstock_abgelaufen": sensor("Abgelaufen", "mdi:food-off", len(expired), expired),
+            "sensor.foodstock_bald_ablaufend": sensor("Bald ablaufend", "mdi:clock-alert-outline", len(soon), soon),
+            "sensor.foodstock_einkaufsliste": sensor("Einkaufsliste", "mdi:cart-outline", len(shopping), shopping),
+            "sensor.foodstock_bestand": sensor("Bestand", "mdi:fridge-outline", sum(e["menge"] for e in stock), stock),
+        }
 
     # Daily message
 
@@ -183,9 +198,7 @@ class HomeAssistant:
         if not expired and not soon: return
         try: self._send_message(expired, soon)
         except httpx.HTTPError as error:
-            # Only a request that certainly had no effect is repeated. After a timeout nobody knows.
-            if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)) or (isinstance(error, httpx.HTTPStatusError) and error.response.status_code in NOT_DELIVERED):
-                self._note_last_message(previous)
+            if no_connection(error): self._note_last_message(previous)  # Tried again in a minute.
             else: log.warning("Home Assistant: Tagesmeldung nicht bestätigt, sie wird heute nicht wiederholt")
             raise
 
