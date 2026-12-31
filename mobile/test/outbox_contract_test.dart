@@ -66,6 +66,15 @@ void main() {
     final stock = await InventoryService().getInventoryForProduct(product.id);
     expect(stock.map((e) => (e.quantity, e.expirationDate)), [(1, soon), (1, late)]);
 
+    // Auf ein entferntes Produkt wird erst nach dem Zurückholen eingelagert, auslagern geht immer.
+    await ProductService().remove(product.id);
+    await expectLater(Outbox().book(booking(add: id())),
+        throwsA(isA<FoodStockApiException>().having((e) => e.message, 'Meldung', contains('wurde entfernt'))));
+    expect(await Outbox().book(booking(take: id())), BookingResult.sent);
+    await ProductService().restore(product.id, product.name);
+    expect(await Outbox().book(booking(add: id())), BookingResult.sent);
+    expect((await ProductService().getProduct(product.id)).stock, 2);
+
     // Ablehnung durch das echte Backend: Produktnummer gibt es nicht.
     wire.offline = true;
     final wrong = PendingBooking(

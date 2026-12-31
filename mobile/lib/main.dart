@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -128,18 +130,30 @@ class MainNavigation extends StatefulWidget {
 }
 
 class _MainNavigationState extends State<MainNavigation> {
+  static const _retryEvery = Duration(minutes: 1);
+
+  final _outbox = Outbox();
+  final _api = FoodStockApiClient();
   int _index = 0;
+  Timer? _retry;
+  bool _visible = true, _loadingUser = false;
   late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _sync);
+    _lifecycle = AppLifecycleListener(
+        onShow: () => _setVisible(true), onHide: () => _setVisible(false), onResume: _sync);
+    _outbox.addListener(_updateRetry);
+    _api.successes.addListener(_loadUser);
     _sync();
   }
 
   @override
   void dispose() {
+    _retry?.cancel();
+    _api.successes.removeListener(_loadUser);
+    _outbox.removeListener(_updateRetry);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -147,8 +161,36 @@ class _MainNavigationState extends State<MainNavigation> {
   /// Beim Start und bei jeder Rückkehr: senden, was wartet, und den Stand für
   /// die Zeit ohne Verbindung auffrischen.
   Future<void> _sync() async {
-    await Outbox().flush();
+    await _outbox.flush();
     await OfflineCache.refresh();
+  }
+
+  void _setVisible(bool visible) {
+    _visible = visible;
+    _updateRetry();
+  }
+
+  /// Ein Timer läuft nur, solange die App zu sehen ist und etwas wartet.
+  void _updateRetry() {
+    if (_visible && _outbox.canSend) {
+      _retry ??= Timer.periodic(_retryEvery, (_) => _outbox.flush());
+    } else {
+      _retry?.cancel();
+      _retry = null;
+    }
+  }
+
+  /// Nach einem Start ohne Verbindung ist die Rolle offen. Der Server ist
+  /// wieder da, sobald irgendeine Anfrage gelingt.
+  Future<void> _loadUser() async {
+    if (_loadingUser || AuthService.user.value != null) return;
+    _loadingUser = true;
+    try {
+      await AuthService().loadUser();
+    } catch (e) {
+      debugPrint('Rolle nicht geladen: $e'); // Die nächste gelungene Anfrage versucht es wieder.
+    }
+    _loadingUser = false;
   }
 
   static const _tabs = [

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/brand.dart';
 import '../models/product.dart';
+import '../services/outbox.dart';
 import '../services/product_service.dart';
 import 'inventory_list.dart' show SearchField;
 import 'product_page.dart';
@@ -60,6 +61,7 @@ class _ProductListPageState extends State<ProductListPage> {
               key: ValueKey(_version),
               active: widget.active,
               load: ProductService().getProducts,
+              reloadOn: Outbox().sent,
               builder: (context, all, reload) {
                 final products = all
                     .where((p) => '${p.name} ${p.manufacturer ?? ''} ${p.barcode ?? ''}'.toLowerCase().contains(_search))

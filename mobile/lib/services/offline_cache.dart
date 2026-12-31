@@ -14,7 +14,10 @@ import 'foodstock_api_client.dart';
 /// Zuletzt geladene Produkte, Lagerorte und Bestände, für die Zeit ohne
 /// Verbindung. Gespeichert ist nur der Stand des eingestellten Servers.
 abstract final class OfflineCache {
-  static const products = '/products', inventory = '/inventory', locations = '/storage-locations';
+  static const inventory = '/inventory', locations = '/storage-locations';
+
+  /// Mit den entfernten, von denen noch etwas eingelagert sein kann.
+  static const products = '/products?include_inactive=true';
 
   /// Lädt eine Liste vom Server und merkt sie sich.
   static Future<List<dynamic>> fetch(String path) async {
@@ -51,11 +54,12 @@ abstract final class OfflineCache {
     return (product, [...?stock?.$1.where((e) => e.productId == product.id)], stock?.$2 ?? known!.$2);
   }
 
-  /// Ein Produkt, das der Server gerade angelegt oder gefunden hat.
+  /// Ein Produkt, wie der Server es gerade genannt hat: neu oder zurückgeholt.
   static Future<void> remember(ProductSuggestion product) async {
     final known = await _read(products);
-    if (known == null || known.$1.any((p) => (p as Map)['id'] == product.id)) return;
-    await _write(products, ApiConfig.baseUrl, known.$2, [...known.$1, product.toJson()]);
+    if (known == null || known.$1.any((p) => p['id'] == product.id && p['active'] == product.active)) return;
+    final others = known.$1.where((p) => p['id'] != product.id);
+    await _write(products, ApiConfig.baseUrl, known.$2, [...others, product.toJson()]);
   }
 
   /// Rechnet eine bestätigte Buchung in den gemerkten Bestand ein.

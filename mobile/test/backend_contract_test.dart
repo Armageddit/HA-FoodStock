@@ -152,7 +152,7 @@ void main() {
     await products.remove(product.id);
     expect(await listed(), (false, true));
     expect((await products.getProduct(product.id)).active, isFalse);
-    await products.restore(product);
+    await products.restore(product.id, product.name);
     final restored = await products.getProduct(product.id);
     expect((restored.active, restored.manufacturer, restored.barcode, restored.stock), (true, 'Hof', barcode, 4));
 
@@ -177,7 +177,7 @@ void main() {
       users.getUsers,
       TransactionService().getTransactions,
       () => products.remove(product.id),
-      () => products.restore(product),
+      () => products.restore(product.id, product.name),
       () => products.correctStock(product.id, delta: 1, reason: 'Versuch', operationId: id()),
       () => users.setAdmin(child.id, true),
     ]) {

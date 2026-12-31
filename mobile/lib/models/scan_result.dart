@@ -40,6 +40,9 @@ class ProductSuggestion {
   final int? defaultStorageLocationId;
   final int stock;
 
+  /// false, wenn das Produkt aus der Produktliste entfernt wurde.
+  final bool active;
+
   ProductSuggestion({
     this.id,
     this.barcode,
@@ -49,6 +52,7 @@ class ProductSuggestion {
     this.remoteImageUrl,
     this.defaultStorageLocationId,
     this.stock = 0,
+    this.active = true,
   });
 
   factory ProductSuggestion.fromJson(Map<String, dynamic> json) => ProductSuggestion(
@@ -60,6 +64,7 @@ class ProductSuggestion {
     remoteImageUrl: json['remote_image_url'] as String?,
     defaultStorageLocationId: json['default_storage_location_id'] as int?,
     stock: json['stock'] as int? ?? 0,
+    active: json['active'] as bool? ?? true,
   );
 
   Map<String, dynamic> toJson() => {
@@ -71,5 +76,6 @@ class ProductSuggestion {
     'remote_image_url': remoteImageUrl,
     'default_storage_location_id': defaultStorageLocationId,
     'stock': stock,
+    'active': active,
   };
 }

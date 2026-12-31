@@ -13,14 +13,11 @@ typedef PublicProductData = ({String? name, String? manufacturer, String? catego
 class ProductService {
   final FoodStockApiClient _api = FoodStockApiClient();
 
-  Future<List<Product>> getProducts() async {
-    final list = await OfflineCache.fetch(OfflineCache.products);
-    return list.map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
-  }
+  Future<List<Product>> getProducts() async => (await getAllProducts()).where((p) => p.active).toList();
 
   /// Auch entfernte Produkte, erkennbar an [Product.active].
   Future<List<Product>> getAllProducts() async {
-    final list = await _api.getJson('/products?include_inactive=true') as List<dynamic>;
+    final list = await OfflineCache.fetch(OfflineCache.products);
     return list.map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -32,8 +29,8 @@ class ProductService {
   Future<void> remove(int id) => AuthService().asAdmin(() => _api.deleteJson('/products/$id'));
 
   /// Nur für Administratoren. Den Namen verlangt das Backend bei jeder Änderung.
-  Future<void> restore(Product p) =>
-      AuthService().asAdmin(() => _api.patchJson('/products/${p.id}', {'name': p.name, 'active': true}));
+  Future<void> restore(int id, String name) =>
+      AuthService().asAdmin(() => _api.patchJson('/products/$id', {'name': name, 'active': true}));
 
   /// Nur für Administratoren. Ändert den Bestand um [delta] und gibt den neuen
   /// Bestand zurück. Mit derselben [operationId] bucht das Backend nur einmal.

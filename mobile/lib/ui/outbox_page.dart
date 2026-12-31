@@ -63,7 +63,6 @@ class _OutboxPageState extends State<OutboxPage> {
             builder: (context, _) {
               final waiting = _outbox.waiting, elsewhere = _outbox.elsewhere;
               final busy = _outbox.current != null;
-              final sendable = waiting.any((b) => !b.rejected && !_outbox.isBlocked(b));
               if (waiting.isEmpty && elsewhere.isEmpty) return const EmptyHint('Alles gesendet, nichts wartet mehr.');
               return Column(
                 children: [
@@ -87,7 +86,7 @@ class _OutboxPageState extends State<OutboxPage> {
                       ],
                     ),
                   ),
-                  if (sendable)
+                  if (_outbox.canSend)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                       child: FilledButton.icon(
@@ -136,7 +135,7 @@ class _OutboxPageState extends State<OutboxPage> {
           if (note != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: b.error != null ? MessageBox(note) : OfflineNote(note, icon: Icons.hourglass_empty),
+              child: b.error != null ? MessageBox(note) : NoteBox(note, icon: Icons.hourglass_empty),
             ),
           if (b.rejected)
             Padding(

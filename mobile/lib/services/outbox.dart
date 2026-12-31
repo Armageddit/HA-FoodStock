@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/pending_booking.dart';
 import '../models/scan_result.dart';
 import 'api_config.dart';
+import 'auth_service.dart';
 import 'foodstock_api_client.dart';
 import 'inventory_service.dart';
 import 'offline_cache.dart';
@@ -27,12 +28,15 @@ class Outbox extends ChangeNotifier {
   static Outbox _instance = Outbox._();
   factory Outbox() => _instance;
   Outbox._() {
-    _api.onSuccess = flush;
+    _api.successes.addListener(flush);
   }
 
   /// Wie ein Neustart der App: Im Speicher bleibt nichts.
   @visibleForTesting
-  static void restart() => _instance = Outbox._();
+  static void restart() {
+    _instance._api.successes.removeListener(_instance.flush);
+    _instance = Outbox._();
+  }
 
   final _api = FoodStockApiClient();
   final _products = ProductService();
@@ -64,6 +68,17 @@ class Outbox extends ChangeNotifier {
   /// Was zu einer anderen Serveradresse gehört.
   List<PendingBooking> get elsewhere => [for (final b in _all) if (b.server != ApiConfig.baseUrl) b];
 
+  /// Was für ein Produkt noch nicht beim Server ist, auch Abgelehntes.
+  List<PendingBooking> about(int productId, String? barcode) => [
+        for (final b in _all)
+          if (b.server == ApiConfig.baseUrl &&
+              (b.productId == productId || (barcode != null && b.barcode == barcode)))
+            b,
+      ];
+
+  /// Ob es sich lohnt, das Senden noch einmal zu versuchen.
+  bool get canSend => _sendable().any(waiting.contains);
+
   /// Wartet auf eine abgelehnte Buchung desselben Artikels.
   bool isBlocked(PendingBooking b) => !b.rejected && b.server == ApiConfig.baseUrl && !_sendable().contains(b);
 
@@ -90,6 +105,7 @@ class Outbox extends ChangeNotifier {
     } catch (_) {
       throw const FoodStockApiException(0, 'Die wartenden Buchungen auf dem Handy sind nicht lesbar.');
     }
+    b.user ??= AuthService.user.value?.username;
     _all.add(b);
     final direct = _api.reachable && _sendable().every((o) => o == b || _direct.contains(o)) && !isBlocked(b);
     if (direct) _direct.add(b);
@@ -206,6 +222,7 @@ class Outbox extends ChangeNotifier {
   }
 
   /// Legt ein neues Produkt an. Gibt es den Barcode schon, gilt das vorhandene.
+  /// Auf ein entferntes wird nicht stillschweigend eingelagert.
   Future<int> _findProduct(PendingBooking b) async {
     ProductSuggestion? product;
     if (b.takeId == null) {
@@ -227,6 +244,12 @@ class Outbox extends ChangeNotifier {
     product ??= (await _scan.lookup(b.barcode!)).product;
     final id = product?.id;
     if (id == null) throw const FoodStockApiException(404, 'Das Produkt gibt es auf dem Server nicht.');
+    if (b.takeId == null && !product!.active) {
+      throw const FoodStockApiException(
+          409,
+          'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Produkte“ im Menü '
+          '„Entfernte Produkte“ zurückholen, danach geht das Einlagern.');
+    }
     for (final other in _all) {
       if (other.server == b.server && other.barcode == b.barcode) other.productId ??= id;
     }

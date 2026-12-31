@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
@@ -33,8 +34,8 @@ class FoodStockApiClient {
   /// Wird aufgerufen, wenn der Server eine laufende Anmeldung ablehnt.
   void Function()? onUnauthorized;
 
-  /// Wird nach jeder erfolgreichen Anfrage aufgerufen.
-  void Function()? onSuccess;
+  /// Zählt erfolgreiche Anfragen. Wer auf den Server wartet, hört hier zu.
+  final successes = ValueNotifier(0);
 
   /// Ob der eingestellte Server zuletzt geantwortet hat.
   bool reachable = true;
@@ -58,7 +59,7 @@ class FoodStockApiClient {
     final response = await send(method, path, json: body);
     if (response.statusCode == 401 && hasToken) onUnauthorized?.call();
     final data = _decode(response);
-    onSuccess?.call();
+    successes.value++;
     return data;
   }
 

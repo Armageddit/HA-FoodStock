@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
+import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
@@ -494,6 +495,102 @@ void main() {
     expect(find.text('Milch'), findsOneWidget);
     expect(backend.products, hasLength(1));
     await close(t);
+  });
+
+  group('entferntes Produkt', () {
+    setUp(() {
+      backend
+        ..addProduct(milk, 'Milch', location: 1, brand: 'Hof')['active'] = false
+        ..stockUp(1, 2, '2031-05-01', location: 1);
+      addTearDown(() => AuthService.user.value = null);
+    });
+
+    Future<void> scan(WidgetTester t) async {
+      ocr
+        ..nextBarcode = milk
+        ..nextText = 'MHD 12.05.2031';
+      await run(t);
+      ocr.nextBarcode = null;
+    }
+
+    bool canStore(WidgetTester t) =>
+        t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Einlagern')).onPressed != null;
+
+    testWidgets('Administrator holt es beim Einlagern zurück', (t) async {
+      await AuthService().loadUser();
+      await OfflineCache.refresh();
+      await open(t);
+      ocr
+        ..nextBarcode = milk
+        ..nextText = '';
+      await run(t);
+      ocr.nextBarcode = null;
+      expect(find.textContaining('„Hof Milch“ wurde aus der Produktliste entfernt'), findsOneWidget,
+          reason: 'fällt schon vor der Aufnahme des MHD auf');
+      ocr.nextText = 'MHD 12.05.2031';
+      await run(t);
+      await tap(t, 'Übernehmen');
+      expect(find.text('Entfernt, aktuell 2 im Bestand'), findsOneWidget);
+      expect(find.text('Es fehlt noch: Zurückholen des Produkts'), findsOneWidget);
+      expect(canStore(t), isFalse);
+
+      backend.failFor = '/products/1';
+      await tap(t, 'Zurückholen');
+      expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+      expect(canStore(t), isFalse);
+      await tap(t, 'Zurückholen');
+      expect(bodyOf(backend.sent('PATCH', '/products/1').last), {'name': 'Milch', 'active': true});
+      expect(find.text('Hof Milch ist wieder da'), findsOneWidget);
+      expect(find.textContaining('entfernt'), findsNothing);
+      expect(find.text('MHD 12.05.2031'), findsOneWidget, reason: 'Eingaben bleiben');
+      await tap(t, 'Einlagern');
+      expect(backend.inventory.last, containsPair('expiration_date', '2031-05-12'));
+
+      // Auch ohne Verbindung gilt es jetzt wieder als vorhanden.
+      backend.offline = true;
+      await scan(t);
+      expect(find.textContaining('entfernt'), findsNothing);
+      await close(t);
+    });
+
+    testWidgets('andere Benutzer sehen, warum Einlagern nicht geht', (t) async {
+      backend.admin = false;
+      await AuthService().loadUser();
+      await open(t);
+      await scan(t);
+      await tap(t, 'Übernehmen');
+      expect(find.textContaining('wenn ein Administrator es zurückholt'), findsOneWidget);
+      expect(find.text('Zurückholen'), findsNothing);
+      expect(canStore(t), isFalse);
+      // Inzwischen hat es ein Administrator zurückgeholt.
+      backend.products.first['active'] = true;
+      for (final s in [
+        AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed, //
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await run(t);
+      expect(find.textContaining('entfernt'), findsNothing);
+      expect(canStore(t), isTrue);
+      await close(t);
+    });
+
+    for (final offline in [false, true]) {
+      testWidgets('Restbestand auslagern ${offline ? 'ohne' : 'mit'} Verbindung', (t) async {
+        await OfflineCache.refresh();
+        backend.offline = offline;
+        await open(t);
+        await tap(t, 'Auslagern');
+        await scan(t);
+        expect(find.textContaining('Was noch da ist, kannst du auslagern.'), findsOneWidget);
+        expect(find.text('2 Stück im Bestand'), findsOneWidget);
+        await tap(t, 'Auslagern');
+        backend.offline = false;
+        await Outbox().flush();
+        expect(backend.inventory.single['quantity'], 1);
+        await close(t);
+      });
+    }
   });
 
   group('Auslagern', () {

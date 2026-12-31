@@ -4,13 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/core/app_theme.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/models/transaction.dart';
+import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/ui/history_page.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/settings_page.dart';
 import 'package:foodstockmobile/ui/users_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'fake_backend.dart';
 
@@ -161,6 +165,76 @@ void main() {
       await tap(t, find.text('Korrigieren'));
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+    });
+
+    group('mit wartenden Buchungen', () {
+      Future<void> bookOffline({bool take = false}) async {
+        final id = const Uuid().v4();
+        backend.offline = true;
+        await Outbox().book(PendingBooking(
+            server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: take ? null : id, takeId: take ? id : null, //
+            productId: 1, barcode: code, name: 'Butter', quantity: 2));
+        await Outbox().flush();
+      }
+
+      testWidgets('gehen sie zuerst raus, dann zählt der neue Bestand', (t) async {
+        await openProduct(t, 'Hof Butter');
+        await bookOffline();
+        backend.offline = false;
+        await tap(t, find.text('Korrigieren'));
+        await tap(t, inDialog(find.byTooltip('Weniger')));
+        expect(find.text('Von 7 auf 6 Stück, also 1 weniger.'), findsOneWidget);
+        await tap(t, find.text('Nachgezählt'));
+        await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+        expect(find.text('Aktuell 6 Stück im Bestand'), findsOneWidget);
+      });
+
+      testWidgets('ohne Verbindung ist Korrigieren und Entfernen gesperrt', (t) async {
+        await openProduct(t, 'Hof Butter');
+        await bookOffline();
+        for (final button in [find.text('Korrigieren'), find.byTooltip('Produkt entfernen')]) {
+          await tap(t, button);
+          expect(find.byType(AlertDialog), findsNothing);
+          expect(find.textContaining('1 Buchung für dieses Produkt ist noch nicht beim Server.'), findsOneWidget);
+          expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+        }
+      });
+
+      testWidgets('eine abgelehnte sperrt, bis sie geklärt ist, aber nur ihr Produkt', (t) async {
+        backend.addProduct('96385074', 'Reis');
+        await openProduct(t, 'Hof Butter');
+        await bookOffline(take: true);
+        backend
+          ..offline = false
+          ..answers['/products/1/consume'] = (422, {'detail': 'Menge ungültig'});
+        await tap(t, find.text('Korrigieren'));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.textContaining('Menge ungültig'), findsOneWidget);
+        expect(find.textContaining('Tippe auf der Startseite auf die wartenden Buchungen'), findsOneWidget);
+
+        await tap(t, find.byType(BackButton));
+        await tap(t, find.text('Reis'));
+        await tap(t, find.text('Korrigieren'));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await tap(t, find.text('Abbrechen'));
+        await tap(t, find.byType(BackButton));
+
+        await Outbox().discard(Outbox().waiting.single);
+        backend.answers.clear();
+        await tap(t, find.text('Hof Butter'));
+        await tap(t, find.text('Korrigieren'));
+        expect(find.byType(AlertDialog), findsOneWidget);
+      });
+
+      testWidgets('zählt auch, was nur über den Barcode dazugehört', (t) async {
+        await openProduct(t, 'Hof Butter');
+        backend.offline = true;
+        await Outbox().book(PendingBooking(
+            server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: const Uuid().v4(), barcode: code, //
+            name: 'Irgendwas', quantity: 1));
+        await tap(t, find.text('Korrigieren'));
+        expect(find.textContaining('1 Buchung für dieses Produkt'), findsOneWidget);
+      });
     });
 
     testWidgets('verlorene Adminrechte: klare Meldung, danach ist der Knopf weg', (t) async {

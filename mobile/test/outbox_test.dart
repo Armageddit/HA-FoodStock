@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
+import 'package:foodstockmobile/models/scan_result.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
@@ -294,6 +295,31 @@ void main() {
       expect(stock(3), 2);
     });
 
+    test('ist es entfernt, wird darauf nicht stillschweigend eingelagert', () async {
+      final b = add(tea, name: 'Tee', quantity: 2);
+      await bookOffline([b, take(tea)]);
+      backend.addProduct(tea, 'Cold Tea')['active'] = false;
+      await Outbox().flush();
+      expect(b.rejected, isTrue);
+      expect(b.error, contains('Dieses Produkt wurde entfernt.'));
+      expect(stock(3), 0);
+      // Zurückgeholt gehen beide Buchungen raus.
+      backend.products.last['active'] = true;
+      await Outbox().retry(b);
+      expect(Outbox().waiting, isEmpty);
+      expect(stock(3), 1);
+    });
+
+    test('Restbestand eines entfernten Produkts lässt sich auslagern', () async {
+      backend
+        ..addProduct(tea, 'Cold Tea')['active'] = false
+        ..stockUp(3, 2, '2031-05-01');
+      await bookOffline([take(tea)]);
+      await Outbox().flush();
+      expect(Outbox().waiting, isEmpty);
+      expect(stock(3), 1);
+    });
+
     test('Auslagern legt nie ein Produkt an', () async {
       final b = take(tea);
       await bookOffline([b]);
@@ -449,6 +475,16 @@ void main() {
       expect(fresh.map((e) => (e.quantity, e.expirationDate)), entries.map((e) => (e.quantity, e.expirationDate)));
       expect((known!.$1.id, known.$2.single.quantity), (3, 4));
       expect(await OfflineCache.find('12345678'), isNull);
+    });
+
+    test('kennt auch entfernte Produkte und merkt sich, wenn sie zurück sind', () async {
+      backend.products.first['active'] = false;
+      expect((await ProductService().getProducts()).map((p) => p.name), ['Reis']);
+      final removed = (await OfflineCache.find(milk))!.$1;
+      expect(removed.active, isFalse);
+      await OfflineCache.remember(ProductSuggestion.fromJson({...removed.toJson(), 'active': true}));
+      expect((await OfflineCache.find(milk))!.$1.active, isTrue);
+      expect((await OfflineCache.find(rice))!.$1.active, isTrue);
     });
 
     test('gilt nur für den Server, von dem er stammt', () async {

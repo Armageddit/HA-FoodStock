@@ -4,7 +4,10 @@ import '../core/app_version.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/outbox.dart';
+import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart';
+import 'widgets/waiting_bookings.dart' show countBookings;
 
 /// Anmeldung. Ist noch ein Token gespeichert, der Server aber nicht erreichbar,
 /// bietet die Seite stattdessen „Wiederverbinden“ an.
@@ -58,10 +61,31 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _login() => _run(() async {
-        await widget.auth.login(_user.text.trim(), _password.text);
+        final name = _user.text.trim();
+        if (!await _mayBookAs(name)) return;
+        await widget.auth.login(name, _password.text);
         _password.clear();
         widget.onEnter();
       });
+
+  /// Wartendes geht gleich nach der Anmeldung raus, und der Server bucht es
+  /// unter dem neuen Namen. Deshalb vorher fragen.
+  Future<bool> _mayBookAs(String name) async {
+    final outbox = Outbox();
+    await outbox.load();
+    final foreign = outbox.waiting.where((b) => b.user != name).toList();
+    if (foreign.isEmpty) return true;
+    if (!mounted) return false;
+    final one = foreign.length == 1;
+    final names = {for (final b in foreign) b.user ?? 'unbekannt'}.join(', ');
+    return confirm(
+      context,
+      '${countBookings(foreign.length)} ${one ? 'wartet' : 'warten'} noch',
+      'Gebucht von: $names. Nach der Anmeldung ${one ? 'wird sie' : 'werden sie'} unter dem Namen „$name“ gesendet.'
+          '\n\nSoll das nicht so sein, melde dich zuerst mit dem richtigen Namen an.',
+      'Trotzdem anmelden',
+    );
+  }
 
   Future<void> _tryReconnect() => _run(() async {
         final session = await widget.auth.checkSession();

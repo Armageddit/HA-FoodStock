@@ -17,7 +17,7 @@ class RemovedProductsPage extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     String message;
     try {
-      await ProductService().restore(p);
+      await ProductService().restore(p.id, p.name);
       message = '${brandedName(p.name, p.manufacturer)} ist wieder da';
       await reload();
     } on FoodStockApiException catch (e) {

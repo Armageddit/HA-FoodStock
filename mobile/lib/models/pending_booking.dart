@@ -22,6 +22,9 @@ class PendingBooking {
   final int? locationId;
   final String? locationName; // für die Anzeige
 
+  /// Wer gebucht hat, null wenn die App ohne Verbindung gestartet wurde.
+  String? user;
+
   /// Die Entnahme ist bestätigt, nur das Zurückbuchen fehlt noch.
   bool taken;
 
@@ -45,6 +48,7 @@ class PendingBooking {
     this.expirationDate,
     this.locationId,
     this.locationName,
+    this.user,
     this.taken = false,
     this.rejected = false,
     this.error,
@@ -77,6 +81,7 @@ class PendingBooking {
     expirationDate: json['expiration_date'] == null ? null : DateTime.parse(json['expiration_date'] as String),
     locationId: json['location_id'] as int?,
     locationName: json['location_name'] as String?,
+    user: json['user'] as String?,
     taken: json['taken'] as bool? ?? false,
     rejected: json['rejected'] as bool? ?? false,
     error: json['error'] as String?,
@@ -96,6 +101,7 @@ class PendingBooking {
     'expiration_date': expirationDate?.toIso8601String(),
     'location_id': locationId,
     'location_name': locationName,
+    'user': user,
     'taken': taken,
     'rejected': rejected,
     'error': error,

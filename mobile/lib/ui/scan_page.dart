@@ -20,8 +20,10 @@ import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
 import '../services/offline_cache.dart';
 import '../services/outbox.dart';
+import '../services/product_service.dart';
 import '../services/scan_service.dart';
 import '../services/storage_location_service.dart';
+import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart';
@@ -73,6 +75,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int _run = 0; // Zählt je Artikel hoch, verspätete Antworten werden verworfen.
 
   ProductSuggestion? _product;
+
+  /// Aus der Produktliste entfernt. Der Server kennt es trotzdem noch.
+  bool get _removed => _lookup == _Lookup.known && !(_product?.active ?? true);
+
   int _stock = 0; // im Bestand, samt wartender Buchungen
   int _quantity = 1;
   DateTime? _date;
@@ -323,6 +329,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (!mounted || run != _run || _busy) return;
       _seen = DateTime.now();
       setState(() => _apply(result.product ?? result.suggestion, entries, known: id != null));
+      if (result.product case final product?) await OfflineCache.remember(product);
       if (_locations == null) await _loadLocations();
     } on FoodStockApiException catch (e) {
       if (!mounted || run != _run || _busy) return;
@@ -392,6 +399,28 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
     final standard = product?.defaultStorageLocationId;
     if (_hasLocation(standard)) _locationId = standard;
+  }
+
+  /// Nur für Administratoren.
+  Future<void> _restore() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      await ProductService().restore(_product!.id!, _product!.name ?? '');
+      _product = ProductSuggestion.fromJson({..._product!.toJson(), 'active': true});
+      _done = '$_title ist wieder da';
+      await OfflineCache.remember(_product!);
+    } on FoodStockApiException catch (e) {
+      error = e.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = error;
+    });
   }
 
   Future<void> _loadLocations() async {
@@ -517,6 +546,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Was vor dem Einlagern noch fehlt, in Worten für den Hinweis am Knopf.
   List<String> get _missing => [
+        if (_removed) 'Zurückholen des Produkts',
         if (_name.text.trim().length < 2) 'Produktname',
         if (_date == null && !_noDate) 'MHD',
         if (_locations == null)
@@ -649,6 +679,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     ),
                   ),
                   WaitingBookings(note: _queued),
+                  if (_removed) _removedNote(),
                   if (_step == _Step.barcode)
                     SizedBox(
                       height: height * 0.46,
@@ -671,6 +702,31 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       ),
     );
   }
+
+  /// Steht oben, damit es schon auffällt, bevor das MHD aufgenommen ist.
+  Widget _removedNote() => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            NoteBox(
+              '„$_title“ wurde aus der Produktliste entfernt. '
+              '${_mode == _Mode.stockIn ? 'Einlagern geht erst, wenn ein Administrator es zurückholt.' : 'Was noch da ist, kannst du auslagern.'}',
+              icon: Icons.visibility_off_outlined,
+            ),
+            AdminOnly(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: _busy ? null : _restore,
+                  icon: const Icon(Icons.undo),
+                  label: const Text('Zurückholen'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 
   Widget _chooseBarcode() {
     final theme = Theme.of(context);
@@ -845,7 +901,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ),
       ),
       if (_done != null) ...[gap, MessageBox(_done!, ok: true)],
-      if (_asOf != null) ...[gap, OfflineNote.asOf(_asOf!)],
+      if (_asOf != null) ...[gap, NoteBox.asOf(_asOf!)],
       if (_error != null) ...[gap, MessageBox(_error!)],
       if (_lookup == _Lookup.failed)
         Align(
@@ -888,7 +944,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             labelText: 'Produkt',
             counterText: '',
             helperText: switch (_lookup) {
-              _Lookup.known => 'Bekannt, aktuell $_stock im Bestand',
+              _Lookup.known => '${_removed ? 'Entfernt' : 'Bekannt'}, aktuell $_stock im Bestand',
               _Lookup.suggestion => 'Neu. Vorschlag von Open Food Facts, bitte prüfen',
               _Lookup.unknown => 'Neues Produkt, bitte Namen eingeben',
               _ => 'Bitte Marke und Namen eingeben. Kennt der Server den Barcode schon, gilt das vorhandene Produkt.',

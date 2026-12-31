@@ -5,6 +5,7 @@ import 'package:foodstockmobile/core/app_theme.dart';
 import 'package:foodstockmobile/main.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/services/api_config.dart';
+import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/outbox.dart';
@@ -18,6 +19,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     backend = FakeBackend();
+    AuthService.user.value = null;
   });
 
   void saved({String? token, String url = 'http://zuhause:8002'}) => FlutterSecureStorage.setMockInitialValues({
@@ -36,6 +38,28 @@ void main() {
     await t.tap(f);
     await t.pump(const Duration(milliseconds: 100));
     await t.pump(const Duration(milliseconds: 100));
+  }
+
+  const toBackground = [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused];
+  const toForeground = [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed];
+  Future<void> lifecycle(WidgetTester t, List<AppLifecycleState> states) async {
+    states.forEach(t.binding.handleAppLifecycleStateChanged);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 100));
+  }
+
+  /// Bucht ein Stück Reis und lässt den Sendeversuch zu Ende laufen.
+  Future<void> bookRice(String id) async {
+    await Outbox().book(PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id, productId: 1, barcode: '96385074', //
+        name: 'Reis', quantity: 1));
+    await Outbox().flush();
+  }
+
+  Future<void> logIn(WidgetTester t, String name) async {
+    await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), name);
+    await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'geheim');
+    await tap(t, find.text('Anmelden'));
   }
 
   testWidgets('gespeicherte Adresse wird beim Start benutzt', (t) async {
@@ -147,14 +171,7 @@ void main() {
     expect(backend.inventory, isEmpty);
 
     backend.offline = false;
-    for (final s in [
-      AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
-      AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
-    ]) {
-      t.binding.handleAppLifecycleStateChanged(s);
-    }
-    await t.pump(const Duration(milliseconds: 100));
-    await t.pump(const Duration(milliseconds: 100));
+    await lifecycle(t, [...toBackground, ...toForeground]);
     expect(find.text('2 Buchungen warten'), findsNothing);
     expect(backend.inventory, hasLength(2));
     expect(find.text('2'), findsOneWidget, reason: 'Startseite zählt neu');
@@ -183,9 +200,10 @@ void main() {
     expect(find.text('Wartende Buchungen'), findsNothing, reason: 'die Liste verdeckt die Anmeldung nicht');
     expect(backend.inventory, isEmpty);
     backend.meStatus = 200;
-    await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), 'test');
-    await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'geheim');
-    await tap(t, find.text('Anmelden'));
+    await logIn(t, 'test');
+    // Ohne Verbindung gestartet, deshalb ist nicht bekannt, wer gebucht hat.
+    expect(find.textContaining('Gebucht von: unbekannt.'), findsOneWidget);
+    await tap(t, find.text('Trotzdem anmelden'));
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(backend.inventory, hasLength(1));
     expect(find.text('1 Buchung wartet'), findsNothing);
@@ -208,6 +226,142 @@ void main() {
     expect(backend.inventory, hasLength(1));
     expect(find.textContaining('wartet'), findsNothing);
   });
+
+  testWidgets('App-Start ohne Verbindung: die Rolle kommt nach, sobald der Server antwortet', (t) async {
+    saved(token: 'alt');
+    backend.offline = true;
+    await start(t);
+    await tap(t, find.text('Ohne Verbindung weiter'));
+    Future<void> open(String tab) =>
+        tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
+    await open('Produkte');
+    final menu = find.byType(PopupMenuButton<void>);
+    expect(menu, findsNothing);
+
+    // Der Server antwortet wieder, nur auf die Frage nach dem Benutzer noch nicht.
+    backend
+      ..offline = false
+      ..meStatus = 500;
+    await open('Bestand');
+    await open('Produkte');
+    expect(menu, findsNothing);
+    backend.meStatus = 200;
+    await open('Bestand');
+    await open('Produkte');
+    expect(menu, findsOneWidget);
+    final asked = backend.sent('GET', '/auth/me').length;
+    await open('Bestand');
+    expect(backend.sent('GET', '/auth/me'), hasLength(asked), reason: 'einmal genügt');
+  });
+
+  testWidgets('Wartendes wird jede Minute versucht, aber nur solange die App zu sehen ist', (t) async {
+    saved(token: 'alt');
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    backend.addProduct('96385074', 'Reis');
+    await start(t);
+    var runs = 0;
+    Outbox().addListener(() => runs++);
+    await t.pump(const Duration(minutes: 5));
+    expect(runs, 0, reason: 'leere Warteschlange, kein Timer');
+
+    backend.offline = true;
+    await bookRice('55555555-5555-4555-8555-555555555555');
+    await t.pump(const Duration(milliseconds: 100));
+    int tries() => backend.sent('POST', '/inventory').length;
+    var before = tries();
+    await t.pump(const Duration(seconds: 50));
+    expect(tries(), before);
+    await t.pump(const Duration(seconds: 20));
+    expect(tries(), before + 1);
+    await t.pump(const Duration(minutes: 1));
+    expect(tries(), before + 2);
+
+    await lifecycle(t, toBackground);
+    before = tries();
+    await t.pump(const Duration(minutes: 10));
+    expect(tries(), before, reason: 'im Hintergrund kein Timer');
+    await lifecycle(t, toForeground);
+    before = tries();
+    backend.offline = false;
+    await t.pump(const Duration(seconds: 61));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(tries(), before + 1);
+    expect(backend.inventory, hasLength(1));
+    expect(find.textContaining('wartet'), findsNothing);
+    runs = 0;
+    await t.pump(const Duration(minutes: 5));
+    expect(runs, 0, reason: 'alles gesendet, kein Timer mehr');
+
+    // Auf eine abgelehnte Buchung hilft Warten nicht.
+    backend.answers['/inventory'] = (422, {'detail': 'Menge ungültig'});
+    backend.offline = true;
+    await bookRice('66666666-6666-4666-8666-666666666666');
+    backend.offline = false;
+    await Outbox().flush();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('1 abgelehnt'), findsOneWidget);
+    runs = 0;
+    await t.pump(const Duration(minutes: 5));
+    expect(runs, 0);
+  });
+
+  testWidgets('anderer Benutzer am selben Server: erst fragen, unter welchem Namen gesendet wird', (t) async {
+    saved(token: 'alt');
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    backend.addProduct('96385074', 'Reis');
+    await start(t);
+    backend.offline = true;
+    await bookRice('77777777-7777-4777-8777-777777777777');
+    // Der Name übersteht auch einen Neustart.
+    SharedPreferences.resetStatic();
+    Outbox.restart();
+    saved();
+    FoodStockApiClient().clearAccessToken();
+    backend.offline = false;
+    await t.pumpWidget(const SizedBox());
+    await start(t);
+
+    await logIn(t, 'oma');
+    expect(find.text('1 Buchung wartet noch'), findsOneWidget);
+    expect(find.textContaining('Gebucht von: test. Nach der Anmeldung wird sie unter dem Namen „oma“'), findsOneWidget);
+    await tap(t, find.text('Abbrechen'));
+    expect(backend.sent('POST', '/auth/token'), isEmpty);
+    expect(backend.inventory, isEmpty);
+    expect(find.text('Anmelden'), findsOneWidget, reason: 'die Seite ist wieder bedienbar');
+
+    // Eine andere Adresse geht diese Buchung nichts an.
+    final address = find.byType(TextFormField).first;
+    await t.enterText(address, 'http://woanders:8002');
+    await logIn(t, 'oma');
+    expect(find.text('1 Buchung wartet noch'), findsNothing);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(backend.inventory, isEmpty);
+  });
+
+  for (final (name, asks) in [('test', false), ('oma', true)]) {
+    testWidgets('Anmeldung als $name nach einer Buchung von test: ${asks ? 'nach Zustimmung' : 'ohne Frage'}', (t) async {
+      saved();
+      await ApiConfig.setBaseUrl('http://zuhause:8002');
+      backend.addProduct('96385074', 'Reis');
+      await AuthService().login('test', 'geheim');
+      backend.offline = true;
+      await bookRice('88888888-8888-4888-8888-888888888888');
+      await AuthService().logout();
+      saved();
+      backend
+        ..offline = false
+        ..requests.clear();
+      await start(t);
+      await logIn(t, name);
+      expect(find.text('Trotzdem anmelden'), asks ? findsOneWidget : findsNothing);
+      if (asks) {
+        expect(backend.requests, isEmpty);
+        await tap(t, find.text('Trotzdem anmelden'));
+      }
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(backend.inventory, hasLength(1));
+    });
+  }
 
   test('der Token geht nicht an eine andere, nur geprüfte Adresse', () async {
     saved(token: 'alt');

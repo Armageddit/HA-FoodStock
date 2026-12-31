@@ -6,12 +6,14 @@ import '../models/product.dart';
 import '../models/storage_location.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
+import '../services/outbox.dart';
 import '../services/product_service.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/correct_stock_dialog.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
+import 'widgets/waiting_bookings.dart' show countBookings;
 
 /// Produkt bearbeiten. Schließt sich nach dem Speichern und nach dem Entfernen.
 class ProductPage extends StatefulWidget {
@@ -23,6 +25,7 @@ class ProductPage extends StatefulWidget {
 
 class _ProductPageState extends State<ProductPage> {
   final _products = ProductService();
+  final _outbox = Outbox();
   late final _name = _field(widget.product.name);
   late final _manufacturer = _field(widget.product.manufacturer);
   late final _category = _field(widget.product.category);
@@ -86,6 +89,21 @@ class _ProductPageState extends State<ProductPage> {
     }
   }
 
+  /// Was noch wartet, fehlt im Bestand des Servers und käme nach einer
+  /// Korrektur ein zweites Mal dazu. Gibt den Grund zurück, wenn etwas bleibt.
+  Future<String?> _sendWaiting() async {
+    await _outbox.flush();
+    final left = _outbox.about(widget.product.id, widget.product.barcode);
+    if (left.isEmpty) return null;
+    final rejected = left.where((b) => b.rejected).firstOrNull;
+    return [
+      '${countBookings(left.length)} für dieses Produkt ${left.length == 1 ? 'ist' : 'sind'} noch nicht beim Server. '
+          'Bis dahin stimmt der Bestand hier nicht.',
+      ?rejected?.error ?? left.first.error ?? _outbox.stopped?.message,
+      if (rejected != null) 'Tippe auf der Startseite auf die wartenden Buchungen, um sie zu klären.',
+    ].join('\n');
+  }
+
   /// Korrigieren und Entfernen brauchen den aktuellen Bestand. Ist er nicht zu
   /// bekommen, erscheint der Fehler und es geht nicht weiter.
   Future<bool> _readyToBook() async {
@@ -94,7 +112,7 @@ class _ProductPageState extends State<ProductPage> {
       _checking = true;
       _error = _info = null;
     });
-    final error = await _loadStock();
+    final error = await _sendWaiting() ?? await _loadStock();
     if (!mounted) return false;
     setState(() {
       _checking = false;
@@ -298,7 +316,7 @@ class _ProductPageState extends State<ProductPage> {
                         AdminOnly(
                           child: TextButton.icon(
                             onPressed: _busy ? null : _correct,
-                            icon: const Icon(Icons.edit_outlined),
+                            icon: _checking ? const SmallSpinner() : const Icon(Icons.edit_outlined),
                             label: const Text('Korrigieren'),
                           ),
                         ),

@@ -59,14 +59,14 @@ class _WaitingBookingsState extends State<WaitingBookings> {
       );
 }
 
-/// Hinweis zum Betrieb ohne Verbindung, weder Fehler noch Erfolg.
-class OfflineNote extends StatelessWidget {
+/// Hinweis, der weder Fehler noch Erfolg ist, meist zum Betrieb ohne Verbindung.
+class NoteBox extends StatelessWidget {
   final String text;
   final IconData icon;
-  const OfflineNote(this.text, {super.key, this.icon = Icons.cloud_off});
+  const NoteBox(this.text, {super.key, this.icon = Icons.cloud_off});
 
   /// „Keine Verbindung. Stand von heute, 14:05 Uhr.“
-  OfflineNote.asOf(DateTime time, {super.key})
+  NoteBox.asOf(DateTime time, {super.key})
       : text = 'Keine Verbindung. Stand von ${formatMoment(time)}.',
         icon = Icons.cloud_off;
 

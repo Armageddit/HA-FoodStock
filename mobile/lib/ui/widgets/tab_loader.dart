@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../../services/foodstock_api_client.dart';
 import 'server_address.dart';
-import 'waiting_bookings.dart' show OfflineNote;
+import 'waiting_bookings.dart' show NoteBox;
 
 /// Lädt Daten, sobald der Tab sichtbar wird oder die App zurückkehrt, und zeigt
 /// Laden, Fehler und Inhalt einheitlich an. Herunterziehen lädt neu.
@@ -123,7 +123,7 @@ class _TabLoaderState<T> extends State<TabLoader<T>> {
       children: [
         if (error != null) Padding(padding: const EdgeInsets.all(8), child: MessageBox('Nicht aktuell: $error')),
         if (_asOf != null)
-          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: OfflineNote.asOf(_asOf!)),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: NoteBox.asOf(_asOf!)),
         Expanded(child: RefreshIndicator(onRefresh: _load, child: widget.builder(context, data, _load))),
       ],
     );

@@ -49,7 +49,8 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
   Servers entfernt. Ihre `client_operation_id` bleibt gleich, deshalb bucht der Server sie nur
   einmal, auch wenn die Antwort verloren geht oder die App beendet wird.
 - Gesendet wird der Reihe nach und nie zweimal gleichzeitig: beim Start, bei der Rückkehr in die
-  App, nach jeder erfolgreichen Anfrage und mit „Jetzt senden“.
+  App, nach jeder erfolgreichen Anfrage, mit „Jetzt senden“ und jede Minute, solange etwas wartet
+  und die App zu sehen ist.
 
 | Antwort | Was passiert |
 | --- | --- |
@@ -62,8 +63,12 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
   sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt.
 - „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
 - Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
-  vorhandene.
+  vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
 - Jede Buchung gehört zu ihrer Serveradresse und geht nie an eine andere.
+- Der Server bucht unter dem Namen, der beim Senden angemeldet ist. Hat jemand anderes gebucht,
+  fragt die App deshalb vor der Anmeldung nach.
+- „Korrigieren“ und „Produkt entfernen“ senden zuerst, was für das Produkt wartet, und bleiben
+  gesperrt, solange das nicht gelingt. Sonst würde es nach der Korrektur ein zweites Mal zählen.
 - `OfflineCache` merkt sich Produkte, Lagerorte und Bestand des eingestellten Servers. Angezeigt
   wird dieser Stand immer mit Uhrzeit, wartende Buchungen sind eingerechnet (`stockAfter`).
 - Beides liegt in `shared_preferences`. `SharedPreferences.getInstance` muss bleiben: Dort kehrt
