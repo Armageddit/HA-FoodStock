@@ -9,6 +9,8 @@ import logging
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as BinasciiError
+from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from hashlib import scrypt, sha256
 from hmac import compare_digest, digest as hmac_digest
@@ -29,7 +31,7 @@ from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import case, func, select
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
@@ -219,6 +221,19 @@ def ensure_product(db: Session, product_id: int) -> Product:
     product = db.get(Product, product_id)
     if not product: raise HTTPException(404, "Produkt nicht gefunden")
     return product
+def lock_product(db: Session, product_id: int) -> Product:
+    """Start of every change to stock, targets or shopping list. Such changes happen one after the other per product.
+
+    Everything read afterwards includes what earlier requests have saved. SQLite has no row locks.
+    """
+    product = db.get(Product, product_id, with_for_update=True)
+    if not product: raise HTTPException(404, "Produkt nicht gefunden")
+    return product
+@contextmanager
+def unique(db: Session, message: str):
+    """Two requests at once can both pass the check before. Then the unique index stops the second one here."""
+    try: yield
+    except IntegrityError: db.rollback(); raise HTTPException(409, message)
 def ensure_location(db: Session, location_id: int | None):
     if location_id is not None and not db.get(StorageLocation, location_id): raise HTTPException(422, "Den gewählten Lagerort gibt es nicht")
 def stock_query(product_id: int):
@@ -255,6 +270,18 @@ def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
 def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int, operation_id: UUID | None, reason: str | None, inventory_id: int | None = None):
     db.add(Transaction(product_id=product_id, user_id=user_id, inventory_id=inventory_id, event=event, quantity_delta=delta, reason=reason, client_operation_id=operation_id))
+def book(db: Session, product_id: int, user: User, operation_id: UUID | None, booking: Callable[[Product], dict]) -> dict:
+    """Run a booking and update the shopping list. The same operation is booked once, however often and fast it is sent."""
+    p = lock_product(db, product_id)
+    try:
+        if not duplicate(db, operation_id):
+            result = booking(p); update_shopping(db, p, user.id); db.commit()
+            return {**result, "stock": stock(db, product_id)}
+    except IntegrityError:
+        # The lock does not cover the same operation for another product, the unique index does.
+        db.rollback()
+        if not duplicate(db, operation_id): raise
+    return {"status": "already_applied", "stock": stock(db, product_id)}
 def expiration_level(expiration: date) -> str:
     days = (expiration - date.today()).days
     if days < 0: return "Abgelaufen"
@@ -341,7 +368,9 @@ def users(_: Admin, db: DB): return list(db.scalars(select(User).order_by(User.u
 @app.post("/users", response_model=UserOut, status_code=201, tags=["users"])
 def create_user(data: UserCreate, _: Admin, db: DB):
     if db.scalar(select(User).where(User.username == data.username)): raise HTTPException(409, "Benutzername existiert bereits")
-    user = User(username=data.username, password_hash=hash_password(data.password), role=data.role); db.add(user); db.commit(); db.refresh(user); return user
+    user = User(username=data.username, password_hash=hash_password(data.password), role=data.role); db.add(user)
+    with unique(db, "Benutzername existiert bereits"): db.commit()
+    db.refresh(user); return user
 @app.patch("/users/{user_id}", response_model=UserOut, tags=["users"])
 def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
     user = db.get(User, user_id)
@@ -362,7 +391,8 @@ def create_location(data: LocationIn, _: Admin, db: DB):
     if location and location.active: raise HTTPException(409, "Lagerort existiert bereits")
     if location: location.active, location.parent_id = True, data.parent_id  # Removed earlier, names are unique.
     else: location = StorageLocation(**data.model_dump()); db.add(location)
-    db.commit(); db.refresh(location); return location
+    with unique(db, "Lagerort existiert bereits"): db.commit()
+    db.refresh(location); return location
 @app.patch("/storage-locations/{location_id}", response_model=LocationOut, tags=["locations"])
 def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
     location = db.get(StorageLocation, location_id)
@@ -371,7 +401,8 @@ def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
     other = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name, StorageLocation.id != location_id)) if data.name else None
     if other: raise HTTPException(409, "Lagerort existiert bereits" if other.active else "Ein entfernter Lagerort heißt schon so. Lege ihn neu an, dann ist er wieder da.")
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(location, key, value)
-    db.commit(); db.refresh(location); return location
+    with unique(db, "Lagerort existiert bereits"): db.commit()
+    db.refresh(location); return location
 
 @app.get("/products", response_model=list[ProductOut], tags=["products"])
 def products(_: CurrentUser, db: DB, include_inactive: bool = Query(default=False)):
@@ -385,18 +416,21 @@ def product(product_id: int, _: CurrentUser, db: DB):
 def create_product(data: ProductIn, user: CurrentUser, db: DB):
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode)): raise HTTPException(409, "Barcode existiert bereits")
     ensure_location(db, data.default_storage_location_id)
-    p = Product(**data.model_dump()); db.add(p); db.flush(); update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
+    p = Product(**data.model_dump()); db.add(p)
+    with unique(db, "Barcode existiert bereits"): db.flush()
+    update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
 @app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"])
 def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
-    p = ensure_product(db, product_id)
+    p = lock_product(db, product_id)
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
     ensure_location(db, data.default_storage_location_id)
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
+    with unique(db, "Barcode existiert bereits"): db.flush()
     # Changed target quantities must reach the shopping list without waiting for the next booking.
     update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
 @app.delete("/products/{product_id}", tags=["products"])
 def deactivate_product(product_id: int, user: Admin, db: DB):
-    p = ensure_product(db, product_id); p.active = False; update_shopping(db, p, user.id); db.commit()
+    p = lock_product(db, product_id); p.active = False; update_shopping(db, p, user.id); db.commit()
     return {"status": "deactivated", "id": product_id}
 
 def image_suffix(content_type: str | None, content: bytes) -> str | None:
@@ -547,12 +581,12 @@ async def external_product_image(product_id: int, _: Admin, db: DB):
 
 @app.post("/inventory", status_code=201, tags=["inventory"])
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
-    if duplicate(db, data.client_operation_id): return {"status": "already_applied"}
-    p = ensure_product(db, data.product_id); ensure_location(db, data.storage_location_id)
-    location_id = data.storage_location_id or p.default_storage_location_id
-    entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
-    db.add(entry); db.flush(); add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert", entry.id); update_shopping(db, p, user.id); db.commit()
-    return {"status": "created", "inventory_id": entry.id, "stock": stock(db, p.id)}
+    def add(p: Product) -> dict:
+        ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
+        entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
+        db.add(entry); db.flush(); add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert", entry.id)
+        return {"status": "created", "inventory_id": entry.id}
+    return book(db, data.product_id, user, data.client_operation_id, add)
 def chosen_entry(db: Session, p: Product, active: list[Inventory], data: ConsumeIn) -> Inventory:
     """Return exactly the requested inventory entry if it can supply the whole quantity."""
     entry = db.get(Inventory, data.inventory_id)
@@ -562,27 +596,28 @@ def chosen_entry(db: Session, p: Product, active: list[Inventory], data: Consume
     return entry
 @app.post("/products/{product_id}/consume", tags=["inventory"])
 def consume(product_id: int, data: ConsumeIn, user: CurrentUser, db: DB):
-    if duplicate(db, data.client_operation_id): return {"status": "already_applied", "stock": stock(db, product_id)}
-    p = ensure_product(db, product_id); remaining = data.quantity
-    entries = list(db.scalars(select(Inventory).where(Inventory.product_id == product_id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at).with_for_update()))
-    if data.inventory_id is not None:
-        # A parallel retry waited for the lock above and must not be mistaken for a shortage.
-        if duplicate(db, data.client_operation_id): return {"status": "already_applied", "stock": stock(db, p.id)}
-        entries = [chosen_entry(db, p, entries, data)]
-    for entry in entries:
-        used = min(remaining, entry.quantity); entry.quantity -= used; remaining -= used
-        if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
-        add_audit(db, p.id, user.id, "consumed", -used, data.client_operation_id if remaining == 0 else None, data.reason, entry.id)
-        if not remaining: break
-    if remaining:
-        missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush(); add_audit(db, p.id, user.id, "consumed", -remaining, data.client_operation_id, data.reason, missing.id)
-    update_shopping(db, p, user.id); db.commit(); return {"status": "consumed", "stock": stock(db, p.id)}
+    def take(p: Product) -> dict:
+        remaining = data.quantity
+        entries = list(db.scalars(select(Inventory).where(Inventory.product_id == p.id, Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at)))
+        if data.inventory_id is not None: entries = [chosen_entry(db, p, entries, data)]
+        for entry in entries:
+            used = min(remaining, entry.quantity); entry.quantity -= used; remaining -= used
+            if entry.quantity == 0: entry.status, entry.consumed_at = InventoryStatus.CONSUMED, datetime.now(timezone.utc)
+            add_audit(db, p.id, user.id, "consumed", -used, data.client_operation_id if remaining == 0 else None, data.reason, entry.id)
+            if not remaining: break
+        if remaining:
+            missing = Inventory(product_id=p.id, quantity=remaining, status=InventoryStatus.MISSING, added_by=user.id); db.add(missing); db.flush(); add_audit(db, p.id, user.id, "consumed", -remaining, data.client_operation_id, data.reason, missing.id)
+        return {"status": "consumed"}
+    return book(db, product_id, user, data.client_operation_id, take)
 @app.post("/products/{product_id}/correct", tags=["inventory"])
 def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
     if data.quantity_delta == 0: raise HTTPException(422, "Korrektur darf nicht 0 sein")
-    if duplicate(db, data.client_operation_id): return {"status": "already_applied", "stock": stock(db, product_id)}
-    p = ensure_product(db, product_id); state = InventoryStatus.ACTIVE if data.quantity_delta > 0 else InventoryStatus.MISSING
-    entry = Inventory(product_id=p.id, quantity=abs(data.quantity_delta), status=state, added_by=user.id); db.add(entry); db.flush(); add_audit(db, p.id, user.id, "corrected", data.quantity_delta, data.client_operation_id, data.reason, entry.id); update_shopping(db, p, user.id); db.commit(); return {"status": "corrected", "stock": stock(db, p.id)}
+    def change(p: Product) -> dict:
+        state = InventoryStatus.ACTIVE if data.quantity_delta > 0 else InventoryStatus.MISSING
+        entry = Inventory(product_id=p.id, quantity=abs(data.quantity_delta), status=state, added_by=user.id); db.add(entry); db.flush()
+        add_audit(db, p.id, user.id, "corrected", data.quantity_delta, data.client_operation_id, data.reason, entry.id)
+        return {"status": "corrected"}
+    return book(db, product_id, user, data.client_operation_id, change)
 
 def inventory_rows(db: Session, *conditions) -> list[dict]:
     """Inventory entries with their product data, earliest expiration date first."""
@@ -602,7 +637,7 @@ def shopping_list(_: CurrentUser, db: DB):
     return [{"product_id": i.product_id, "name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "status": i.status} for i, name, manufacturer, unit in rows]
 @app.patch("/shopping-list/{product_id}", tags=["shopping"])
 def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db: DB):
-    item = db.get(ShoppingListItem, product_id)
+    lock_product(db, product_id); item = db.get(ShoppingListItem, product_id)
     if not item: raise HTTPException(404, "Einkaufslisteneintrag nicht gefunden")
     item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": item.status}
 @app.get("/transactions", tags=["audit"])

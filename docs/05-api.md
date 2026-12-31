@@ -544,11 +544,12 @@ Typical response:
 
 ```json
 {
-  "status": "already_applied"
+  "status": "already_applied",
+  "stock": 5
 }
 ```
 
-For consumption and correction, the response also includes the current stock.
+This also applies if the same operation arrives several times at once.
 
 This mechanism is intended to support safe retries and the planned offline-first mobile application.
 

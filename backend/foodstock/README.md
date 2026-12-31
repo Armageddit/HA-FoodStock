@@ -119,4 +119,10 @@ cd backend/foodstock
 python -m unittest discover tests
 ```
 
+Tests mit gleichzeitigen Buchungen brauchen PostgreSQL und werden sonst übersprungen. Mit einer leeren Datenbank, die danach gelöscht werden kann, laufen alle Tests darauf:
+
+```bash
+FOODSTOCK_TEST_POSTGRES=postgresql+psycopg://benutzer:passwort@rechner/leere_datenbank python -m unittest discover tests
+```
+
 Die Tests nutzen eine temporäre SQLite-Datenbank und fragen weder Open Food Facts noch Home Assistant wirklich ab.

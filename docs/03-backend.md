@@ -243,7 +243,7 @@ This ensures that stock with the earliest known expiration date is consumed firs
 
 Inventory without an expiration date is handled after inventory with a known expiration date.
 
-The selected rows are locked during the operation to prevent conflicting concurrent inventory consumption.
+Every booking first locks the product row. Bookings of the same product, changes of its targets and changes of its shopping-list entry therefore happen one after the other, and each one sees the result of the previous one.
 
 ### Negative stock
 
@@ -289,7 +289,7 @@ client_operation_id
 
 The identifier is persisted with the corresponding transaction and is protected by a unique database constraint.
 
-This provides server-side idempotency for supported inventory commands.
+This provides server-side idempotency for supported inventory commands. It also holds if the same operation arrives several times at once.
 
 The intended flow is:
 
