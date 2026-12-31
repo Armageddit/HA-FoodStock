@@ -1,6 +1,7 @@
 import '../models/inventory_entry.dart';
 import 'foodstock_api_client.dart';
 import 'offline_cache.dart';
+import 'server_version.dart';
 
 /// Bestandsbuchungen. Jede Buchung trägt eine `client_operation_id`: Wird
 /// dieselbe ID nach einem Verbindungsabbruch erneut geschickt, bucht das
@@ -34,15 +35,20 @@ class InventoryService {
     }));
   }
 
-  /// Entnimmt Bestand. Das Backend nimmt immer das früheste MHD zuerst (FEFO).
+  /// Entnimmt Bestand, ohne [inventoryId] das früheste MHD zuerst (FEFO).
+  ///
+  /// Vorher [ServerVersion.require] fragen, wenn eine Packung gewählt ist: Ein
+  /// älterer Server übersieht sie und entnimmt trotzdem.
   Future<void> consume({
     required int productId,
     required int quantity,
     required String operationId,
+    int? inventoryId,
     String reason = 'verbraucht',
   }) async {
     _confirm(await _api.postJson('/products/$productId/consume', {
       'quantity': quantity,
+      'inventory_id': ?inventoryId,
       'reason': reason,
       'client_operation_id': operationId,
     }));

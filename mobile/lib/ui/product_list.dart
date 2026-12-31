@@ -8,6 +8,7 @@ import 'inventory_list.dart' show SearchField;
 import 'product_page.dart';
 import 'removed_products_page.dart';
 import 'widgets/admin_only.dart';
+import 'widgets/product_image.dart';
 import 'widgets/tab_loader.dart';
 
 /// Alle bekannten Produkte, auch solche ohne Bestand.
@@ -75,6 +76,7 @@ class _ProductListPageState extends State<ProductListPage> {
                     final p = products[i];
                     final barcode = p.barcode ?? '';
                     return ListTile(
+                      leading: ProductImage(p.id, p.imageVersion),
                       title: Text(_title(p)),
                       subtitle: barcode.isEmpty ? null : Text(barcode),
                       trailing: Text('${p.stock} ${p.unit}'),

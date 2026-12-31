@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
+import '../../models/inventory_entry.dart';
 import '../../services/foodstock_api_client.dart';
 import 'server_address.dart';
 import 'waiting_bookings.dart' show NoteBox;
@@ -166,3 +167,7 @@ String expiryText(DateTime? date) {
   };
   return '${formatDate(date)}, $when';
 }
+
+/// Benennt eine Packung kurz, z. B. „MHD 12.05.2031, Keller“.
+String packageText(InventoryEntry e, String? place) =>
+    [e.expirationDate == null ? 'ohne MHD' : 'MHD ${formatDate(e.expirationDate!)}', ?place].join(', ');

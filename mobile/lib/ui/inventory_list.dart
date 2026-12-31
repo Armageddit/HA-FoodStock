@@ -10,7 +10,9 @@ import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
 import '../services/offline_cache.dart';
 import '../services/outbox.dart';
+import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
+import 'widgets/product_image.dart';
 import 'widgets/tab_loader.dart';
 
 /// Bestand, nach Produkt gruppiert, mit allen Chargen.
@@ -21,7 +23,7 @@ class InventoryListPage extends StatefulWidget {
   State<InventoryListPage> createState() => _InventoryListPageState();
 }
 
-typedef _Stock = (List<InventoryEntry>, List<StorageLocation>);
+typedef _Stock = (List<InventoryEntry>, List<StorageLocation>, Map<int, String> images);
 
 class _InventoryListPageState extends State<InventoryListPage> {
   final _outbox = Outbox();
@@ -29,18 +31,25 @@ class _InventoryListPageState extends State<InventoryListPage> {
   final _booking = <int>{};
 
   Future<_Stock> _load() async {
+    final version = ServerVersion.refresh();
     final stock = await InventoryService().getInventory();
-    return (stockAfter(stock, _outbox.waiting), await StorageLocationService().getLocations());
+    final locations = await StorageLocationService().getLocations();
+    await version;
+    return (stockAfter(stock, _outbox.waiting), locations, await OfflineCache.readImageVersions());
   }
 
   Future<(_Stock, DateTime)?> _offline() async {
     final saved = await OfflineCache.readInventory();
     if (saved == null) return null;
     final locations = await OfflineCache.readLocations() ?? const <StorageLocation>[];
-    return ((stockAfter(saved.$1, _outbox.waiting), locations), saved.$2);
+    await ServerVersion.load();
+    final images = await OfflineCache.readImageVersions();
+    return ((stockAfter(saved.$1, _outbox.waiting), locations, images), saved.$2);
   }
 
-  Future<void> _consume(InventoryEntry entry, Future<void> Function() reload) async {
+  /// [exact] nimmt aus genau dieser Packung, sonst aus der zuerst ablaufenden.
+  Future<void> _consume(InventoryEntry entry, Future<void> Function() reload,
+      {String? place, bool exact = false}) async {
     final id = entry.productId;
     setState(() => _booking.add(id));
     String message = '1 ${entry.unit} ${_title(entry)} verbraucht';
@@ -55,6 +64,8 @@ class _InventoryListPageState extends State<InventoryListPage> {
         name: entry.productName,
         brand: entry.manufacturer,
         quantity: 1,
+        inventoryId: exact ? entry.id : null,
+        packageText: exact ? packageText(entry, place) : null,
       ));
       final reloaded = reload();
       if (result == BookingResult.queued) {
@@ -64,6 +75,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
       }
     } on FoodStockApiException catch (e) {
       message = e.message;
+      if (e.statusCode == 404 || e.statusCode == 409) await reload(); // Die Packung gibt es so nicht mehr.
     }
     if (!mounted) return;
     setState(() => _booking.remove(id));
@@ -83,7 +95,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
               load: _load,
               offline: _offline,
               reloadOn: _outbox.sent,
-              builder: (context, data, reload) => _list(data.$1, data.$2, reload),
+              builder: (context, data, reload) => _list(data, reload),
             ),
           ),
         ],
@@ -93,8 +105,10 @@ class _InventoryListPageState extends State<InventoryListPage> {
 
   static String _title(InventoryEntry e) => brandedName(e.productName, e.manufacturer);
 
-  Widget _list(List<InventoryEntry> entries, List<StorageLocation> locations, Future<void> Function() reload) {
+  Widget _list(_Stock stock, Future<void> Function() reload) {
+    final (entries, locations, images) = stock;
     final names = {for (final l in locations) l.id: l.name};
+    final choice = ServerVersion.isRecent;
     final groups = <int, List<InventoryEntry>>{};
     for (final e in entries) {
       if (_title(e).toLowerCase().contains(_search)) groups.putIfAbsent(e.productId, () => []).add(e);
@@ -112,34 +126,64 @@ class _InventoryListPageState extends State<InventoryListPage> {
         final total = batches.fold(0, (sum, e) => sum + e.quantity);
         return ExpansionTile(
           key: PageStorageKey(first.productId),
-          leading: Icon(Icons.circle, size: 14, color: expiryColor(context, first.expirationDate)),
+          leading: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              Icon(Icons.circle, size: 14, color: expiryColor(context, first.expirationDate)),
+              ProductImage(first.productId, images[first.productId]),
+            ],
+          ),
           title: Text(_title(first)),
           subtitle: Text('$total ${first.unit}, ${expiryText(first.expirationDate)}'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: [
-            for (final e in batches)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('${e.quantity} × ${expiryText(e.expirationDate)}')),
-                    Text(names[e.storageLocationId] ?? ''),
-                  ],
+            for (final e in batches) _batch(e, names[e.storageLocationId], choice ? reload : null, first: e == first),
+            if (!choice)
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  onPressed: _booking.contains(first.productId) ? null : () => _consume(first, reload),
+                  icon: const Icon(Icons.restaurant),
+                  label: const Text('1 verbraucht'),
                 ),
               ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
-                onPressed: _booking.contains(first.productId) ? null : () => _consume(first, reload),
-                icon: const Icon(Icons.restaurant),
-                label: const Text('1 verbraucht'),
-              ),
-            ),
           ],
         );
       },
     );
   }
+
+  /// Eine Packung. Mit [reload] lässt sich genau aus ihr etwas verbrauchen.
+  ///
+  /// Eine, die noch auf den Server wartet, hat keine Nummer. Als [first] trifft
+  /// es sie trotzdem, weil der Server die zuerst ablaufende nimmt.
+  Widget _batch(InventoryEntry e, String? place, Future<void> Function()? reload, {required bool first}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${e.quantity} × ${expiryText(e.expirationDate)}'),
+                  if (place != null) Text(place, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+            if (reload != null)
+              e.isStored || first
+                  ? FilledButton.tonal(
+                      style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
+                      onPressed: _booking.contains(e.productId)
+                          ? null
+                          : () => _consume(e, reload, place: place, exact: e.isStored),
+                      child: const Text('1 verbraucht'),
+                    )
+                  : Text('wartet noch', style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      );
 }
 
 class SearchField extends StatelessWidget {

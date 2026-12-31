@@ -27,6 +27,10 @@ class InventoryEntry {
     required this.status,
   });
 
+  /// false bei einer Packung, deren Einlagern noch auf den Server wartet. Erst
+  /// er vergibt die Nummer, mit der man sie gezielt auslagern kann.
+  bool get isStored => id > 0;
+
   factory InventoryEntry.fromJson(Map<String, dynamic> json) => _$InventoryEntryFromJson(json);
   Map<String, dynamic> toJson() => _$InventoryEntryToJson(this);
 }

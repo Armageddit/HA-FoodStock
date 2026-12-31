@@ -13,6 +13,7 @@ import 'inventory_service.dart';
 import 'offline_cache.dart';
 import 'product_service.dart';
 import 'scan_service.dart';
+import 'server_version.dart';
 
 enum BookingResult { sent, queued }
 
@@ -198,10 +199,15 @@ class Outbox extends ChangeNotifier {
     final id = b.productId ?? await _findProduct(b);
     if (b.takeId != null && !b.taken) {
       _sameServer(b);
+      if (b.inventoryId != null) {
+        await ServerVersion.require('Für eine bestimmte Packung');
+        _sameServer(b);
+      }
       await _inventory.consume(
         productId: id,
         quantity: b.quantity,
         operationId: b.takeId!,
+        inventoryId: b.inventoryId,
         reason: b.isOpening ? 'geöffnet' : 'verbraucht',
       );
       b.taken = true;

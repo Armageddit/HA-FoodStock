@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../models/inventory_entry.dart';
+import 'tab_loader.dart' show expiryText;
+
 /// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst.
 Future<bool> confirm(BuildContext context, String title, String text, String action) async =>
     await showDialog<bool>(
@@ -56,6 +59,55 @@ class _NameDialogState extends State<_NameDialog> {
         ],
       );
 }
+
+/// Antwort von [askForPackage]: keine bestimmte, sondern die zuerst ablaufende.
+const firstToExpire = 0;
+
+/// Fragt, aus welcher Packung entnommen wird. Gibt ihre Nummer zurück,
+/// [firstToExpire] oder null, wenn abgebrochen wurde.
+Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, Map<int, String> places,
+        {int? current}) =>
+    showDialog<int>(
+      context: context,
+      builder: (context) {
+        Widget option(int id, String title, String subtitle, {bool enabled = true}) {
+          final selected = id == (current ?? firstToExpire);
+          return ListTile(
+            enabled: enabled,
+            selected: enabled && selected,
+            leading: Icon(enabled && selected ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+            title: Text(title),
+            subtitle: Text(subtitle),
+            onTap: () => Navigator.pop(context, id),
+          );
+        }
+
+        return SimpleDialog(
+          title: const Text('Aus welcher Packung?'),
+          children: [
+            option(firstToExpire, 'Zuerst ablaufende', 'Vorgabe'),
+            for (final e in entries)
+              option(
+                e.id,
+                expiryText(e.expirationDate),
+                [
+                  ?places[e.storageLocationId],
+                  '${e.quantity} ${e.unit}',
+                  if (!e.isStored) 'wartet noch auf den Server',
+                ].join(', '),
+                enabled: e.isStored,
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+              ),
+            ),
+          ],
+        );
+      },
+    );
 
 /// „Wie lange ist das Produkt nach dem Öffnen haltbar?“ Gibt das neue MHD
 /// zurück. Es darf nicht nach dem aufgedruckten [original] liegen.

@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
+import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/home_page.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'fake_backend.dart';
 
@@ -127,6 +131,85 @@ void main() {
     expect(backend.inventory.single['quantity'], 2);
     expect(find.textContaining('2 Stück'), findsOneWidget);
     expect(Outbox().waiting, isEmpty);
+  });
+
+  group('Bestand mit einzelnen Packungen', () {
+    List<Object?> quantities() => [for (final i in backend.inventory) i['quantity']];
+    setUp(() => backend
+      ..version = '1.0.4'
+      ..addProduct(code, 'Tee')
+      ..stockUp(1, 1, '2031-05-12', location: 1)
+      ..stockUp(1, 5, '2031-08-01', location: 2));
+
+    Finder consume(int row) => find.text('1 verbraucht').at(row);
+
+    testWidgets('bucht genau die angetippte', (t) async {
+      await show(t, const InventoryListPage(active: true));
+      await tap(t, find.text('Tee'));
+      expect(find.text('1 verbraucht'), findsNWidgets(2));
+      await tap(t, consume(1));
+      expect(quantities(), [1, 4]);
+      await tap(t, consume(0));
+      expect(quantities(), [0, 4]);
+      expect(find.text('1 verbraucht'), findsOneWidget);
+    });
+
+    testWidgets('ein älterer Server bekommt wie bisher keine Auswahl', (t) async {
+      backend.version = '1.0.3';
+      await show(t, const InventoryListPage(active: true));
+      await tap(t, find.text('Tee'));
+      expect(find.text('1 verbraucht'), findsOneWidget);
+      await tap(t, consume(0));
+      expect(quantities(), [0, 5]);
+      expect(backend.sent('POST', '/products/1/consume').single.body, isNot(contains('inventory_id')));
+    });
+
+    testWidgets('ohne Verbindung zählt die richtige herunter', (t) async {
+      await OfflineCache.refresh();
+      ServerVersion.restart();
+      backend.offline = true;
+      await show(t, const InventoryListPage(active: true));
+      await tap(t, find.text('Tee'));
+      await tap(t, consume(1));
+      await t.pump(const Duration(seconds: 5)); // Die Meldung verdeckt sonst den Knopf.
+      await tap(t, consume(1));
+      expect(find.textContaining('3 × 01.08.2031'), findsOneWidget);
+      expect(find.textContaining('1 × 12.05.2031'), findsOneWidget);
+      backend.offline = false;
+      await Outbox().flush();
+      expect(quantities(), [1, 3]);
+      await t.pumpAndSettle();
+    });
+
+    testWidgets('ist sie schon weg, erscheint der Grund und der neue Bestand', (t) async {
+      await show(t, const InventoryListPage(active: true));
+      await tap(t, find.text('Tee'));
+      backend.inventory.first['quantity'] = 0;
+      await tap(t, consume(0));
+      expect(find.text('Diese Packung ist nicht mehr im Bestand'), findsOneWidget);
+      expect(find.textContaining('12.05.2031'), findsNothing);
+      expect(quantities(), [0, 5]);
+    });
+
+    testWidgets('was selbst noch wartet, lässt sich nur als zuerst ablaufende verbrauchen', (t) async {
+      await OfflineCache.refresh();
+      backend.offline = true;
+      Future<void> add(DateTime until) => Outbox().book(PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: const Uuid().v4(), productId: 1, //
+          barcode: code, name: 'Tee', quantity: 2, expirationDate: until, locationId: 1));
+      await add(DateTime(2031, 1, 1));
+      await add(DateTime(2031, 9, 1));
+      await show(t, const InventoryListPage(active: true));
+      await tap(t, find.text('Tee'));
+      expect(find.text('1 verbraucht'), findsNWidgets(3));
+      expect(find.text('wartet noch'), findsOneWidget);
+      await tap(t, consume(0));
+      expect(find.textContaining('1 × 01.01.2031'), findsOneWidget);
+      backend.offline = false;
+      await Outbox().flush();
+      expect(quantities(), [1, 5, 1, 2]);
+      await t.pumpAndSettle();
+    });
   });
 
   testWidgets('Bestand ohne Verbindung: gemerkter Stand, Verbrauch zählt sofort, Rückkehr lädt neu', (t) async {

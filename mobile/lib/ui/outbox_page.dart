@@ -49,6 +49,7 @@ class _OutboxPageState extends State<OutboxPage> {
       : '${b.quantity} × ${b.title} ${b.addId != null ? 'einlagern' : 'auslagern'}';
 
   static String _details(PendingBooking b) => [
+        if (b.inventoryId != null) 'aus der Packung ${b.packageText ?? 'Nr. ${b.inventoryId}'}',
         if (b.addId != null) b.expirationDate == null ? 'ohne MHD' : 'MHD ${formatDate(b.expirationDate!)}',
         if (b.addId != null && b.locationName != null) b.locationName!,
         'gebucht ${formatMoment(b.createdAt)}',

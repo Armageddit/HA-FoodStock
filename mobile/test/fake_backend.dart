@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/product_images.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 /// Kleines Backend im Speicher, mit den Antwortformaten von FoodStock 1.0.3.
+/// Mit [version] 1.0.4 beachtet es die gewählte Packung und liefert Bilder.
 class FakeBackend {
   FakeBackend() {
     FoodStockApiClient()
@@ -14,7 +18,17 @@ class FakeBackend {
       ..reachable = true
       ..clearAccessToken();
     Outbox.restart();
+    ServerVersion.restart();
+    ProductImages.restart();
   }
+
+  String version = '1.0.3';
+  bool get _recent => version == '1.0.4';
+
+  /// Bilder nach Produktnummer, und was Open Food Facts zu einem Barcode hätte.
+  final images = <int, Uint8List>{};
+  final publicImages = <String, Uint8List>{};
+  int _changes = 0;
 
   final requests = <http.Request>[];
   final locations = <Map<String, dynamic>>[
@@ -63,10 +77,18 @@ class FakeBackend {
     final p = {
       'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
       'unit': 'Stück', 'image_path': null, 'default_storage_location_id': location, 'minimum_stock': 0,
-      'ideal_stock': null, 'active': true,
+      'ideal_stock': null, 'active': true, 'updated_at': '2026-01-01T00:00:00',
     };
     products.add(p);
     return p;
+  }
+
+  /// Der Pfad bleibt beim Ersetzen gleich, nur `updated_at` ändert sich.
+  void setImage(int productId, Uint8List? bytes) {
+    bytes == null ? images.remove(productId) : images[productId] = bytes;
+    products.firstWhere((p) => p['id'] == productId)
+      ..['image_path'] = bytes == null ? null : 'products/$productId.jpg'
+      ..['updated_at'] = '2026-01-02T00:00:${'${++_changes}'.padLeft(2, '0')}';
   }
 
   void stockUp(int productId, int quantity, String? date, {int? location}) => inventory.add({
@@ -119,6 +141,12 @@ class FakeBackend {
       loseAnswerFor = null;
       throw http.ClientException('Antwort verloren');
     }
+    if (result.$2 case final Uint8List image) {
+      final etag = '"${base64Encode(image).hashCode}"';
+      return r.headers['If-None-Match'] == etag
+          ? http.Response('', 304)
+          : http.Response.bytes(image, 200, headers: {'etag': etag});
+    }
     return http.Response.bytes(utf8.encode(jsonEncode(result.$2)), result.$1);
   }
 
@@ -126,6 +154,9 @@ class FakeBackend {
     Map<String, dynamic> body() => jsonDecode(r.body) as Map<String, dynamic>;
     Map<String, dynamic> withStock(Map<String, dynamic> p) => {...p, 'stock': _stock(p['id'] as int)};
 
+    if (path == '/' && !answers.containsKey('/')) {
+      return (200, {'application': 'FoodStock', 'status': 'ok', 'version': version});
+    }
     if (path == '/health') return (200, {'status': 'healthy', 'database': 'connected'});
     if (path == '/auth/token') return (200, {'access_token': 'token-1', 'token_type': 'bearer'});
     if (path == '/auth/me') {
@@ -161,6 +192,8 @@ class FakeBackend {
         if (name != null) 'suggestion': {'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null},
       });
     }
+    final image = RegExp(r'^/products/(\d+)/image(/external)?$').firstMatch(path);
+    if (image != null) return _image(r, int.parse(image[1]!), withStock, external: image[2] != null);
     final managed = _manage(r, path, withStock);
     if (managed != null) return managed;
     if (path == '/products') {
@@ -206,9 +239,20 @@ class FakeBackend {
     final consume = RegExp(r'^/products/(\d+)/consume$').firstMatch(path);
     if (consume != null) {
       final id = int.parse(consume[1]!), b = body();
-      if (!_applied.add(b['client_operation_id'] as String)) return (200, {'status': 'already_applied', 'stock': 0});
+      if (_applied.contains(b['client_operation_id'])) return (200, {'status': 'already_applied', 'stock': 0});
       var open = b['quantity'] as int;
-      final batches = inventory.where((i) => i['product_id'] == id && i['status'] == 'active').toList();
+      var batches = inventory.where((i) => i['product_id'] == id && i['status'] == 'active').toList();
+      if (_recent && b['inventory_id'] != null) {
+        final chosen = inventory.where((i) => i['id'] == b['inventory_id'] && i['product_id'] == id).firstOrNull;
+        if (chosen == null) return (404, {'detail': 'Diese Packung gehört nicht zu diesem Produkt'});
+        final there = chosen['quantity'] as int;
+        if (there == 0) return (409, {'detail': 'Diese Packung ist nicht mehr im Bestand'});
+        if (there < open) {
+          return (409, {'detail': 'In dieser Packung ist nicht genug: $there Stück vorhanden, $open angefordert'});
+        }
+        batches = [chosen];
+      }
+      _applied.add(b['client_operation_id'] as String);
       for (final i in batches..sort(_byDate)) {
         final take = open < (i['quantity'] as int) ? open : i['quantity'] as int;
         i['quantity'] = (i['quantity'] as int) - take;
@@ -217,6 +261,36 @@ class FakeBackend {
       return (200, {'status': 'consumed', 'stock': _stock(id)});
     }
     return (404, {'detail': 'Not Found'});
+  }
+
+  /// 1.0.3 nimmt Bilder nur an. Alles andere kennt es nicht.
+  (int, Object) _image(http.Request r, int id, Map<String, dynamic> Function(Map<String, dynamic>) withStock,
+      {required bool external}) {
+    if (!_recent && external) return (404, {'detail': 'Not Found'});
+    if (!_recent && r.method != 'POST') return (405, {'detail': 'Method Not Allowed'});
+    if (r.method == 'GET') {
+      return images[id] == null ? (404, {'detail': 'Das Produkt hat kein Bild'}) : (200, images[id]!);
+    }
+    if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
+    final product = products.firstWhere((p) => p['id'] == id);
+    if (external) {
+      final found = publicImages[product['barcode']];
+      if (found == null) return (404, {'detail': 'Open Food Facts hat kein Bild zu diesem Produkt'});
+      setImage(id, found);
+    } else if (r.method == 'DELETE') {
+      setImage(id, null);
+    } else {
+      // Ein Zeichen je Byte, damit sich der Text zerlegen lässt.
+      final boundary = RegExp('boundary=(.+)').firstMatch(r.headers['content-type']!)![1]!;
+      final part = latin1.decode(r.bodyBytes).split('--$boundary')[1], end = part.indexOf('\r\n\r\n');
+      final head = part.substring(0, end).toLowerCase();
+      if (!head.contains('name="file"')) return _invalid('file', 'Field required');
+      if (!head.contains('content-type: image/jpeg')) {
+        return (415, {'detail': 'Nur JPEG, PNG und WebP sind erlaubt'});
+      }
+      setImage(id, latin1.encode(part.substring(end + 4, part.length - 2)));
+    }
+    return (200, withStock(product));
   }
 
   static (int, Object) _invalid(String field, String message) => (422, {

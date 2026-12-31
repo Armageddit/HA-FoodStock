@@ -5,18 +5,24 @@ import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/dashboard_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/shopping_service.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
 import 'package:foodstockmobile/services/user_service.dart';
+import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -117,6 +123,75 @@ void main() {
     expect((await locations.getLocations()).map((l) => l.id), isNot(contains(place.id)));
   }, skip: skip);
 
+  test('Packungswahl und Bilder ab 1.0.4, davor ein Hinweis', () async {
+    final products = ProductService(), inventory = InventoryService();
+    await AuthService().login(user!, password!);
+    final barcode = (DateTime.now().millisecondsSinceEpoch + 2).toString().substring(0, 13);
+    final product = await products.createProduct(barcode: barcode, name: 'Käse $barcode');
+    final soon = DateTime(2031, 5, 1), late = DateTime(2031, 8, 1);
+    for (final date in [soon, late]) {
+      await inventory.add(productId: product.id, quantity: 3, expirationDate: date, operationId: id());
+    }
+    Future<List<(DateTime?, int)>> packages() async =>
+        [for (final e in await inventory.getInventoryForProduct(product.id)) (e.expirationDate, e.quantity)];
+    final chosen = (await inventory.getInventoryForProduct(product.id)).last;
+    PendingBooking take({int quantity = 1, int? package}) => PendingBooking(
+        server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: id(), productId: product.id, barcode: barcode, //
+        name: 'Käse', quantity: quantity, inventoryId: package ?? chosen.id);
+    final photo = img.encodeJpg(img.Image(width: 60, height: 40));
+    final other = img.encodeJpg(img.Image(width: 50, height: 50));
+
+    await ServerVersion.refresh();
+    if (!ServerVersion.isRecent) {
+      final tooOld = failsWith(409, 'braucht der Server FoodStock 1.0.4 oder neuer.');
+      await expectLater(Outbox().book(take()), tooOld);
+      expect(await packages(), [(soon, 3), (late, 3)], reason: 'keine andere Packung stattdessen');
+      await expectLater(products.uploadImage(product.id, photo), tooOld);
+      await expectLater(products.fetchImage(product.id), tooOld);
+      await expectLater(products.removeImage(product.id), tooOld);
+      expect((await products.getProduct(product.id)).imageVersion, isNull);
+      await expectLater(ProductImages.load(url!, product.id, 'a'), throwsA(isA<FoodStockApiException>()));
+      return;
+    }
+
+    // Genau die gewählte Packung, bei Ablehnung gar keine.
+    final booking = take(quantity: 2);
+    expect(await Outbox().book(booking), BookingResult.sent);
+    expect(await packages(), [(soon, 3), (late, 1)]);
+    await inventory.consume(
+        productId: product.id, quantity: 2, operationId: booking.takeId!, inventoryId: chosen.id); // already_applied
+    await expectLater(Outbox().book(take(quantity: 2)), failsWith(409, 'In dieser Packung ist nicht genug'));
+    await expectLater(Outbox().book(take(package: 999999)), failsWith(404, 'gehört nicht zu diesem Produkt'));
+    expect(await packages(), [(soon, 3), (late, 1)]);
+    expect(await Outbox().book(take()), BookingResult.sent);
+    await expectLater(Outbox().book(take()), failsWith(409, 'nicht mehr im Bestand'));
+    expect(await packages(), [(soon, 3)]);
+
+    // Bild hochladen, laden, erneut prüfen, ersetzen, löschen.
+    final folder = Directory.systemTemp.createTempSync('foodstock-test');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    ProductImages.root = folder;
+    final first = await products.uploadImage(product.id, photo);
+    expect((await ScanService().lookup(barcode)).product!.imageVersion, first.imageVersion);
+    expect((await OfflineCache.readImageVersions())[product.id], isNull);
+    await products.getAllProducts();
+    expect((await OfflineCache.readImageVersions())[product.id], first.imageVersion);
+    expect((await ProductImages.load(url!, product.id, first.imageVersion!)).$1, photo);
+    final (same, etag) = await FoodStockApiClient().getFile('/products/${product.id}/image');
+    expect(same, photo);
+    expect((await FoodStockApiClient().getFile('/products/${product.id}/image', etag: etag)).$1, isNull, reason: '304');
+    await Future<void>.delayed(const Duration(milliseconds: 1100)); // SQLite zählt nur ganze Sekunden.
+    final second = await products.uploadImage(product.id, other);
+    expect(second.imageVersion, isNot(first.imageVersion));
+    expect((await ProductImages.load(url, product.id, second.imageVersion!)).$1, other);
+    // Der Barcode ist erfunden. Ohne Internet meldet der Server 502.
+    await expectLater(products.fetchImage(product.id),
+        throwsA(isA<FoodStockApiException>().having((e) => e.statusCode, 'Status', anyOf(404, 502))));
+    expect((await products.getProduct(product.id)).imageVersion, second.imageVersion, reason: 'bleibt dabei erhalten');
+    expect((await products.removeImage(product.id)).imageVersion, isNull);
+    await expectLater(ProductImages.load(url, product.id, 'weg'), throwsA(isA<FoodStockApiException>()));
+  }, skip: skip);
+
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
   test('Verwaltung passt zum echten Backend', () async {
     final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
@@ -125,7 +200,7 @@ void main() {
     final me = AuthService.user.value!;
     final barcode = (DateTime.now().millisecondsSinceEpoch + 1).toString().substring(0, 13);
 
-    // Korrigieren: jede Kennung wirkt einmal. Nach unten trägt das Backend keine Packung aus.
+    // Korrigieren: jede Kennung wirkt einmal. Erst ab 1.0.4 werden dabei auch die Packungen weniger.
     final product = await products.createProduct(barcode: barcode, name: 'Butter $barcode', manufacturer: 'Hof');
     await inventory.add(productId: product.id, quantity: 5, expirationDate: DateTime(2031, 5, 1), operationId: id());
     final operation = id();
@@ -133,7 +208,8 @@ void main() {
       expect(await products.correctStock(product.id, delta: -2, reason: 'Schimmel', operationId: operation), 3);
     }
     expect((await products.getProduct(product.id)).stock, 3);
-    expect((await inventory.getInventoryForProduct(product.id)).single.quantity, 5);
+    await ServerVersion.refresh();
+    expect((await inventory.getInventoryForProduct(product.id)).single.quantity, ServerVersion.isRecent ? 3 : 5);
     expect(await products.correctStock(product.id, delta: 1, reason: 'Nachgezählt', operationId: id()), 4);
 
     // Verlauf: verschachtelte Zeilen, neueste zuerst, Zeiten in Ortszeit.
@@ -160,7 +236,7 @@ void main() {
     final name = 'kind-$barcode', first = id(), second = id();
     await users.create(username: name, password: first, admin: false);
     await expectLater(users.create(username: name, password: first, admin: false), failsWith(409, 'existiert bereits'));
-    await expectLater(users.create(username: 'x$name', password: 'zu kurz', admin: false), failsWith(422, 'password'));
+    await expectLater(users.create(username: 'x$name', password: 'zu kurz', admin: false), failsWith(422, ServerVersion.isRecent ? 'Passwort' : 'password'));
     final child = (await users.getUsers()).firstWhere((u) => u.username == name);
     expect((child.role, child.active), ('user', true));
     await expectLater(users.setActive(me.id, false), failsWith(422, 'eigene Benutzer'));

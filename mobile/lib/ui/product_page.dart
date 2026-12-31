@@ -12,6 +12,7 @@ import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/correct_stock_dialog.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/product_image_section.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 import 'widgets/waiting_bookings.dart' show countBookings;
 
@@ -37,12 +38,12 @@ class _ProductPageState extends State<ProductPage> {
   late int _stock = widget.product.stock;
 
   /// Summe der Packungen unter „Bestand“. Sie ist größer als [_stock], wenn nach
-  /// unten korrigiert wurde: Das Backend trägt dabei keine Packung aus.
+  /// unten korrigiert wurde: Bis 1.0.3 trägt das Backend dabei keine Packung aus.
   int? _packages;
 
   List<StorageLocation>? _locations;
   String? _error, _info;
-  bool _saving = false, _searching = false, _checking = false;
+  bool _saving = false, _searching = false, _checking = false, _changingImage = false;
 
   TextEditingController _field(String? text) =>
       TextEditingController(text: text ?? '')..addListener(() => setState(() {}));
@@ -185,7 +186,7 @@ class _ProductPageState extends State<ProductPage> {
         _ideal != p.idealStock;
   }
 
-  bool get _busy => _saving || _searching || _checking;
+  bool get _busy => _saving || _searching || _checking || _changingImage;
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
@@ -310,6 +311,12 @@ class _ProductPageState extends State<ProductPage> {
                   children: [
                     if (_error != null) ...[MessageBox(_error!), gap],
                     if (_info != null) ...[MessageBox(_info!, ok: true), gap],
+                    ProductImageSection(
+                      product: widget.product,
+                      enabled: !_busy,
+                      onBusy: (busy) => setState(() => _changingImage = busy),
+                    ),
+                    gap,
                     Row(
                       children: [
                         Expanded(child: Text('Aktuell $_stock ${widget.product.unit} im Bestand')),

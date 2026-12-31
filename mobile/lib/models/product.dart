@@ -11,6 +11,7 @@ class Product {
   final String? category;
   final String unit;
   final String? imagePath;
+  final String? updatedAt; // Text vom Server, nur zum Vergleichen
   final int? defaultStorageLocationId;
   final int minimumStock;
   final int? idealStock;
@@ -25,12 +26,16 @@ class Product {
     this.category,
     required this.unit,
     this.imagePath,
+    this.updatedAt,
     this.defaultStorageLocationId,
     required this.minimumStock,
     this.idealStock,
     required this.active,
     required this.stock,
   });
+
+  /// Ändert sich mit dem Bild. null heißt, dass es keins gibt.
+  String? get imageVersion => imagePath == null ? null : updatedAt ?? '';
 
   factory Product.fromJson(Map<String, dynamic> json) => _$ProductFromJson(json);
   Map<String, dynamic> toJson() => _$ProductToJson(this);

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/ai_prompt.dart';
 import '../models/brand.dart';
 import '../models/consume_result.dart';
@@ -6,11 +8,15 @@ import '../models/scan_result.dart';
 import 'auth_service.dart';
 import 'foodstock_api_client.dart';
 import 'offline_cache.dart';
+import 'product_images.dart';
+import 'server_version.dart';
 
 /// Angaben aus Open Food Facts, passend gekürzt. Fehlendes ist null.
 typedef PublicProductData = ({String? name, String? manufacturer, String? category});
 
 class ProductService {
+  static const maxImageBytes = 10 * 1024 * 1024;
+
   final FoodStockApiClient _api = FoodStockApiClient();
 
   Future<List<Product>> getProducts() async => (await getAllProducts()).where((p) => p.active).toList();
@@ -105,6 +111,31 @@ class ProductService {
       manufacturer: _limit(firstEntry(found.manufacturer), 255),
       category: _firstCategory(found.category),
     );
+  }
+
+  /// Nur für Administratoren. Der Server sucht das Bild bei Open Food Facts, das
+  /// dauert bis zu 20 Sekunden.
+  Future<Product> fetchImage(int id) => _changeImage(
+      id, () => _api.postJson('/products/$id/image/external', const {}, timeout: ProductImages.timeout));
+
+  /// Nur für Administratoren. Ersetzt ein vorhandenes Bild.
+  Future<Product> uploadImage(int id, Uint8List bytes) async {
+    final type = imageType(bytes);
+    if (type == null) throw const FoodStockApiException(415, 'FoodStock nimmt nur JPEG, PNG und WebP.');
+    if (bytes.length > maxImageBytes) throw const FoodStockApiException(413, 'Das Foto ist größer als 10 MB.');
+    return _changeImage(
+        id, () => _api.postFile('/products/$id/image', bytes, type, timeout: ProductImages.timeout));
+  }
+
+  /// Nur für Administratoren.
+  Future<Product> removeImage(int id) => _changeImage(id, () => _api.deleteJson('/products/$id/image'));
+
+  Future<Product> _changeImage(int id, Future<dynamic> Function() request) async {
+    // Fotos nimmt schon ein älterer Server an, zeigt sie aber nicht wieder her.
+    await ServerVersion.require();
+    final data = await AuthService().asAdmin(request);
+    await ProductImages.forget(id);
+    return Product.fromJson(data as Map<String, dynamic>);
   }
 
   /// Text mit dem aktuellen Vorrat, zum Einfügen in eine KI.

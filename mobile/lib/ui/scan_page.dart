@@ -22,12 +22,14 @@ import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
 import '../services/scan_service.dart';
+import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/product_image.dart';
 import 'widgets/server_address.dart';
-import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate;
+import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate, packageText;
 import 'widgets/waiting_bookings.dart';
 
 enum _Mode { stockIn, stockOut }
@@ -101,6 +103,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Chargen beim Auslagern, wartende Buchungen sind schon eingerechnet.
   List<InventoryEntry> _entries = [];
+
+  /// Nummer der von Hand gewählten Packung, sonst gilt die zuerst ablaufende.
+  int? _packageId;
+  InventoryEntry? get _package => _entries.where((e) => e.id == _packageId).firstOrNull;
 
   /// Wann der Server den angezeigten Bestand zuletzt genannt hat. [_asOf] ist
   /// nur gesetzt, wenn er gerade nicht antwortet.
@@ -176,6 +182,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   void _activated() {
     _syncCamera();
     _loadLocations();
+    ServerVersion.load();
     SharedPreferences.getInstance().then((prefs) {
       if (mounted) setState(() => _debug = prefs.getBool('show_ocr_debug') ?? false);
     });
@@ -240,6 +247,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _capture = null;
       _choices = [];
       _entries = [];
+      _packageId = null;
       _asOf = null;
       _error = null;
       _done = _queued = null;
@@ -322,10 +330,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         await _outbox.flush();
         if (!_api.reachable) await _showOffline(run);
       }
+      final version = _mode == _Mode.stockOut ? ServerVersion.refresh() : null;
       final result = await _scan.lookup(code);
       final id = result.product?.id;
       final entries =
           _mode == _Mode.stockOut && id != null ? await _inventory.getInventoryForProduct(id) : <InventoryEntry>[];
+      await version;
       if (!mounted || run != _run || _busy) return;
       _seen = DateTime.now();
       setState(() => _apply(result.product ?? result.suggestion, entries, known: id != null));
@@ -378,9 +388,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final waiting = _waitingFor(_ean.text);
     _product = product;
     _entries = stockAfter(entries, waiting);
+    final lost = _packageId != null && (_package == null || !ServerVersion.isRecent);
+    if (lost) _packageId = null;
     if (_quantity > _available && _entries.isNotEmpty) _quantity = _available;
     _asOf = asOf;
-    _error = null;
+    _error = lost ? 'Die gewählte Packung steht nicht mehr zur Wahl. $_firstAgain' : null;
     final server = asOf == null ? product?.stock ?? 0 : entries.fold(0, (sum, e) => sum + e.quantity);
     _stock = waiting.fold(server, (sum, b) => sum + b.change);
     final name = product?.name ?? '';
@@ -555,12 +567,42 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           'Lagerort',
       ];
 
-  int get _available => _entries.fold(0, (sum, e) => sum + e.quantity);
+  int get _inStock => _entries.fold(0, (sum, e) => sum + e.quantity);
+
+  /// So viel lässt sich mit einer Buchung entnehmen.
+  int get _available => _package?.quantity ?? _inStock;
+
+  /// Was „Auslagern“ entnimmt.
+  List<(InventoryEntry, int)> get _plan => _package == null ? fefoPlan(_entries, _quantity) : [(_package!, _quantity)];
+
+  /// Nur wenn die Packungen sich unterscheiden und der Server die Wahl beachtet.
+  bool get _canChoosePackage =>
+      _package != null ||
+      ServerVersion.isRecent &&
+          _entries.any((e) => e.isStored) &&
+          {for (final e in _entries) (e.expirationDate, e.storageLocationId)}.length > 1;
+
+  static const _firstAgain = 'Jetzt gilt wieder die zuerst ablaufende.';
+
+  Map<int, String> get _places => {for (final l in _locations ?? const <StorageLocation>[]) l.id: l.name};
+
+  Future<void> _choosePackage() async {
+    final run = _run;
+    final chosen = await askForPackage(context, _entries, _places, current: _packageId);
+    if (chosen == null || !mounted || run != _run) return;
+    setState(() {
+      _packageId = chosen == firstToExpire ? null : chosen;
+      _error = null;
+      if (_quantity > _available) _quantity = _available;
+    });
+  }
+
   bool get _canTake => !_busy && _lookup == _Lookup.known && _quantity <= _available;
 
   /// Der Server bestätigt die Buchung, oder sie wartet auf dem Handy. Lehnt er
   /// sie ab, bleiben alle Eingaben stehen.
   Future<void> _book(PendingBooking booking, String done) async {
+    final run = _run;
     setState(() {
       _busy = true;
       _error = null;
@@ -587,11 +629,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         _busy = false;
         _error = e.isOffline ? '${e.message} Deine Eingaben sind noch da.' : e.message;
       });
+      if (booking.inventoryId == null || (e.statusCode != 404 && e.statusCode != 409)) return;
+      // Der gezeigte Bestand stimmt nicht mehr. Der Grund bleibt beim Neuladen stehen.
+      await _lookUp(quiet: true);
+      if (!mounted || run != _run) return;
+      setState(() => _error = [e.message, if (_packageId == null) _firstAgain].join('\n'));
     }
   }
 
   PendingBooking _booking({String? takeId, String? addId, int? quantity, DateTime? until, int? locationId}) {
-    final known = _lookup == _Lookup.known;
+    final known = _lookup == _Lookup.known, package = takeId == null ? null : _package;
     return PendingBooking(
       server: ApiConfig.baseUrl,
       createdAt: DateTime.now(),
@@ -603,6 +650,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       brand: known ? _product?.manufacturer : _brand.text.trim(),
       category: known ? null : _product?.category,
       quantity: quantity ?? _quantity,
+      inventoryId: package?.id,
+      packageText: package == null ? null : packageText(package, _places[package.storageLocationId]),
       expirationDate: until,
       locationId: locationId,
       locationName: _locations?.where((l) => l.id == locationId).firstOrNull?.name,
@@ -619,17 +668,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       );
 
   Future<void> _take() =>
-      _book(_booking(takeId: _operationId('take $_quantity')), '$_quantity × $_title ausgelagert');
+      _book(_booking(takeId: _operationId('take $_quantity $_packageId')), '$_quantity × $_title ausgelagert');
 
   /// Geöffnet: ein Stück entnehmen und mit kürzerem MHD wieder einlagern.
   Future<void> _open() async {
-    final source = fefoPlan(_entries, 1).first.$1;
+    final source = _plan.first.$1, chosen = _packageId;
     final until = await askOpenedUntil(context, original: source.expirationDate);
-    if (until == null || !mounted) return;
+    // Fällt die gewählte Packung beim Neuladen im Hintergrund weg, nicht aus einer anderen nehmen.
+    if (until == null || !mounted || chosen != _packageId) return;
     await _book(
       _booking(
-        takeId: _operationId('open-take'),
-        addId: _operationId('open-add'),
+        takeId: _operationId('open-take $_packageId'),
+        addId: _operationId('open-add $_packageId'),
         quantity: 1,
         until: until,
         locationId: source.storageLocationId,
@@ -934,24 +984,34 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
           gap,
         ],
-        TextField(
-          controller: _name,
-          readOnly: _lookup == _Lookup.known || _busy,
-          canRequestFocus: _lookup != _Lookup.known,
-          maxLength: _lookup == _Lookup.known ? null : 255,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: 'Produkt',
-            counterText: '',
-            helperText: switch (_lookup) {
-              _Lookup.known => '${_removed ? 'Entfernt' : 'Bekannt'}, aktuell $_stock im Bestand',
-              _Lookup.suggestion => 'Neu. Vorschlag von Open Food Facts, bitte prüfen',
-              _Lookup.unknown => 'Neues Produkt, bitte Namen eingeben',
-              _ => 'Bitte Marke und Namen eingeben. Kennt der Server den Barcode schon, gilt das vorhandene Produkt.',
-            },
-            helperMaxLines: 3,
-            border: const OutlineInputBorder(),
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            if (_lookup == _Lookup.known) ProductImage(_product?.id, _product?.imageVersion, size: 56),
+            Expanded(
+              child: TextField(
+                controller: _name,
+                readOnly: _lookup == _Lookup.known || _busy,
+                canRequestFocus: _lookup != _Lookup.known,
+                maxLength: _lookup == _Lookup.known ? null : 255,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: 'Produkt',
+                  counterText: '',
+                  helperText: switch (_lookup) {
+                    _Lookup.known => '${_removed ? 'Entfernt' : 'Bekannt'}, aktuell $_stock im Bestand',
+                    _Lookup.suggestion => 'Neu. Vorschlag von Open Food Facts, bitte prüfen',
+                    _Lookup.unknown => 'Neues Produkt, bitte Namen eingeben',
+                    _ => 'Bitte Marke und Namen eingeben. '
+                        'Kennt der Server den Barcode schon, gilt das vorhandene Produkt.',
+                  },
+                  helperMaxLines: 3,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
         ),
         gap,
         if (_step == _Step.form) ...[
@@ -1033,20 +1093,42 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         FilledButton.tonal(onPressed: _reset, child: const Text('Nächstes Produkt')),
       ];
     }
-    final places = {for (final l in _locations ?? const <StorageLocation>[]) l.id: l.name};
+    final places = _places;
     return [
-      Text(_name.text, style: theme.textTheme.titleLarge),
-      Text('$_available ${_entries.first.unit} im Bestand'),
+      Row(
+        children: [
+          ProductImage(_product?.id, _product?.imageVersion, size: 64),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_name.text, style: theme.textTheme.titleLarge),
+                Text('$_inStock ${_entries.first.unit} im Bestand'),
+              ],
+            ),
+          ),
+        ],
+      ),
       gap,
       _quantityRow(_available),
       gap,
-      Text('Zuerst entnehmen', style: theme.textTheme.labelLarge),
-      for (final (entry, quantity) in fefoPlan(_entries, _quantity))
+      Text(_package == null ? 'Zuerst entnehmen' : 'Aus dieser Packung entnehmen', style: theme.textTheme.labelLarge),
+      for (final (entry, quantity) in _plan)
         ListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
           title: Text('$quantity × ${expiryText(entry.expirationDate)}'),
           subtitle: places[entry.storageLocationId] == null ? null : Text(places[entry.storageLocationId]!),
+        ),
+      if (_canChoosePackage)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _busy ? null : _choosePackage,
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Andere Packung wählen'),
+          ),
         ),
     ];
   }
@@ -1088,7 +1170,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    // Schmal, damit „Geöffnet“ auch bei größerer Schrift nicht umbricht.
+                    style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52), padding: const EdgeInsets.symmetric(horizontal: 8)),
                     onPressed: _canTake ? _open : null,
                     child: const Text('Geöffnet'),
                   ),

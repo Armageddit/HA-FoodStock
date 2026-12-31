@@ -2,12 +2,15 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
+import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -672,6 +675,198 @@ void main() {
       expect(active.last['expiration_date'], until.toIso8601String().substring(0, 10));
       expect(active.last['storage_location_id'], 2);
       await close(t);
+    });
+
+    group('Packung wählen', () {
+      const choose = 'Andere Packung wählen', consume = '/products/1/consume';
+      List<Object?> quantities() => [for (final i in backend.inventory) i['quantity']];
+      setUp(() => backend.version = '1.0.4');
+
+      Future<void> comeBack(WidgetTester t) async {
+        for (final s in [
+          AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed, //
+        ]) {
+          t.binding.handleAppLifecycleStateChanged(s);
+        }
+        await run(t, 5);
+      }
+
+      testWidgets('ohne Wahl bleibt es bei der zuerst ablaufenden', (t) async {
+        await scanOut(t);
+        expect(find.text(choose), findsOneWidget);
+        await tap(t, 'Auslagern');
+        expect(bodyOf(backend.sent('POST', consume).single), isNot(contains('inventory_id')));
+        expect(quantities(), [2, 0]);
+        await close(t);
+      });
+
+      testWidgets('die gewählte begrenzt die Menge und wird gebucht', (t) async {
+        await scanOut(t);
+        for (var i = 0; i < 2; i++) {
+          await t.tap(find.byTooltip('Mehr'));
+          await t.pump();
+        }
+        await tap(t, choose);
+        expect(find.text('Zuerst ablaufende'), findsOneWidget);
+        expect(find.text('Kühlschrank, 1 Stück'), findsOneWidget);
+        expect(find.textContaining('01.05.2031'), findsWidgets);
+        await tap(t, 'Keller, 2 Stück');
+        expect(find.text('Aus dieser Packung entnehmen'), findsOneWidget);
+        expect(find.textContaining('2 × 01.08.2031'), findsOneWidget, reason: 'drei sind in dieser Packung nicht');
+        expect(find.textContaining('01.05.2031'), findsNothing);
+        expect(find.text('3 Stück im Bestand'), findsOneWidget);
+        await t.tap(find.byTooltip('Mehr'), warnIfMissed: false);
+        await t.pump();
+        await tap(t, 'Auslagern');
+        expect(bodyOf(backend.sent('POST', consume).single),
+            allOf(containsPair('inventory_id', 1), containsPair('quantity', 2)));
+        expect(quantities(), [0, 1]);
+
+        // Beim nächsten Artikel gilt wieder die Vorgabe.
+        ocr.nextBarcode = milk;
+        await run(t);
+        ocr.nextBarcode = null;
+        expect(find.text('Zuerst entnehmen'), findsOneWidget);
+        await close(t);
+      });
+
+      testWidgets('zurück zur Vorgabe, Abbrechen ändert nichts', (t) async {
+        await scanOut(t);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        await tap(t, choose);
+        await tap(t, 'Abbrechen');
+        expect(find.text('Aus dieser Packung entnehmen'), findsOneWidget);
+        await tap(t, choose);
+        await tap(t, 'Zuerst ablaufende');
+        expect(find.text('Zuerst entnehmen'), findsOneWidget);
+        await tap(t, 'Auslagern');
+        expect(bodyOf(backend.sent('POST', consume).single), isNot(contains('inventory_id')));
+        await close(t);
+      });
+
+      testWidgets('Geöffnet entnimmt aus der gewählten und lagert am selben Ort ein', (t) async {
+        await scanOut(t);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        await tap(t, 'Geöffnet');
+        await tap(t, 'OK');
+        expect(quantities(), [1, 1, 1]);
+        expect(backend.inventory.last['storage_location_id'], 1);
+        await close(t);
+      });
+
+      testWidgets('nur wenn Packungen sich unterscheiden', (t) async {
+        backend.inventory.last
+          ..['expiration_date'] = '2031-08-01'
+          ..['storage_location_id'] = 1;
+        await scanOut(t);
+        expect(find.text('3 Stück im Bestand'), findsOneWidget);
+        expect(find.text(choose), findsNothing);
+        await close(t);
+      });
+
+      testWidgets('nicht auf einem Server, der sie übersehen würde', (t) async {
+        backend.version = '1.0.3';
+        await scanOut(t);
+        expect(find.text('3 Stück im Bestand'), findsOneWidget);
+        expect(find.text(choose), findsNothing);
+        // Der Server ist inzwischen aktualisiert.
+        backend.version = '1.0.4';
+        await comeBack(t);
+        expect(find.text(choose), findsOneWidget);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        // Und wieder zurück, während das Formular offen ist.
+        backend.version = '1.0.3';
+        await tap(t, 'Auslagern');
+        expect(find.textContaining('braucht der Server FoodStock 1.0.4 oder neuer'), findsOneWidget);
+        expect(find.textContaining('Jetzt gilt wieder die zuerst ablaufende.'), findsOneWidget);
+        expect(find.text(choose), findsNothing);
+        expect(backend.sent('POST', consume), isEmpty);
+        expect(quantities(), [2, 1]);
+        await close(t);
+      });
+
+      testWidgets('ohne Verbindung, die Liste nennt die Packung', (t) async {
+        await OfflineCache.refresh();
+        ServerVersion.restart();
+        backend.offline = true;
+        await scanOut(t);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        await tap(t, 'Auslagern');
+        await tap(t, '1 Buchung wartet');
+        await t.pumpAndSettle();
+        expect(find.textContaining('aus der Packung MHD 01.08.2031, Keller'), findsOneWidget);
+        await t.pageBack();
+        await run(t);
+
+        // Dieselbe Packung noch einmal: Es fehlt schon ein Stück.
+        ocr.nextBarcode = milk;
+        await run(t);
+        ocr.nextBarcode = null;
+        expect(find.text('2 Stück im Bestand'), findsOneWidget);
+        await tap(t, choose);
+        expect(find.text('Keller, 1 Stück'), findsOneWidget);
+        await tap(t, 'Abbrechen');
+
+        backend.offline = false;
+        await Outbox().flush();
+        expect(quantities(), [1, 1]);
+        await close(t);
+      });
+
+      testWidgets('was noch auf den Server wartet, ist nicht wählbar', (t) async {
+        await OfflineCache.refresh();
+        backend.offline = true;
+        await Outbox().book(PendingBooking(
+            server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: 'a', productId: 1, barcode: milk, //
+            name: 'Milch', quantity: 4, expirationDate: DateTime(2031, 9, 1), locationId: 1));
+        await scanOut(t);
+        expect(find.text('7 Stück im Bestand'), findsOneWidget);
+        await tap(t, choose);
+        await tap(t, 'Keller, 4 Stück, wartet noch auf den Server');
+        expect(find.text('Aus welcher Packung?'), findsOneWidget, reason: 'der Dialog bleibt offen');
+        await tap(t, 'Abbrechen');
+        await close(t);
+      });
+
+      testWidgets('ist sie inzwischen weg, wird das gesagt und nichts anderes gebucht', (t) async {
+        await scanOut(t);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        backend.inventory.first['quantity'] = 0;
+        await tap(t, 'Auslagern');
+        expect(find.textContaining('Diese Packung ist nicht mehr im Bestand'), findsOneWidget);
+        expect(find.textContaining('Jetzt gilt wieder die zuerst ablaufende.'), findsOneWidget);
+        expect(find.text('1 Stück im Bestand'), findsOneWidget);
+        expect(quantities(), [0, 1]);
+        expect(Outbox().waiting, isEmpty);
+
+        // Dasselbe, wenn es schon bei der Rückkehr in die App auffällt.
+        backend.stockUp(1, 2, '2031-08-01', location: 1);
+        await comeBack(t);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        backend.inventory.last['quantity'] = 0;
+        await comeBack(t);
+        expect(find.textContaining('Die gewählte Packung steht nicht mehr zur Wahl.'), findsOneWidget);
+        await close(t);
+      });
+
+      testWidgets('fällt sie weg, während „Geöffnet“ fragt, wird keine andere geöffnet', (t) async {
+        await scanOut(t);
+        await tap(t, choose);
+        await tap(t, 'Keller, 2 Stück');
+        await tap(t, 'Geöffnet');
+        backend.inventory.first['quantity'] = 0;
+        await comeBack(t);
+        await tap(t, 'OK');
+        expect(quantities(), [0, 1]);
+        expect(find.textContaining('Die gewählte Packung steht nicht mehr zur Wahl.'), findsOneWidget);
+        await close(t);
+      });
     });
   });
 

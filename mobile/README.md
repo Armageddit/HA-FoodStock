@@ -75,12 +75,33 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
   `setString` unter Android erst nach dem Schreiben der Datei zurück, bei `SharedPreferencesAsync`
   nicht.
 
+### Was der Server können muss
+
+Packungswahl und Produktbilder brauchen FoodStock 1.0.4 auf dem Server (`ServerVersion`).
+
+- Ein älterer Server übersieht die gewählte Packung stillschweigend und bucht eine andere. Die App
+  bietet die Wahl dort nicht an. Vor dem Senden fragt `Outbox` noch einmal nach der Version, denn
+  zwischen Buchen und Senden kann der Server ein anderer sein. Ist er zu alt, bleibt die Buchung als
+  abgelehnt stehen.
+- Packungen, die selbst noch auf den Server warten, haben dort noch keine Nummer und sind deshalb
+  nicht wählbar.
+
+### Produktbilder
+
+- `ProductImages` hält sie als Dateien auf dem Handy, höchstens 50 MB, je Serveradresse in einem
+  eigenen Ordner. Neu gefragt wird erst, wenn sich `updated_at` des Produkts ändert, und mit ETag.
+- `ProductImage` lädt nur, was zu sehen ist, und dekodiert auf die gezeigte Größe. Bilder nie mit
+  `Image.network` oder in voller Größe anzeigen.
+- Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
+  Die Kamera der App bleibt dabei aus.
+- Beim Anlegen eines Produkts wird kein Bild geladen oder verschickt.
+
 ## Test gegen ein echtes Backend
 
 `test/backend_contract_test.dart` prüft alle Aufrufe der App gegen ein lokal gestartetes Backend
 mit leerer Testdatenbank, `test/outbox_contract_test.dart` die Warteschlange mit verlorenen
 Antworten. Ohne die Variablen werden sie übersprungen. Sie schreiben Testdaten und lehnen deshalb
-alles außer `localhost` ab.
+alles außer `localhost` ab. Beide laufen gegen 1.0.3 und 1.0.4.
 
 ```bash
 FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_PASSWORD=... \

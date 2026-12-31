@@ -10,6 +10,7 @@ import '../models/storage_location.dart';
 import '../scan/fefo.dart';
 import 'api_config.dart';
 import 'foodstock_api_client.dart';
+import 'server_version.dart';
 
 /// Zuletzt geladene Produkte, Lagerorte und Bestände, für die Zeit ohne
 /// Verbindung. Gespeichert ist nur der Stand des eingestellten Servers.
@@ -29,6 +30,7 @@ abstract final class OfflineCache {
 
   /// Holt alles neu, solange der Server da ist.
   static Future<void> refresh() async {
+    await ServerVersion.refresh();
     try {
       for (final path in [locations, products, inventory]) {
         await fetch(path);
@@ -44,6 +46,12 @@ abstract final class OfflineCache {
   /// null, wenn sie noch nie geladen wurden.
   static Future<List<StorageLocation>?> readLocations() async =>
       _parse(await _read(locations), StorageLocation.fromJson)?.$1;
+
+  /// [ProductSuggestion.imageVersion] der bekannten Produkte, die ein Bild haben.
+  static Future<Map<int, String>> readImageVersions() async {
+    final known = _parse(await _read(products), ProductSuggestion.fromJson);
+    return {for (final p in known?.$1 ?? const <ProductSuggestion>[]) p.id!: ?p.imageVersion};
+  }
 
   /// Bekanntes Produkt zu einem Barcode, mit seinen Chargen und deren Stand.
   static Future<(ProductSuggestion, List<InventoryEntry>, DateTime)?> find(String barcode) async {
@@ -104,11 +112,10 @@ List<InventoryEntry> stockAfter(List<InventoryEntry> stock, Iterable<PendingBook
   return stock;
 }
 
-/// Das Backend entnimmt das früheste MHD zuerst.
+/// Das Backend entnimmt das früheste MHD zuerst oder aus der gewählten Packung.
 List<InventoryEntry> stockAfterTaking(List<InventoryEntry> stock, PendingBooking b) {
-  final taken = Map.fromEntries(
-    fefoPlan(stock.where((e) => e.productId == b.stockId).toList(), b.quantity).map((p) => MapEntry(p.$1, p.$2)),
-  );
+  final from = stock.where((e) => e.productId == b.stockId && (b.inventoryId == null || e.id == b.inventoryId));
+  final taken = Map.fromEntries(fefoPlan(from.toList(), b.quantity).map((p) => MapEntry(p.$1, p.$2)));
   return [
     for (final e in stock)
       if (!taken.containsKey(e))

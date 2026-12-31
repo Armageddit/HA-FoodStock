@@ -37,6 +37,7 @@ class ProductSuggestion {
   final String? manufacturer;
   final String? category;
   final String? remoteImageUrl;
+  final String? imagePath, updatedAt;
   final int? defaultStorageLocationId;
   final int stock;
 
@@ -50,10 +51,15 @@ class ProductSuggestion {
     this.manufacturer,
     this.category,
     this.remoteImageUrl,
+    this.imagePath,
+    this.updatedAt,
     this.defaultStorageLocationId,
     this.stock = 0,
     this.active = true,
   });
+
+  /// Wie bei `Product`: ändert sich mit dem Bild, null heißt keins.
+  String? get imageVersion => imagePath == null ? null : updatedAt ?? '';
 
   factory ProductSuggestion.fromJson(Map<String, dynamic> json) => ProductSuggestion(
     id: json['id'] as int?,
@@ -62,6 +68,8 @@ class ProductSuggestion {
     manufacturer: json['manufacturer'] as String?,
     category: json['category'] as String?,
     remoteImageUrl: json['remote_image_url'] as String?,
+    imagePath: json['image_path'] as String?,
+    updatedAt: json['updated_at'] as String?,
     defaultStorageLocationId: json['default_storage_location_id'] as int?,
     stock: json['stock'] as int? ?? 0,
     active: json['active'] as bool? ?? true,
@@ -74,6 +82,8 @@ class ProductSuggestion {
     'manufacturer': manufacturer,
     'category': category,
     'remote_image_url': remoteImageUrl,
+    'image_path': imagePath,
+    'updated_at': updatedAt,
     'default_storage_location_id': defaultStorageLocationId,
     'stock': stock,
     'active': active,

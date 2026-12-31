@@ -48,13 +48,13 @@ void main() {
           server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id(), productId: product, barcode: barcode, //
           name: name, brand: brand, quantity: quantity, expirationDate: until, locationId: 1);
 
-  PendingBooking take(String barcode, {int? product, int quantity = 1}) => PendingBooking(
+  PendingBooking take(String barcode, {int? product, int quantity = 1, int? package}) => PendingBooking(
       server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: id(), productId: product, barcode: barcode, //
-      name: 'Artikel', quantity: quantity);
+      name: 'Artikel', quantity: quantity, inventoryId: package);
 
-  PendingBooking opened(String barcode, {int? product, required DateTime until}) => PendingBooking(
+  PendingBooking opened(String barcode, {int? product, required DateTime until, int? package}) => PendingBooking(
       server: ApiConfig.baseUrl, createdAt: DateTime.now(), takeId: id(), addId: id(), productId: product, //
-      barcode: barcode, name: 'Artikel', quantity: 1, expirationDate: until, locationId: 2);
+      barcode: barcode, name: 'Artikel', quantity: 1, expirationDate: until, locationId: 2, inventoryId: package);
 
   /// Bucht ohne Verbindung und wartet, bis der erfolglose Versuch vorbei ist.
   Future<void> bookOffline(List<PendingBooking> bookings) async {
@@ -372,6 +372,100 @@ void main() {
       backend.answers.clear();
       await Outbox().retry(b);
       expect(stock(1), 2);
+    });
+  });
+
+  group('gewählte Packung', () {
+    const consume = '/products/1/consume';
+    List<Object?> quantities() => [for (final i in backend.inventory) i['quantity']];
+    setUp(() => backend
+      ..version = '1.0.4'
+      ..stockUp(1, 3, '2031-05-01')
+      ..stockUp(1, 3, '2031-08-01'));
+
+    test('wird gebucht, ohne Wahl nimmt der Server die zuerst ablaufende', () async {
+      expect(await Outbox().book(take(milk, product: 1, quantity: 2, package: 2)), BookingResult.sent);
+      expect(quantities(), [3, 1]);
+      backend.requests.clear();
+      expect(await Outbox().book(take(milk, product: 1)), BookingResult.sent);
+      expect(quantities(), [2, 1]);
+      expect(backend.requests.map((r) => r.url.path), [consume], reason: 'ohne Wahl ist die Version egal');
+      expect(jsonDecode(backend.requests.single.body), isNot(contains('inventory_id')));
+    });
+
+    test('übersteht Warten und Neustart und zählt richtig im Bestand', () async {
+      await OfflineCache.refresh();
+      await bookOffline([take(milk, product: 1, quantity: 2, package: 2), take(milk, product: 1)]);
+      await restart();
+      final (known, _) = (await OfflineCache.readInventory())!;
+      expect(stockAfter(known, Outbox().waiting).map((e) => (e.id, e.quantity)), [(1, 2), (2, 1)]);
+      await Outbox().flush();
+      expect(quantities(), [2, 1]);
+      final (confirmed, _) = (await OfflineCache.readInventory())!;
+      expect(confirmed.map((e) => (e.id, e.quantity)), [(1, 2), (2, 1)], reason: 'auch bestätigt richtig gemerkt');
+    });
+
+    test('geht nie an einen Server, der sie übersehen würde', () async {
+      final chosen = take(milk, product: 1, package: 2);
+      await bookOffline([chosen, take(rice, product: 2)]);
+      backend.version = '1.0.3';
+      await restart();
+      await Outbox().flush();
+      expect(backend.sent('POST', consume), isEmpty);
+      expect(backend.sent('POST', '/products/2/consume'), hasLength(1), reason: 'andere Artikel gehen weiter');
+      final left = Outbox().waiting.single;
+      expect((left.rejected, left.error),
+          (true, 'Für eine bestimmte Packung braucht der Server FoodStock 1.0.4 oder neuer.'));
+      expect(quantities(), [3, 3]);
+
+      backend.version = '1.0.4';
+      await Outbox().retry(left);
+      expect(sentIds().last, chosen.takeId);
+      expect(quantities(), [3, 2]);
+      expect(Outbox().waiting, isEmpty);
+    });
+
+    test('ist die Version nicht zu erfahren, wartet die Buchung', () async {
+      backend.answers['/'] = (503, {'detail': 'Startet noch'});
+      await bookOffline([take(milk, product: 1, package: 2)]);
+      await Outbox().flush();
+      expect(backend.sent('POST', consume), isEmpty);
+      expect(Outbox().waiting.single.rejected, isFalse);
+      backend.answers.clear();
+      await Outbox().flush();
+      expect(quantities(), [3, 2]);
+    });
+
+    for (final (package, reason) in [
+      (1, 'Diese Packung ist nicht mehr im Bestand'),
+      (9, 'Diese Packung gehört nicht zu diesem Produkt'),
+    ]) {
+      test('später abgelehnt bleibt die Buchung stehen: $reason', () async {
+        await bookOffline([take(milk, product: 1, package: package)]);
+        backend.inventory.first['quantity'] = 0;
+        await Outbox().flush();
+        expect((Outbox().waiting.single.rejected, Outbox().waiting.single.error), (true, reason));
+        expect(quantities(), [0, 3], reason: 'keine andere Packung stattdessen');
+        await expectLater(Outbox().book(take(milk, product: 1, package: package)), completion(BookingResult.queued),
+            reason: 'wartet hinter der abgelehnten');
+      });
+    }
+
+    test('Geöffnet entnimmt aus ihr', () async {
+      final b = opened(milk, product: 1, until: DateTime(2031, 1, 4), package: 2);
+      expect(await Outbox().book(b), BookingResult.sent);
+      expect(quantities(), [3, 2, 1]);
+      expect(backend.inventory.last, containsPair('expiration_date', '2031-01-04'));
+    });
+
+    test('Buchungen einer älteren App-Version bleiben lesbar', () async {
+      final old = take(milk, product: 1).toJson()
+        ..remove('inventory_id')
+        ..remove('package_text');
+      SharedPreferences.setMockInitialValues({'outbox': jsonEncode([old])});
+      Outbox.restart();
+      await Outbox().flush();
+      expect(quantities(), [2, 3]);
     });
   });
 

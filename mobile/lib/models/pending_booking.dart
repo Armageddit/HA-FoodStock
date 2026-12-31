@@ -18,6 +18,10 @@ class PendingBooking {
   final String name;
   final String? brand, category;
   final int quantity;
+
+  /// Aus genau dieser Packung entnehmen, sonst aus der zuerst ablaufenden.
+  final int? inventoryId;
+  final String? packageText; // für die Anzeige
   final DateTime? expirationDate;
   final int? locationId;
   final String? locationName; // für die Anzeige
@@ -45,6 +49,8 @@ class PendingBooking {
     this.brand,
     this.category,
     required this.quantity,
+    this.inventoryId,
+    this.packageText,
     this.expirationDate,
     this.locationId,
     this.locationName,
@@ -52,7 +58,8 @@ class PendingBooking {
     this.taken = false,
     this.rejected = false,
     this.error,
-  }) : assert(takeId != null || addId != null);
+  }) : assert(takeId != null || addId != null),
+       assert(inventoryId == null || takeId != null);
 
   bool get isOpening => takeId != null && addId != null;
   String get title => brandedName(name, brand);
@@ -78,6 +85,8 @@ class PendingBooking {
     brand: json['brand'] as String?,
     category: json['category'] as String?,
     quantity: json['quantity'] as int,
+    inventoryId: json['inventory_id'] as int?,
+    packageText: json['package_text'] as String?,
     expirationDate: json['expiration_date'] == null ? null : DateTime.parse(json['expiration_date'] as String),
     locationId: json['location_id'] as int?,
     locationName: json['location_name'] as String?,
@@ -98,6 +107,8 @@ class PendingBooking {
     'brand': brand,
     'category': category,
     'quantity': quantity,
+    'inventory_id': inventoryId,
+    'package_text': packageText,
     'expiration_date': expirationDate?.toIso8601String(),
     'location_id': locationId,
     'location_name': locationName,

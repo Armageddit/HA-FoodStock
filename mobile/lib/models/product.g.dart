@@ -14,6 +14,7 @@ Product _$ProductFromJson(Map<String, dynamic> json) => Product(
   category: json['category'] as String?,
   unit: json['unit'] as String,
   imagePath: json['image_path'] as String?,
+  updatedAt: json['updated_at'] as String?,
   defaultStorageLocationId: (json['default_storage_location_id'] as num?)
       ?.toInt(),
   minimumStock: (json['minimum_stock'] as num).toInt(),
@@ -30,6 +31,7 @@ Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
   'category': instance.category,
   'unit': instance.unit,
   'image_path': instance.imagePath,
+  'updated_at': instance.updatedAt,
   'default_storage_location_id': instance.defaultStorageLocationId,
   'minimum_stock': instance.minimumStock,
   'ideal_stock': instance.idealStock,

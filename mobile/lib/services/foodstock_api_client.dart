@@ -47,16 +47,30 @@ class FoodStockApiClient {
   void clearAccessToken() => _accessToken = null;
 
   Future<dynamic> getJson(String path) => _json('GET', path);
-  Future<dynamic> postJson(String path, Map<String, dynamic> body) => _json('POST', path, body: body);
+  Future<dynamic> postJson(String path, Map<String, dynamic> body, {Duration? timeout}) =>
+      _json('POST', path, body: body, timeout: timeout);
   Future<dynamic> patchJson(String path, Map<String, dynamic> body) => _json('PATCH', path, body: body);
   Future<dynamic> deleteJson(String path) => _json('DELETE', path);
+
+  /// Schickt eine Datei als Formularfeld `file`. [type] ist z. B. `image/jpeg`.
+  Future<dynamic> postFile(String path, Uint8List bytes, String type, {Duration? timeout}) =>
+      _json('POST', path, file: (bytes, type), timeout: timeout);
+
+  /// Lädt eine Datei. Ist die mit [etag] noch aktuell, sind die Bytes null.
+  Future<(Uint8List? bytes, String? etag)> getFile(String path, {String? etag, Duration? timeout}) async {
+    final response = await send('GET', path, headers: {'If-None-Match': ?etag}, timeout: timeout);
+    if (response.statusCode == 304) return (null, etag);
+    if (response.statusCode != 200) _decode(response);
+    return (response.bodyBytes, response.headers['etag']);
+  }
 
   /// `POST /auth/token` erwartet Formulardaten statt JSON.
   Future<dynamic> login(String username, String password) async =>
       _decode(await send('POST', '/auth/token', form: {'username': username, 'password': password}));
 
-  Future<dynamic> _json(String method, String path, {Map<String, dynamic>? body}) async {
-    final response = await send(method, path, json: body);
+  Future<dynamic> _json(String method, String path,
+      {Map<String, dynamic>? body, (Uint8List, String)? file, Duration? timeout}) async {
+    final response = await send(method, path, json: body, file: file, timeout: timeout);
     if (response.statusCode == 401 && hasToken) onUnauthorized?.call();
     final data = _decode(response);
     successes.value++;
@@ -83,6 +97,8 @@ class FoodStockApiClient {
     String path, {
     Map<String, dynamic>? json,
     Map<String, String>? form,
+    (Uint8List bytes, String type)? file,
+    Map<String, String> headers = const {},
     String? baseUrl,
     Duration? timeout,
   }) async {
@@ -94,16 +110,22 @@ class FoodStockApiClient {
     }
 
     Future<http.Response> attempt() async {
-      final request = http.Request(method, uri);
+      final request = file == null ? http.Request(method, uri) : http.MultipartRequest(method, uri);
+      request.headers.addAll(headers);
       // Der Token geht nur an den eingestellten Server, nie an eine Adresse,
       // die gerade erst geprüft wird.
       if (hasToken && (baseUrl == null || baseUrl == ApiConfig.baseUrl)) {
         request.headers['Authorization'] = 'Bearer $_accessToken';
       }
-      if (json != null) {
+      if (request is http.MultipartRequest) {
+        final (bytes, type) = file!;
+        // Ohne ausdrücklichen Typ lehnt das Backend die Datei ab.
+        request.files.add(
+            http.MultipartFile.fromBytes('file', bytes, filename: 'bild', contentType: http.MediaType.parse(type)));
+      } else if (request is http.Request && json != null) {
         request.headers['Content-Type'] = 'application/json';
         request.body = jsonEncode(json);
-      } else if (form != null) {
+      } else if (request is http.Request && form != null) {
         request.bodyFields = form;
       }
       final response = await http.Response.fromStream(await httpClient.send(request));
