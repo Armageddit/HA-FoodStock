@@ -1,17 +1,19 @@
-# foodstockmobile
+# FoodStock Mobile
 
-FoodStock Mobile - Haltbarkeits-Tracking
+Android-App (Flutter) für FoodStock. Sie spricht ausschließlich die REST-API des Backends an.
 
-## Getting Started
+```bash
+cd mobile
+flutter pub get
+flutter analyze
+flutter test test/widget_test.dart test/model_tests.dart
+flutter build apk --release --split-per-abi
+```
 
-This project is a starting point for a Flutter application.
+`model_tests.dart` muss ausdrücklich genannt werden, weil `flutter test` ohne Angabe nur
+Dateien mit der Endung `_test.dart` ausführt.
 
-A few resources to get you started if this is your first Flutter project:
+Die Versionsnummer steht an zwei Stellen und muss an beiden gleich sein:
+`pubspec.yaml` und `lib/core/app_version.dart`.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Die Backend-Adresse ist in `lib/services/api_config.dart` voreingestellt.
