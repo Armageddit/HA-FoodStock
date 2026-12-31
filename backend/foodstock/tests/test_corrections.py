@@ -53,7 +53,7 @@ class Corrections(unittest.TestCase):
     def consume(self, pid, quantity, **fields): return self.book(f"/products/{pid}/consume", quantity=quantity, **fields)["stock"]
     def stock(self, pid): return self.http.get(f"/products/{pid}").json()["stock"]
     def entries(self, pid, status="active"): return {i["id"]: i["quantity"] for i in self.http.get("/inventory", params={"status_filter": status}).json() if i["product_id"] == pid}
-    def missing(self, pid): return list(self.entries(pid, "missing").values())
+    def missing(self, pid): return [quantity for _, quantity in sorted(self.entries(pid, "missing").items())]
     def history(self, pid):
         rows = sorted((t["Transaction"] for t in self.http.get("/transactions", params={"limit": 500}).json()), key=lambda t: t["id"])
         return [(t["event"], t["quantity_delta"], t["reason"]) for t in rows if t["product_id"] == pid]
@@ -103,7 +103,8 @@ class Corrections(unittest.TestCase):
 
     def test_the_update_changes_nothing_by_itself(self):
         pid, early, late = self.leftover(2, (3, 5), (1, 50))
-        def shown(): return [self.http.get(path).json() for path in ("/products", "/inventory", "/expiring", "/dashboard", "/transactions")]
+        # PostgreSQL may return entries with the same date in a different order each time.
+        def shown(): return self.http.get("/dashboard").json(), *[sorted(self.http.get(path).json(), key=str) for path in ("/products", "/inventory", "/expiring", "/transactions")]
         before = shown()
         startup()
         self.assertEqual(shown(), before)
