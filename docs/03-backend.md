@@ -17,6 +17,7 @@ The backend is responsible for:
 -   Product image storage
 -   Barcode lookup
 -   Recipe-prompt generation
+-   Home Assistant sensors and daily expiration message
 -   PostgreSQL access
 
 The backend is authoritative for all business-critical inventory operations.
@@ -72,10 +73,22 @@ FoodStock-Home
 │
 ├── Recipe prompt generation
 │
+├── Home Assistant connection (app/homeassistant.py)
+│
 └── PostgreSQL
 ```
 
 The backend is intentionally kept as the single authority for persistent application state.
+
+## Home Assistant Connection
+
+`app/homeassistant.py` runs in a background thread and talks to Home Assistant through the Supervisor proxy (`http://supervisor/core/api`, `homeassistant_api: true`, `SUPERVISOR_TOKEN`).
+
+-   Every committed database session wakes the thread. It also refreshes once a minute, because states set through the API do not survive a restart of Home Assistant.
+-   The daily message is sent at most once a day. The date of the last message is stored in `homeassistant-last-message.txt` in the data directory.
+-   Without `SUPERVISOR_TOKEN` the connection stays off. If Home Assistant does not answer, API requests are not affected and the problem is logged once.
+
+Sensors, options and a dashboard example are described in `backend/foodstock/README.md`.
 
 ## Database Access
 
@@ -132,13 +145,22 @@ Authorization: Bearer <token>
 
 The endpoint returns information about the authenticated user.
 
+### Session end and login attempts
+
+Each token contains a mark derived from the user's password hash. A new password changes the hash, so
+all older tokens of that user become invalid. Tokens issued before version 1.0.4 have no mark and are
+accepted as long as the password has not been changed since.
+
+Wrong passwords are counted in memory per user name and address: five per minute. Attempts for the same
+name and address are checked one after the other, so simultaneous correct logins do not count. An unknown
+user name takes as long to check as a wrong password.
+
 ### Current limitations
 
 The current implementation does not provide:
 
 -   refresh tokens
--   server-side logout
--   token revocation
+-   server-side logout of a single session
 -   token deny-listing
 
 These are future improvements if the application's security requirements make them necessary.
@@ -222,7 +244,11 @@ This ensures that stock with the earliest known expiration date is consumed firs
 
 Inventory without an expiration date is handled after inventory with a known expiration date.
 
-The selected rows are locked during the operation to prevent conflicting concurrent inventory consumption.
+Every booking first locks the product row. Bookings of the same product, changes of its targets, its image and its shopping-list entry therefore happen one after the other, and each one sees the result of the previous one.
+
+The lock ends together with the change, also if it is refused. A request that has to wait too long is answered with `503`. The limit is 4 seconds, but PostgreSQL counts it for each step of waiting. If several requests wait for the same product, one of them can take longer than that in total.
+
+Endpoints that wait for the network run in the event loop of the server. They must reach the database only through `run_in_threadpool`, otherwise a single waiting request would stop the whole server.
 
 ### Negative stock
 
@@ -242,6 +268,10 @@ This preserves the distinction between:
 
 The corresponding transaction is recorded as well.
 
+If only missing inventory is open when new stock arrives, more was taken than was booked. The user decides where it came from (`settle_missing`): from the new packages, which are then reduced by it, or from packages that were never booked. In the second case, which is the default, the new stock appears with its full quantity and the missing inventory is written off. Both are recorded as corrections. A product therefore has either active or missing inventory, never both.
+
+Until version 1.0.3 both could exist at once, so the list showed more packages than the total stock. The update does not change such data, and neither do consumption and new stock. The product reports the difference as `surplus` until an administrator corrects it and names the packages that are gone.
+
 ## Inventory Corrections
 
 Administrators can correct inventory through:
@@ -254,7 +284,9 @@ A correction must have a non-zero quantity delta.
 
 Positive corrections add active inventory.
 
-Negative corrections are represented as missing inventory.
+Negative corrections reduce the packages the administrator names. The backend never chooses between packages: if it is not clear which ones are gone, it refuses the correction. Only what exceeds all packages becomes missing inventory.
+
+After a correction, the packages and the total stock match again.
 
 Corrections are recorded in the transaction history.
 
@@ -268,7 +300,7 @@ client_operation_id
 
 The identifier is persisted with the corresponding transaction and is protected by a unique database constraint.
 
-This provides server-side idempotency for supported inventory commands.
+This provides server-side idempotency for supported inventory commands. It also holds if the same operation arrives several times at once.
 
 The intended flow is:
 

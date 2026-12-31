@@ -1,0 +1,13 @@
+configuration:
+  expiring_days:
+    name: "Bald ablaufend: Anzahl Tage"
+    description: "So viele Tage vor dem MHD gilt ein Artikel als bald ablaufend. Gilt für den Sensor und die Tagesmeldung."
+  notification_enabled:
+    name: "Tagesmeldung"
+    description: "Einmal am Tag melden, was abgelaufen ist oder bald abläuft."
+  notification_time:
+    name: "Uhrzeit der Tagesmeldung"
+    description: "Zum Beispiel 08:00. Läuft das Add-on zu dieser Zeit nicht, kommt die Meldung nach dem Start."
+  notification_service:
+    name: "Dienst für die Tagesmeldung"
+    description: "Leer: Benachrichtigung in Home Assistant. Für das Handy zum Beispiel notify.mobile_app_handy."

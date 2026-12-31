@@ -7,8 +7,8 @@
 | `betrieb/` | Installationsanleitungen (PostgreSQL / TimescaleDB) |
 | `archiv/` | Alte Arbeitsdokumente, siehe unten |
 
-Verbindlich für die API ist der Code in `backend/foodstock/app/main.py`. `05-api.md` und
-`../openapi/openapi.yaml` beschreiben ihn, sind aber von Hand gepflegt.
+Verbindlich für die API ist der Code in `backend/foodstock/app/main.py`. `../openapi/openapi.yaml`
+wird daraus erzeugt, `05-api.md` ist von Hand gepflegt.
 
 ## Archiv
 
