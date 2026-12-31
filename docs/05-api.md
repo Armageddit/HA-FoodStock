@@ -61,7 +61,15 @@ The client should send the token with subsequent authenticated requests:
 Authorization: Bearer <jwt>
 ```
 
-The current implementation does not provide refresh tokens, logout, or server-side token revocation.
+After five wrong passwords for the same user name from the same address within a minute, the endpoint answers
+`429` until the oldest of them is a minute old. `Retry-After` contains the seconds to wait. A successful
+login resets the counter. Other users and other addresses are not affected.
+
+A new password ends all sessions of that user: every request with an older token returns `401`. This
+also applies to administrators who change their own password. Tokens issued before version 1.0.4 stay
+valid until they expire or the password is changed.
+
+The current implementation does not provide refresh tokens or logout.
 
 ## Current User
 
@@ -159,7 +167,7 @@ Authorization: Bearer <admin-token>
 
 Users can be activated/deactivated and their roles can be changed.
 
-An administrator cannot deactivate their own account.
+An administrator cannot deactivate their own account or remove their own administrator role (`422`).
 
 ## Storage Locations
 
@@ -224,7 +232,10 @@ Authorization: Bearer <token>
 
 Product creation is available to authenticated users.
 
-A barcode must be unique when provided.
+A barcode must be unique when provided. An empty barcode counts as none.
+
+`minimum_stock` and `ideal_stock` can be at most 100000. Larger values stored by older versions stay
+readable. `default_storage_location_id` must be the ID of an existing storage location.
 
 ### Update product
 
@@ -271,13 +282,61 @@ image/png
 image/webp
 ```
 
+The form field is called `file`. Its declared type must be one of these, and the file signature must
+belong to one of these formats as well. The signature decides how the image is stored and delivered.
+
 Maximum upload size:
 
 ```text
 10 MB
 ```
 
-The image is stored in the persistent FoodStock filesystem.
+A larger upload is stopped while it is being received. The image is stored in the persistent FoodStock
+filesystem and replaces the previous one. The response is the product. Its `updated_at` changes with
+every new image, while `image_path` can stay the same.
+
+Returns `413` if the image is too large, `415` if it is not an allowed image and `422` if the file is
+missing.
+
+### Load product image
+
+```http
+GET /products/{product_id}/image
+Authorization: Bearer <token>
+If-None-Match: "<etag of the stored copy>"
+```
+
+Returns the image itself, or `404` if the product has none. The response contains an `ETag`. A client
+that sends it back in `If-None-Match` receives an empty `304` as long as the image is unchanged.
+
+### Take the image from Open Food Facts
+
+```http
+POST /products/{product_id}/image/external
+Authorization: Bearer <admin-token>
+```
+
+Looks up the product's barcode at Open Food Facts, stores the image found there and returns the
+product. All other product data stays unchanged. The request has no body and can take up to 20 seconds.
+
+The image is only loaded via HTTPS from `openfoodfacts.org` and its subdomains, also after redirects.
+The rules for uploads regarding size and format apply here too.
+
+-   `404` if Open Food Facts has no image
+-   `422` if the product has no barcode
+-   `502` if Open Food Facts cannot be reached or does not deliver a usable image
+
+In all these cases an existing image is kept.
+
+### Delete product image
+
+```http
+DELETE /products/{product_id}/image
+Authorization: Bearer <admin-token>
+```
+
+Removes the image and returns the product with `image_path: null`. Deleting a missing image is not an
+error.
 
 ## Barcode Lookup
 
@@ -351,6 +410,7 @@ The request can contain:
 -   Quantity
 -   Optional expiration date
 -   Optional storage location
+-   Optional `settle_missing`, `false` if left out
 -   Optional `client_operation_id`
 
 The backend creates an inventory entry.
@@ -358,6 +418,29 @@ The backend creates an inventory entry.
 If no storage location is supplied, the product's default storage location is used when available.
 
 A successful response contains the created inventory ID and current product stock.
+
+#### New packages while stock is missing
+
+A negative `stock` means that more was taken than was booked. Only the user knows whether this was
+already part of the new packages. A client should ask and answer with `settle_missing`. Example with a
+`stock` of -2 and 6 new:
+
+| `settle_missing` | Meaning | New entry | `stock` |
+|---|---|---|---|
+| `true` | The 2 were taken from these packages | 4 | 4 |
+| `false` | The 2 came from packages that were never booked | 6 | 6 |
+
+If more is missing than is added, `true` uses the new entry up at once: with a `stock` of -8 and 6 new,
+the entry is `consumed` and `stock` is -2.
+
+`settle_missing` has no effect if nothing is missing, or if other packages are listed (`surplus` above
+0). In the second case only a correction resolves the missing stock.
+
+The transaction `added` always shows the full quantity. Further transactions `corrected` explain the rest:
+
+-   `true`: `schon vor dem Einlagern entnommen` for the new entry, with its `expiration_date`, and
+    `Fehlmenge mit der neuen Packung verrechnet` for the missing stock. Together they are 0.
+-   `false`: `Fehlmenge beim Einlagern ausgebucht` for the missing stock.
 
 ### Consume inventory
 
@@ -371,11 +454,29 @@ The request specifies:
 
 -   Quantity
 -   Optional reason
+-   Optional `inventory_id`
 -   Optional `client_operation_id`
 
-The client does not select individual inventory entries.
+Without `inventory_id` the backend selects the inventory entries itself and performs FEFO consumption.
 
-The backend performs FEFO consumption.
+### Consume a specific package
+
+With `inventory_id` (the `id` from `GET /inventory`) exactly this entry is reduced:
+
+```json
+{
+  "quantity": 1,
+  "inventory_id": 17,
+  "client_operation_id": "550e8400-e29b-41d4-a716-446655440000"
+}
+```
+
+Idempotency, transaction history and shopping list work as in a normal consumption, and so does the
+response. No other entry is touched and no missing stock is created. If the entry cannot supply the
+quantity, nothing is booked:
+
+-   `404` if the entry does not exist or belongs to another product
+-   `409` if the entry is no longer active or holds less than the requested quantity
 
 ### FEFO
 
@@ -399,17 +500,59 @@ Inventory correction is an administrator operation.
 
 The request specifies:
 
--   Quantity delta
--   Reason
+-   `quantity_delta`: new total stock minus current `stock`, from -1000 to 1000
+-   `reason`: at least 3 characters
+-   `packages`: the packages that are gone, with their `id` from `GET /inventory`
 -   Optional `client_operation_id`
 
-A zero quantity delta is rejected.
+```json
+{
+  "quantity_delta": -3,
+  "reason": "Nachgezählt",
+  "packages": [
+    {"inventory_id": 7, "quantity": 2},
+    {"inventory_id": 9, "quantity": 1}
+  ],
+  "client_operation_id": "550e8400-e29b-41d4-a716-446655440000"
+}
+```
 
-Positive corrections create active stock.
+The quantities in `packages` must add up to what is on the list too much:
 
-Negative corrections create missing stock.
+```text
+sum of all active entries of the product - max(0, new total stock)
+```
 
-The correction is recorded as a transaction.
+Normally this is the amount of the correction, or all packages if more is gone than was there. The
+rest then becomes missing stock.
+
+The backend never chooses between packages. `packages` can be left out, empty or `null` if there is
+nothing to choose: no package or every package is gone, or the product has only one active entry. A
+client can propose the first entries of `GET /inventory`, which are in the order of consumption.
+
+Positive corrections settle missing stock first. The rest becomes a new entry without an expiration date.
+
+If the correction is refused, nothing is booked:
+
+-   `404` if an entry does not exist or belongs to another product
+-   `409` if an entry is no longer active or holds less than the requested quantity
+-   `422` if `packages` is needed but missing, does not add up, or names an entry twice
+-   `422` if `quantity_delta` is 0, except to resolve a `surplus`
+
+Each entry touched is recorded as a transaction with the event `corrected`.
+
+### Surplus from older versions
+
+Until version 1.0.3, corrections downwards left the packages on the list. Such products list more than
+their `stock`, and `GET /products/{product_id}` reports the difference as `surplus`. It stays until a
+correction, because only the user knows which packages are gone. Example: `stock` 3, listed 5,
+`surplus` 2.
+
+-   3 are really there: `quantity_delta` 0 with `packages` of 2 together
+-   4 are really there: `quantity_delta` 1 with `packages` of 1 together
+-   5 are really there: `quantity_delta` 2 without `packages`
+
+After any correction `surplus` is 0.
 
 ### List inventory
 
@@ -467,11 +610,12 @@ Typical response:
 
 ```json
 {
-  "status": "already_applied"
+  "status": "already_applied",
+  "stock": 5
 }
 ```
 
-For consumption and correction, the response also includes the current stock.
+This also applies if the same operation arrives several times at once.
 
 This mechanism is intended to support safe retries and the planned offline-first mobile application.
 
@@ -507,6 +651,9 @@ The current implementation identifies a shopping-list entry by product ID.
 
 The status update is associated with the authenticated user.
 
+If new stock is added and the product is still below its minimum stock, a `purchased` item returns to
+`on_list` with the remaining quantity. If nothing is missing any more, the item is removed.
+
 ## Transactions
 
 Transaction history is restricted to administrators.
@@ -525,6 +672,8 @@ The current result limit range is:
 ```
 
 The transaction response contains the transaction data together with associated product and user information.
+`expiration_date` is the date of the package that was changed. It is `null` for packages without a date
+and for missing stock.
 
 The transaction table is currently the authoritative history of inventory mutations.
 
@@ -552,6 +701,7 @@ Common examples include:
 ```text
 200 OK
 201 Created
+304 Not Modified
 400 Bad Request
 401 Unauthorized
 403 Forbidden
@@ -560,6 +710,9 @@ Common examples include:
 413 Payload Too Large
 415 Unsupported Media Type
 422 Validation Error
+429 Too Many Requests
+502 Bad Gateway
+503 Service Unavailable
 ```
 
 The exact response body depends on the endpoint and FastAPI validation behavior.
@@ -571,6 +724,17 @@ The current application uses FastAPI's standard error format:
 ```json
 {
   "detail": "..."
+}
+```
+
+`503` means that nothing was changed and the same request can be sent again: another change of the same
+product took too long, or, for `/health`, the database cannot be reached.
+
+`detail` is always one German text that can be shown to the user, also for invalid input (`422`):
+
+```json
+{
+  "detail": "Name fehlt, Sollbestand darf höchstens 100000 sein"
 }
 ```
 
@@ -665,6 +829,14 @@ The interactive documentation is available at:
 ```
 
 This generated specification should be treated as the most direct representation of the currently implemented endpoint surface.
+
+`openapi/openapi.yaml` is a copy of it. A backend test fails if the file no longer matches. It is
+written anew with:
+
+```bash
+cd backend/foodstock
+python tests/test_openapi.py --write
+```
 
 When the mobile application is developed, the API documentation and generated OpenAPI schema should be kept synchronized with the backend implementation.  
 :::{"fallbackMarkdown":"","reference":{"matched\_text":" ","prefix":null,"start\_idx":30033,"end\_idx":30033,"safe\_urls":\[\],"refs":\[\],"alt":"","prompt\_text":null,"type":"sources\_footnote","sources":\[{"title":"HA-FoodStock/docs/03-backend.md at docs · Armageddit/HA-FoodStock · GitHub","url":"https://github.com/Armageddit/HA-FoodStock/blob/docs/docs/03-backend.md","attribution":"GitHub"}\],"has\_images":false},"showLoginRequiredCard":false}

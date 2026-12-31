@@ -128,7 +128,6 @@ The following are not currently implemented:
 -   Alembic migration infrastructure
 -   direct AI API integration
 -   meal planning
--   Home Assistant entity integration
 
 * * *
 

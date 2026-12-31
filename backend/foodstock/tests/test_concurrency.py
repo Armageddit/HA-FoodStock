@@ -1,0 +1,244 @@
+"""Requests at the same time. SQLite has no row locks, so most of these tests need PostgreSQL and are skipped without it.
+
+With an empty PostgreSQL database, all tests of this folder run on it, because this file is loaded first:
+FOODSTOCK_TEST_POSTGRES=postgresql+psycopg://user:password@host/empty_database python -m unittest discover tests
+"""
+import os
+import tempfile
+import unittest
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+_tmp = tempfile.TemporaryDirectory()
+os.environ.update(
+    DATABASE_URL=os.getenv("FOODSTOCK_TEST_POSTGRES") or f"sqlite:///{_tmp.name}/test.db",
+    FOODSTOCK_DATA_DIR=_tmp.name,
+    JWT_SECRET="only-for-tests-" + "x" * 32,
+    INITIAL_ADMIN_USERNAME="tester",
+    INITIAL_ADMIN_PASSWORD="only-for-tests",
+)
+
+from fastapi import HTTPException  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import NullPool, create_engine, text  # noqa: E402
+
+from app.database import SessionLocal, engine  # noqa: E402
+from app.main import DATA_DIR, app, book, product_out  # noqa: E402
+from app.models import User  # noqa: E402
+
+ROUNDS = 15
+IMAGES = [{"file": ("x", start + bytes(1000), kind)} for start, kind in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))]
+
+
+@unittest.skipUnless(engine.dialect.name == "postgresql", "needs FOODSTOCK_TEST_POSTGRES")
+class AtTheSameTime(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._context = TestClient(app, raise_server_exceptions=False)
+        cls.http = cls._context.__enter__()
+        cls.http.headers["Authorization"] = "Bearer " + cls.http.post("/auth/token", data={"username": "tester", "password": "only-for-tests"}).json()["access_token"]
+        cls.workers = ThreadPoolExecutor(6)
+        cls.numbers = iter(range(80000000, 80010000))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.workers.shutdown(); cls._context.__exit__(None, None, None)
+
+    def product(self, **fields): return self.http.post("/products", json={"name": "Gleichzeitig", **fields}).json()["id"]
+    def add(self, product_id, quantity=1, **fields): return self.http.post("/inventory", json={"product_id": product_id, "quantity": quantity, **fields}).json()["inventory_id"]
+    def stock(self, product_id): return self.http.get(f"/products/{product_id}").json()["stock"]
+    def shopping(self, product_id): return next((i["quantity"] for i in self.http.get("/shopping-list").json() if i["product_id"] == product_id), None)
+
+    def send(self, method, path, body, files=None): return self.http.request(method, path, json=body, files=files)
+
+    def together(self, *requests):
+        """Send all requests at once. Returns how often each status occurred. Fails instead of waiting forever."""
+        try: answers = list(self.workers.map(lambda request: self.send(*request), requests, timeout=30))
+        except TimeoutError: self.stands_still()
+        return Counter(f"{a.status_code} {a.json().get('status', '') if a.status_code < 300 else ''}".strip() for a in answers)
+
+    def stands_still(self):
+        """End the connections of the server, otherwise the test would never finish."""
+        with self.other_connection() as db: db.execute(text("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()"))
+        self.fail("The server stands still")
+
+    @contextmanager
+    def other_connection(self):
+        """A connection next to those of the server, for example to hold a lock."""
+        other = create_engine(engine.url, poolclass=NullPool)
+        with other.connect() as db: yield db
+
+    def test_the_same_operation_is_booked_once(self):
+        total = Counter()
+        for _ in range(ROUNDS):
+            p = self.product(minimum_stock=9); entry = self.add(p, 4)
+            for path, body, expected in (
+                ("/inventory", {"product_id": p, "quantity": 2}, 6),
+                (f"/products/{p}/consume", {"quantity": 1}, 5),
+                (f"/products/{p}/consume", {"quantity": 3, "inventory_id": entry}, 2),
+                (f"/products/{p}/consume", {"quantity": 4}, -2),
+                (f"/products/{p}/correct", {"quantity_delta": 3, "reason": "gezählt"}, 1),
+                (f"/products/{p}/correct", {"quantity_delta": -2, "reason": "gezählt"}, -1),
+            ):
+                body["client_operation_id"] = str(uuid4())
+                total += self.together(*[("POST", path, body)] * 4)
+                self.assertEqual((self.stock(p), self.shopping(p)), (expected, 9 - expected), (path, body))
+        self.assertEqual(total, {"201 created": ROUNDS, "201 already_applied": 3 * ROUNDS, "200 consumed": 3 * ROUNDS, "200 corrected": 2 * ROUNDS, "200 already_applied": 15 * ROUNDS})
+
+    def test_one_operation_number_for_different_products_is_booked_once(self):
+        total = Counter()
+        for _ in range(ROUNDS):
+            products = [self.product() for _ in range(4)]; operation = str(uuid4())
+            total += self.together(*[("POST", "/inventory", {"product_id": p, "client_operation_id": operation}) for p in products])
+            self.assertEqual(sum(self.stock(p) for p in products), 1)
+        self.assertEqual(total, {"201 created": ROUNDS, "201 already_applied": 3 * ROUNDS})
+
+    def test_different_bookings_of_one_product_add_up(self):
+        total = Counter()
+        for _ in range(ROUNDS):
+            p = self.product(minimum_stock=22); entries = [self.add(p, 4) for _ in range(2)]
+            total += self.together(
+                ("POST", "/inventory", {"product_id": p, "quantity": 5}), ("POST", "/inventory", {"product_id": p, "quantity": 1}),
+                *[("POST", f"/products/{p}/consume", {"quantity": 1, "inventory_id": entry}) for entry in entries],
+                ("POST", f"/products/{p}/consume", {"quantity": 2}), ("POST", f"/products/{p}/correct", {"quantity_delta": -1, "reason": "gezählt", "packages": [{"inventory_id": entries[1], "quantity": 1}]}),
+            )
+            self.assertEqual((self.stock(p), self.shopping(p)), (9, 13))
+        self.assertEqual(total, {"201 created": 2 * ROUNDS, "200 consumed": 3 * ROUNDS, "200 corrected": ROUNDS})
+
+    def test_first_bookings_of_an_empty_product(self):
+        for _ in range(ROUNDS):
+            p = self.product()
+            self.http.patch(f"/products/{p}", json={"name": "x", "minimum_stock": 4})
+            self.assertEqual(self.together(*[("POST", "/inventory", {"product_id": p})] * 4), {"201 created": 4})
+            self.assertEqual((self.stock(p), self.shopping(p)), (4, None))
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/consume", {"quantity": 2})] * 4), {"200 consumed": 4})
+            self.assertEqual((self.stock(p), self.shopping(p)), (-4, 8))
+
+    def entries(self, product_id, status="active"): return {i["id"]: i["quantity"] for i in self.http.get("/inventory", params={"status_filter": status}).json() if i["product_id"] == product_id}
+
+    def test_missing_stock_is_written_off_once(self):
+        for _ in range(ROUNDS):
+            p = self.product(); self.http.post(f"/products/{p}/consume", json={"quantity": 5})
+            self.assertEqual(self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 2})] * 4), {"201 created": 4})
+            self.assertEqual((self.stock(p), list(self.entries(p).values()), self.entries(p, "missing")), (8, [2] * 4, {}))
+
+    def test_missing_stock_is_taken_from_a_new_package_once(self):
+        for _ in range(ROUNDS):
+            p = self.product(minimum_stock=9); self.http.post(f"/products/{p}/consume", json={"quantity": 2})
+            new = {"product_id": p, "quantity": 6, "settle_missing": True, "client_operation_id": str(uuid4())}
+            # Consumption before or after: both are taken from the new package.
+            self.assertEqual(self.together(*[("POST", "/inventory", new)] * 3, *[("POST", f"/products/{p}/consume", {"quantity": 1})] * 3), {"201 created": 1, "201 already_applied": 2, "200 consumed": 3})
+            self.assertEqual((self.stock(p), list(self.entries(p).values()), self.entries(p, "missing"), self.shopping(p)), (1, [1], {}, 8))
+
+    def test_two_new_packages_settle_missing_stock_once(self):
+        for _ in range(ROUNDS):
+            p = self.product(); self.http.post(f"/products/{p}/consume", json={"quantity": 2})
+            self.assertEqual(self.together(*[("POST", "/inventory", {"product_id": p, "quantity": 6, "settle_missing": True})] * 3), {"201 created": 3})
+            self.assertEqual((self.stock(p), sorted(self.entries(p).values()), self.entries(p, "missing")), (16, [4, 6, 6], {}))
+
+    def test_two_corrections_of_the_same_packages(self):
+        for _ in range(ROUNDS):
+            p = self.product(); first, second = self.add(p, 2), self.add(p, 3)
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/correct", {"quantity_delta": -3, "reason": "gezählt", "packages": [{"inventory_id": first, "quantity": 2}, {"inventory_id": second, "quantity": 1}]})] * 3), {"200 corrected": 1, "409": 2})
+            self.assertEqual((self.stock(p), self.entries(p), self.entries(p, "missing")), (2, {second: 2}, {}))
+
+    def test_an_exhausted_package_is_refused(self):
+        for _ in range(ROUNDS):
+            p = self.product(); entry = self.add(p, 3)
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/consume", {"quantity": 1, "inventory_id": entry})] * 5), {"200 consumed": 3, "409": 2})
+            self.assertEqual(self.stock(p), 0)
+
+    def test_bookings_while_product_and_list_are_changed(self):
+        for _ in range(ROUNDS):
+            p = self.product(minimum_stock=2); self.add(p)
+            total = self.together(
+                ("POST", "/inventory", {"product_id": p, "quantity": 2}), ("PATCH", f"/products/{p}", {"name": "x", "minimum_stock": 5}),
+                ("PATCH", f"/shopping-list/{p}", {"status": "purchased"}), ("POST", f"/products/{p}/consume", {"quantity": 1}),
+            )
+            # The entry can be gone already when its status is changed.
+            self.assertEqual({status for status in total if status.startswith("5")}, set(), total)
+            self.assertEqual((self.stock(p), self.shopping(p)), (2, 3))
+
+    def test_images_while_bookings_are_repeated_or_refused(self):
+        image = IMAGES[0]
+        for _ in range(ROUNDS):
+            p = self.product(); booked = {"product_id": p, "client_operation_id": str(uuid4())}
+            self.http.post("/inventory", json=booked)
+            total = self.together(
+                *[("POST", f"/products/{p}/image", None, image)] * 2, ("DELETE", f"/products/{p}/image", None),
+                *[("POST", "/inventory", booked)] * 2, ("POST", f"/products/{p}/consume", {"inventory_id": 999999}),
+            )
+            self.assertEqual(total, {"200": 3, "201 already_applied": 2, "404": 1})
+
+    def test_simultaneous_images_leave_exactly_one(self):
+        for _ in range(ROUNDS):
+            p = self.product()
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/image", None, image) for image in IMAGES * 2]), {"200": 4})
+            stored = self.http.get(f"/products/{p}").json()["image_path"]
+            self.assertEqual([f"products/{file.name}" for file in (DATA_DIR / "products").glob(f"{p}.*")], [stored])
+            self.assertEqual(self.http.get(f"/products/{p}/image").status_code, 200)
+
+    def test_a_waiting_request_never_stops_the_server(self):
+        p = self.product(barcode=str(next(self.numbers)))
+        scan, data = ("GET", "/scan/1", None), ("GET", f"/products/{p}/external", None)
+        upload, download = ("POST", f"/products/{p}/image", None, IMAGES[0]), ("POST", f"/products/{p}/image/external", None)
+        # The first lock stops even reading, the second one only the change after the network was used.
+        table, row = "lock table products", f"select 1 from products where id = {p} for update"
+        for lock, request in ((table, scan), (table, data), (table, upload), (table, download), (row, upload), (row, download)):
+            with self.subTest(request[1], lock=lock), patch("app.main.open_food_facts", AsyncMock(return_value={"remote_image_url": "x"})), patch("app.main.download_image", AsyncMock(return_value=(".png", b"x"))):
+                with self.other_connection() as db:
+                    db.execute(text(lock))
+                    waiting = self.workers.submit(self.send, *request)
+                    self.assertRaises(TimeoutError, waiting.result, timeout=0.5)
+                    try: self.assertEqual(self.workers.submit(self.send, "GET", "/", None).result(timeout=5).status_code, 200)
+                    except TimeoutError: self.stands_still()
+                self.assertLess(waiting.result(timeout=10).status_code, 500)
+
+    def test_the_lock_ends_before_the_session_is_closed(self):
+        p = self.product(); operation = uuid4(); self.add(p, client_operation_id=str(operation))
+        def refuse(_): raise HTTPException(409)
+        with SessionLocal() as session:
+            user = session.get(User, 1)
+            for number, booking, answer in ((operation, None, {"status": "already_applied", "stock": 1}), (None, refuse, None), (None, lambda _: {}, {"stock": 1})):
+                with self.subTest(answer):
+                    if answer: self.assertEqual(book(session, p, user, number, booking), answer)
+                    else: self.assertRaises(HTTPException, book, session, p, user, number, booking)
+                    with self.other_connection() as db: db.execute(text(f"select 1 from products where id = {p} for update nowait"))
+
+    def test_nothing_waits_for_a_product_without_an_end(self):
+        p = self.product(minimum_stock=1); busy = {"detail": "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}
+        with patch("app.main.LOCK_SECONDS", 1), self.other_connection() as db:
+            db.execute(text(f"select 1 from products where id = {p} for update"))
+            for request in (
+                ("POST", "/inventory", {"product_id": p}), ("POST", f"/products/{p}/consume", {}), ("POST", f"/products/{p}/correct", {"quantity_delta": 1, "reason": "gezählt"}), ("PATCH", f"/products/{p}", {"name": "x"}), ("DELETE", f"/products/{p}", None),
+                ("PATCH", f"/shopping-list/{p}", {"status": "purchased"}), ("POST", f"/products/{p}/image", None, IMAGES[0]), ("DELETE", f"/products/{p}/image", None),
+            ):
+                with self.subTest(request[:2]):
+                    answer = self.workers.submit(self.send, *request).result(timeout=20)
+                    self.assertEqual((answer.status_code, answer.json()), (503, busy))
+        self.assertEqual((self.stock(p), self.shopping(p)), (0, 1))
+        self.add(p); self.assertEqual(self.stock(p), 1)
+
+    def test_a_stored_image_does_not_fail_because_of_the_old_file(self):
+        p = self.product(); self.send("POST", f"/products/{p}/image", None, IMAGES[0])
+        with self.other_connection() as db, patch("app.main.LOCK_SECONDS", 1):
+            def out(*args):
+                """Runs after the image is saved, right before the old file is removed: now somebody else has the lock."""
+                db.execute(text(f"select 1 from products where id = {p} for update")); return product_out(*args)
+            with patch("app.main.product_out", out), self.assertLogs("uvicorn.error", "WARNING"): answer = self.workers.submit(self.send, "POST", f"/products/{p}/image", None, IMAGES[1]).result(timeout=20)
+        self.assertEqual((answer.status_code, answer.json()["image_path"]), (200, f"products/{p}.jpg"))
+        self.assertEqual(self.http.get(f"/products/{p}/image").headers["content-type"], "image/jpeg")
+
+    def test_the_same_new_name_or_barcode_is_a_conflict(self):
+        for _ in range(ROUNDS):
+            number = str(next(self.numbers)); other = self.product()
+            self.assertEqual(self.together(*[("POST", "/products", {"name": "x", "barcode": number})] * 3, ("PATCH", f"/products/{other}", {"name": "x", "barcode": number}))["409"], 3)
+            self.assertEqual(self.together(*[("POST", "/storage-locations", {"name": number})] * 3), {"201": 1, "409": 2})
+            self.assertEqual(self.together(*[("POST", "/users", {"username": f"u{number}", "password": "only-for-tests"})] * 3), {"201": 1, "409": 2})
+
+
+if __name__ == "__main__":
+    unittest.main()

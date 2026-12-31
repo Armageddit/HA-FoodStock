@@ -1,5 +1,5 @@
 name: FoodStock
-version: "1.0.3"
+version: "1.0.4"
 slug: foodstock
 description: Private Lebensmittelverwaltung
 url: "https://github.com/Armageddit/HA-FoodStock"
@@ -8,6 +8,8 @@ arch:
 startup: application
 boot: auto
 init: false
+homeassistant_api: true
+watchdog: "http://[HOST]:[PORT:8000]/"
 ingress: true
 ingress_port: 8000
 ingress_entry: ui/
@@ -27,6 +29,10 @@ options:
   initial_admin_username: "admin"
   initial_admin_password: ""
   jwt_expires_hours: 168
+  expiring_days: 7
+  notification_enabled: true
+  notification_time: "08:00"
+  notification_service: ""
 schema:
   database_host: str
   database_port: int
@@ -37,6 +43,10 @@ schema:
   initial_admin_username: str
   initial_admin_password: password
   jwt_expires_hours: int(1,720)
+  expiring_days: int(0,365)
+  notification_enabled: bool
+  notification_time: 'match(^([01]?\d|2[0-3]):[0-5]\d$)'
+  notification_service: 'match(^(notify\.[a-z0-9_]+)?$)'
 map:
   - type: data
     read_only: false

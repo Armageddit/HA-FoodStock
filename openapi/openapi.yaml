@@ -1,227 +1,2208 @@
-openapi: 3.0.3
+# Generated from the backend. Do not edit, run in backend/foodstock: python tests/test_openapi.py --write
+openapi: 3.1.0
 info:
   title: FoodStock API
-  version: "1.0.3"
-  description: "Private FoodStock REST API — authoritative backend contract"
+  description: Private authenticated FoodStock API
+  version: 1.0.4
 servers:
-  - url: http://192.168.66.10:8000
-    description: FoodStock Home
+- url: http://192.168.66.10:8000
+  description: FoodStock Home
 paths:
+  /:
+    get:
+      tags:
+      - system
+      summary: Root
+      operationId: root__get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /health:
+    get:
+      tags:
+      - system
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '503':
+          description: Database not reachable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /database-configured:
+    get:
+      tags:
+      - system
+      summary: Database Configured
+      description: 'Compatibility endpoint for the initial add-on installation check.
+
+
+        Passwords are intentionally never returned.'
+      operationId: database_configured_database_configured_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /dashboard:
+    get:
+      tags:
+      - dashboard
+      summary: Dashboard
+      operationId: dashboard_dashboard_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+  /ai/prompt:
+    get:
+      tags:
+      - recipes
+      summary: Recipe Prompt
+      operationId: recipe_prompt_ai_prompt_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
   /auth/token:
     post:
-      tags: [auth]
-      summary: Obtain JWT access token
+      tags:
+      - auth
+      summary: Login
+      operationId: login_auth_token_post
       requestBody:
         content:
           application/x-www-form-urlencoded:
             schema:
-              type: object
-              properties:
-                username: {type: string}
-                password: {type: string}
+              $ref: '#/components/schemas/Body_login_auth_token_post'
+        required: true
       responses:
-        "200":
-          description: Token issued
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  access_token: {type: string}
-                  token_type: {type: string, example: bearer}
+                $ref: '#/components/schemas/Token'
+        '401':
+          description: Wrong user name or password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Too many attempts, `Retry-After` contains the seconds to wait
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /auth/me:
     get:
-      tags: [auth]
-      summary: Current authenticated user
-      security: [{BearerAuth: []}]
+      tags:
+      - auth
+      summary: Me
+      operationId: me_auth_me_get
       responses:
-        "200":
-          description: User info (id, username, role, active, created_at)
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  id: {type: integer}
-                  username: {type: string}
-                  role: {type: string, enum: [user, admin]}
-                  active: {type: boolean}
-                  created_at: {type: string, format: date-time}
-  /dashboard:
-    get:
-      tags: [dashboard]
-      summary: Dashboard metrics
-      security: [{BearerAuth: []}]
-      responses:
-        "200":
-          description: Inventory, expiring, shopping counts
+                $ref: '#/components/schemas/UserOut'
+        '401':
+          description: Not logged in, or the session has ended
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  inventory_units: {type: integer}
-                  expiring: {type: object, properties: {expired: {}, urgent: {}, soon: {}, upcoming: {}}}
-                  shopping_items: {type: integer}
-  /health:
-    get:
-      tags: [system]
-      summary: Health check
-      responses: {"200": {description: healthy}, "503": {description: DB unreachable}}
-  /scan/{barcode}:
-    get:
-      tags: [products]
-      summary: Barcode lookup
-      security: [{BearerAuth: []}]
-      parameters:
-        - name: barcode
-          in: path
-          required: true
-          schema: {type: string}
-      responses:
-        "200":
-          description: Local or OpenFoodFacts result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  found: {type: boolean}
-                  source: {type: string}
-                  product: {type: object}
-                  suggestion: {type: object}
-  /products/{product_id}/external:
-    get:
-      tags: [products]
-      summary: Public data for a known product, never stored automatically
-      security: [{BearerAuth: []}]
-      parameters: [{name: product_id, in: path, required: true, schema: {type: integer}}]
-      responses:
-        "200":
-          description: OpenFoodFacts result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  found: {type: boolean}
-                  source: {type: string, nullable: true}
-                  suggestion: {type: object, nullable: true}
-        "422": {description: Product has no barcode}
-        "502": {description: OpenFoodFacts is not reachable}
-  /inventory:
-    get:
-      tags: [inventory]
-      security: [{BearerAuth: []}]
-      parameters:
-        - name: status_filter
-          in: query
-          schema: {type: string, default: active}
-      responses: {"200": {description: Inventory list}}
-    post:
-      tags: [inventory]
-      security: [{BearerAuth: []}]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                product_id: {type: integer}
-                quantity: {type: integer, default: 1}
-                expiration_date: {type: string, format: date}
-                storage_location_id: {type: integer}
-                client_operation_id: {type: string, format: uuid}
-      responses:
-        "201": {description: Created, content: {application/json: {schema: {type: object, properties: {status: {}, inventory_id: {}, stock: {}}}}}}
-  /products/{product_id}/consume:
-    post:
-      tags: [inventory]
-      security: [{BearerAuth: []}]
-      parameters:
-        - name: product_id
-          in: path
-          required: true
-          schema: {type: integer}
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                quantity: {type: integer, default: 1, minimum: 1}
-                reason: {type: string}
-                client_operation_id: {type: string, format: uuid}
-      responses:
-        "200":
-          description: Consumed; FEFO server-side
-          content:
-            application/json:
-              schema:
-                type: object
-                properties: {status: {}, stock: {}}
-  /products/{product_id}/correct:
-    post:
-      tags: [inventory]
-      security: [{BearerAuth: []}]
-      parameters: [{name: product_id, in: path, required: true, schema: {type: integer}}]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                quantity_delta: {type: integer}
-                reason: {type: string, minLength: 3}
-                client_operation_id: {type: string, format: uuid}
-      responses: {"200": {description: Corrected, content: {application/json: {schema: {type: object, properties: {status: {}, stock: {}}}}}}}
-  /expiring:
-    get:
-      tags: [inventory]
-      security: [{BearerAuth: []}]
-      parameters: [{name: days, in: query, schema: {type: integer, default: 14, minimum: 0, maximum: 365}}]
-      responses: {"200": {description: Expiring inventory entries}}
-  /shopping-list:
-    get:
-      tags: [shopping]
-      security: [{BearerAuth: []}]
-      responses: {"200": {description: Shopping list entries}}
-    patch:
-      tags: [shopping]
-      parameters: [{name: product_id, in: path, required: true, schema: {type: integer}}]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties: {status: {type: string, enum: [needed, on_list, purchased, stocked]}}
-      responses: {"200": {description: Updated status}}
-  /ai/prompt:
-    get:
-      tags: [recipes]
-      security: [{BearerAuth: []}]
-      responses:
-        "200":
-          description: Recipe prompt text
-          content:
-            application/json:
-              schema:
-                type: object
-                properties: {prompt: {type: string}}
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
   /users:
     get:
-      tags: [users]
-      security: [{BearerAuth: []}]
-      responses: {"200": {description: User list (admin)}}
+      tags:
+      - users
+      summary: Users
+      operationId: users_users_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/UserOut'
+                type: array
+                title: Response Users Users Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+    post:
+      tags:
+      - users
+      summary: Create User
+      operationId: create_user_users_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: User name already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+  /users/{user_id}:
+    patch:
+      tags:
+      - users
+      summary: Update User
+      description: A new password ends all sessions of the user. Administrators cannot deactivate or demote themselves.
+      operationId: update_user_users__user_id__patch
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /storage-locations:
+    get:
+      tags:
+      - locations
+      summary: Locations
+      operationId: locations_storage_locations_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/LocationOut'
+                type: array
+                title: Response Locations Storage Locations Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+    post:
+      tags:
+      - locations
+      summary: Create Location
+      description: A removed location with the same name is restored.
+      operationId: create_location_storage_locations_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocationOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Name already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+  /storage-locations/{location_id}:
+    patch:
+      tags:
+      - locations
+      summary: Update Location
+      description: 'Only the values sent are changed. `active: false` removes the location.'
+      operationId: update_location_storage_locations__location_id__patch
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: location_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Location Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocationOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown location
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Name already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products:
+    get:
+      tags:
+      - products
+      summary: Products
+      operationId: products_products_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: include_inactive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Inactive
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProductOut'
+                title: Response Products Products Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      tags:
+      - products
+      summary: Create Product
+      operationId: create_product_products_post
+      security:
+      - OAuth2PasswordBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Barcode already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products/{product_id}:
+    get:
+      tags:
+      - products
+      summary: Product
+      operationId: product_products__product_id__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    patch:
+      tags:
+      - products
+      summary: Patch Product
+      description: Only the values sent are changed, `name` is always required.
+      operationId: patch_product_products__product_id__patch
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Barcode already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      tags:
+      - products
+      summary: Deactivate Product
+      description: 'Hide a product. Its history is kept, `PATCH` with `active: true` brings it back.'
+      operationId: deactivate_product_products__product_id__delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeactivatedOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products/{product_id}/image:
+    get:
+      tags:
+      - products
+      summary: Product Image
+      operationId: product_image_products__product_id__image_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      - name: if-none-match
+        in: header
+        required: false
+        schema:
+          type: string
+          description: '`ETag` of the copy the client already has'
+          default: ''
+          title: If-None-Match
+        description: '`ETag` of the copy the client already has'
+      responses:
+        '200':
+          description: Image file with an `ETag`
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: The copy of the client is still current
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product or no image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      tags:
+      - products
+      summary: Upload Product Image
+      description: 'Upload or replace the product image: JPEG, PNG or WebP with at most 10 MB.'
+      operationId: upload_product_image_products__product_id__image_post
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: Image is larger than 10 MB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          description: Not a JPEG, PNG or WebP image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+    delete:
+      tags:
+      - products
+      summary: Delete Product Image
+      description: Deleting a missing image is not an error.
+      operationId: delete_product_image_products__product_id__image_delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /scan/{barcode}:
+    get:
+      tags:
+      - products
+      summary: Scan
+      description: Look up a barcode in the own products, then at Open Food Facts. Nothing is stored.
+      operationId: scan_scan__barcode__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: barcode
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Barcode
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products/{product_id}/external:
+    get:
+      tags:
+      - products
+      summary: External Product Data
+      description: Look up public data for a known product. Never changes the local product.
+      operationId: external_product_data_products__product_id__external_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '502':
+          description: Open Food Facts is not reachable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products/{product_id}/image/external:
+    post:
+      tags:
+      - products
+      summary: External Product Image
+      description: Replace the product image by the one Open Food Facts has for the barcode.
+      operationId: external_product_image_products__product_id__image_external_post
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product, or Open Food Facts has no image for it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '502':
+          description: Open Food Facts is not reachable or did not deliver a usable image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /inventory:
+    post:
+      tags:
+      - inventory
+      summary: Add Inventory
+      description: 'Store new packages. Without a location, the default location of the product is used.
+
+
+        If only missing stock is open, more was taken than was booked. With `settle_missing` it was taken from the
+
+        new packages, which are reduced by it. Otherwise it came from packages that were never booked: the new
+
+        entry holds the whole quantity and the missing stock is written off.'
+      operationId: add_inventory_inventory_post
+      security:
+      - OAuth2PasswordBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      tags:
+      - inventory
+      summary: Inventory
+      operationId: inventory_inventory_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: status_filter
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/InventoryStatus'
+          default: active
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InventoryOut'
+                title: Response Inventory Inventory Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products/{product_id}/consume:
+    post:
+      tags:
+      - inventory
+      summary: Consume
+      description: Take from the packages that expire first, or exactly from the one given by `inventory_id`.
+      operationId: consume_products__product_id__consume_post
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsumeIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product, or `inventory_id` does not belong to it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The entry given by `inventory_id` is not active or holds too little, nothing is booked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /products/{product_id}/correct:
+    post:
+      tags:
+      - inventory
+      summary: Correct
+      description: 'Change the total stock. Afterwards, the packages on the list match it again.
+
+
+        `packages` names the packages that are gone. Their quantities add up to what is on the list too much:
+
+        the sum of all packages minus the new stock. The server never chooses between packages. `packages` can
+
+        be left out if none or all of them are gone, or if there is only one entry. What exceeds all packages
+
+        becomes missing stock. Upwards, a new entry without expiration date is added.
+
+
+        `quantity_delta` may only be 0 to choose packages for a product with a `surplus`.'
+      operationId: correct_products__product_id__correct_post
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CorrectIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown product, or one of the `packages` does not belong to it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: One of the `packages` is not active or holds too little, nothing is booked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /expiring:
+    get:
+      tags:
+      - inventory
+      summary: Expiring
+      operationId: expiring_expiring_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: days
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 365
+          minimum: 0
+          default: 14
+          title: Days
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InventoryOut'
+                title: Response Expiring Expiring Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /shopping-list:
+    get:
+      tags:
+      - shopping
+      summary: Shopping List
+      operationId: shopping_list_shopping_list_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ShoppingOut'
+                type: array
+                title: Response Shopping List Shopping List Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+  /shopping-list/{product_id}:
+    patch:
+      tags:
+      - shopping
+      summary: Shopping Status
+      operationId: shopping_status_shopping_list__product_id__patch
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Product Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShoppingUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingStatusOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Product is not on the list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this product takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /transactions:
     get:
-      tags: [audit]
-      security: [{BearerAuth: []}]
-      parameters: [{name: limit, in: query, schema: {type: integer, default: 100, minimum: 1, maximum: 500}}]
-      responses: {"200": {description: Transaction history (admin)}}
+      tags:
+      - audit
+      summary: Transactions
+      operationId: transactions_transactions_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TransactionRow'
+                title: Response Transactions Transactions Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
+  schemas:
+    Body_login_auth_token_post:
+      properties:
+        grant_type:
+          anyOf:
+          - type: string
+            pattern: ^password$
+          - type: 'null'
+          title: Grant Type
+        username:
+          type: string
+          title: Username
+        password:
+          type: string
+          format: password
+          title: Password
+        scope:
+          type: string
+          title: Scope
+          default: ''
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        client_secret:
+          anyOf:
+          - type: string
+          - type: 'null'
+          format: password
+          title: Client Secret
+      type: object
+      required:
+      - username
+      - password
+      title: Body_login_auth_token_post
+    BookingOut:
+      properties:
+        status:
+          type: string
+          enum:
+          - created
+          - consumed
+          - corrected
+          - already_applied
+          title: Status
+        inventory_id:
+          type: integer
+          title: Inventory Id
+          description: Only for `created`
+        stock:
+          type: integer
+          title: Stock
+      type: object
+      required:
+      - status
+      - stock
+      title: BookingOut
+      description: '`already_applied` means that the same `client_operation_id` was booked before and nothing has changed
+        now.'
+    ConsumeIn:
+      properties:
+        quantity:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Quantity
+          default: 1
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Reason
+          default: verbraucht
+        inventory_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Inventory Id
+        client_operation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Client Operation Id
+      type: object
+      title: ConsumeIn
+    CorrectIn:
+      properties:
+        quantity_delta:
+          type: integer
+          maximum: 1000.0
+          minimum: -1000.0
+          title: Quantity Delta
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 3
+          title: Reason
+        packages:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/PackageIn'
+            type: array
+          - type: 'null'
+          title: Packages
+          description: The packages that are gone. Required if it is not clear which ones
+        client_operation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Client Operation Id
+      type: object
+      required:
+      - quantity_delta
+      - reason
+      title: CorrectIn
+    DashboardOut:
+      properties:
+        inventory_units:
+          type: integer
+          title: Inventory Units
+        expiring:
+          $ref: '#/components/schemas/ExpiringCounts'
+        shopping_items:
+          type: integer
+          title: Shopping Items
+      type: object
+      required:
+      - inventory_units
+      - expiring
+      - shopping_items
+      title: DashboardOut
+    DeactivatedOut:
+      properties:
+        status:
+          type: string
+          const: deactivated
+          title: Status
+        id:
+          type: integer
+          title: Id
+      type: object
+      required:
+      - status
+      - id
+      title: DeactivatedOut
+    ExpiringCounts:
+      properties:
+        expired:
+          type: integer
+          title: Expired
+        urgent:
+          type: integer
+          title: Urgent
+        soon:
+          type: integer
+          title: Soon
+        upcoming:
+          type: integer
+          title: Upcoming
+      type: object
+      required:
+      - expired
+      - urgent
+      - soon
+      - upcoming
+      title: ExpiringCounts
+    ExternalOut:
+      properties:
+        found:
+          type: boolean
+          title: Found
+        source:
+          anyOf:
+          - type: string
+            const: openfoodfacts
+          - type: 'null'
+          title: Source
+        suggestion:
+          anyOf:
+          - $ref: '#/components/schemas/Suggestion'
+          - type: 'null'
+      type: object
+      required:
+      - found
+      - source
+      - suggestion
+      title: ExternalOut
+    InventoryIn:
+      properties:
+        product_id:
+          type: integer
+          title: Product Id
+        quantity:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Quantity
+          default: 1
+        expiration_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiration Date
+        storage_location_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Storage Location Id
+        save_expiration_image:
+          type: boolean
+          title: Save Expiration Image
+          default: false
+        client_operation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Client Operation Id
+        settle_missing:
+          type: boolean
+          title: Settle Missing
+          description: What is missing was taken from this new package. Has no effect if nothing is missing or other packages
+            are listed
+          default: false
+      type: object
+      required:
+      - product_id
+      title: InventoryIn
+    InventoryOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        product_id:
+          type: integer
+          title: Product Id
+        product_name:
+          type: string
+          title: Product Name
+        manufacturer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Manufacturer
+        unit:
+          type: string
+          title: Unit
+        quantity:
+          type: integer
+          title: Quantity
+        expiration_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiration Date
+        storage_location_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Storage Location Id
+        status:
+          $ref: '#/components/schemas/InventoryStatus'
+      type: object
+      required:
+      - id
+      - product_id
+      - product_name
+      - manufacturer
+      - unit
+      - quantity
+      - expiration_date
+      - storage_location_id
+      - status
+      title: InventoryOut
+    InventoryStatus:
+      type: string
+      enum:
+      - active
+      - consumed
+      - missing
+      - deleted
+      title: InventoryStatus
+    LocationIn:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        parent_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Parent Id
+      type: object
+      required:
+      - name
+      title: LocationIn
+    LocationOut:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        parent_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Parent Id
+        id:
+          type: integer
+          title: Id
+        active:
+          type: boolean
+          title: Active
+      type: object
+      required:
+      - name
+      - id
+      - active
+      title: LocationOut
+    LocationUpdate:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        parent_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Parent Id
+        active:
+          type: boolean
+          title: Active
+      type: object
+      title: LocationUpdate
+    PackageIn:
+      properties:
+        inventory_id:
+          type: integer
+          title: Inventory Id
+        quantity:
+          type: integer
+          minimum: 1.0
+          title: Quantity
+      type: object
+      required:
+      - inventory_id
+      - quantity
+      title: PackageIn
+    Problem:
+      properties:
+        detail:
+          type: string
+          title: Detail
+          description: German text that can be shown to the user
+      type: object
+      required:
+      - detail
+      title: Problem
+    ProductIn:
+      properties:
+        barcode:
+          anyOf:
+          - type: string
+            maxLength: 32
+          - type: 'null'
+          title: Barcode
+        name:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Name
+        manufacturer:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Manufacturer
+        category:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Category
+        unit:
+          type: string
+          maxLength: 50
+          minLength: 1
+          title: Unit
+          default: Stück
+        default_storage_location_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Default Storage Location Id
+        minimum_stock:
+          type: integer
+          maximum: 100000.0
+          minimum: 0.0
+          title: Minimum Stock
+          default: 0
+        ideal_stock:
+          anyOf:
+          - type: integer
+            maximum: 100000.0
+            minimum: 0.0
+          - type: 'null'
+          title: Ideal Stock
+      type: object
+      required:
+      - name
+      title: ProductIn
+    ProductOut:
+      properties:
+        barcode:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Barcode
+        name:
+          type: string
+          title: Name
+        manufacturer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Manufacturer
+        category:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+        unit:
+          type: string
+          title: Unit
+        default_storage_location_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Default Storage Location Id
+        minimum_stock:
+          type: integer
+          title: Minimum Stock
+        ideal_stock:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Ideal Stock
+        id:
+          type: integer
+          title: Id
+        image_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Path
+        active:
+          type: boolean
+          title: Active
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+        stock:
+          type: integer
+          title: Stock
+          default: 0
+        surplus:
+          type: integer
+          title: Surplus
+          description: By how much the packages in `GET /inventory` exceed `stock`. Only possible with data from before 1.0.4,
+            a correction resolves it
+          default: 0
+      type: object
+      required:
+      - barcode
+      - name
+      - manufacturer
+      - category
+      - unit
+      - default_storage_location_id
+      - minimum_stock
+      - ideal_stock
+      - id
+      - image_path
+      - active
+      - created_at
+      - updated_at
+      title: ProductOut
+      description: 'Has no limits on purpose: values stored by older versions must stay readable.'
+    ProductUpdate:
+      properties:
+        barcode:
+          anyOf:
+          - type: string
+            maxLength: 32
+          - type: 'null'
+          title: Barcode
+        name:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Name
+        manufacturer:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Manufacturer
+        category:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Category
+        unit:
+          type: string
+          maxLength: 50
+          minLength: 1
+          title: Unit
+          default: Stück
+        default_storage_location_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Default Storage Location Id
+        minimum_stock:
+          type: integer
+          maximum: 100000.0
+          minimum: 0.0
+          title: Minimum Stock
+          default: 0
+        ideal_stock:
+          anyOf:
+          - type: integer
+            maximum: 100000.0
+            minimum: 0.0
+          - type: 'null'
+          title: Ideal Stock
+        active:
+          type: boolean
+          title: Active
+      type: object
+      required:
+      - name
+      title: ProductUpdate
+    PromptOut:
+      properties:
+        prompt:
+          type: string
+          title: Prompt
+      type: object
+      required:
+      - prompt
+      title: PromptOut
+    ScanOut:
+      properties:
+        found:
+          type: boolean
+          title: Found
+        source:
+          anyOf:
+          - type: string
+            enum:
+            - local
+            - openfoodfacts
+          - type: 'null'
+          title: Source
+        product:
+          $ref: '#/components/schemas/ProductOut'
+        suggestion:
+          anyOf:
+          - $ref: '#/components/schemas/Suggestion'
+          - type: 'null'
+      type: object
+      required:
+      - found
+      - source
+      title: ScanOut
+      description: A known product comes with `product`, an unknown one with `suggestion`, which is null if Open Food Facts
+        does not know it either.
+    ShoppingOut:
+      properties:
+        product_id:
+          type: integer
+          title: Product Id
+        name:
+          type: string
+          title: Name
+        manufacturer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Manufacturer
+        unit:
+          type: string
+          title: Unit
+        quantity:
+          type: integer
+          title: Quantity
+        status:
+          $ref: '#/components/schemas/ShoppingStatus'
+      type: object
+      required:
+      - product_id
+      - name
+      - manufacturer
+      - unit
+      - quantity
+      - status
+      title: ShoppingOut
+    ShoppingStatus:
+      type: string
+      enum:
+      - needed
+      - on_list
+      - purchased
+      - stocked
+      title: ShoppingStatus
+    ShoppingStatusOut:
+      properties:
+        status:
+          $ref: '#/components/schemas/ShoppingStatus'
+      type: object
+      required:
+      - status
+      title: ShoppingStatusOut
+    ShoppingUpdate:
+      properties:
+        status:
+          $ref: '#/components/schemas/ShoppingStatus'
+      type: object
+      required:
+      - status
+      title: ShoppingUpdate
+    Suggestion:
+      properties:
+        barcode:
+          type: string
+          title: Barcode
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        manufacturer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Manufacturer
+        category:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+        remote_image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Remote Image Url
+      type: object
+      required:
+      - barcode
+      - name
+      - manufacturer
+      - category
+      - remote_image_url
+      title: Suggestion
+    Token:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          title: Token Type
+          default: bearer
+      type: object
+      required:
+      - access_token
+      title: Token
+    TransactionOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        product_id:
+          type: integer
+          title: Product Id
+        inventory_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Inventory Id
+        user_id:
+          type: integer
+          title: User Id
+        event:
+          type: string
+          title: Event
+        quantity_delta:
+          type: integer
+          title: Quantity Delta
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        client_operation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Client Operation Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - product_id
+      - inventory_id
+      - user_id
+      - event
+      - quantity_delta
+      - reason
+      - client_operation_id
+      - created_at
+      title: TransactionOut
+    TransactionRow:
+      properties:
+        Transaction:
+          $ref: '#/components/schemas/TransactionOut'
+        name:
+          type: string
+          title: Name
+          description: Product name
+        username:
+          type: string
+          title: Username
+        expiration_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiration Date
+          description: Expiration date of the package that was changed
+      type: object
+      required:
+      - Transaction
+      - name
+      - username
+      - expiration_date
+      title: TransactionRow
+    UserCreate:
+      properties:
+        username:
+          type: string
+          maxLength: 80
+          minLength: 3
+          pattern: ^[A-Za-z0-9_.-]+$
+          title: Username
+        password:
+          type: string
+          maxLength: 128
+          minLength: 12
+          title: Password
+        role:
+          $ref: '#/components/schemas/UserRole'
+          default: user
+      type: object
+      required:
+      - username
+      - password
+      title: UserCreate
+    UserOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        username:
+          type: string
+          title: Username
+        role:
+          $ref: '#/components/schemas/UserRole'
+        active:
+          type: boolean
+          title: Active
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - username
+      - role
+      - active
+      - created_at
+      title: UserOut
+    UserRole:
+      type: string
+      enum:
+      - user
+      - admin
+      title: UserRole
+    UserUpdate:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 128
+            minLength: 12
+          - type: 'null'
+          title: Password
+        role:
+          anyOf:
+          - $ref: '#/components/schemas/UserRole'
+          - type: 'null'
+        active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Active
+      type: object
+      title: UserUpdate
   securitySchemes:
-    BearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+    OAuth2PasswordBearer:
+      type: oauth2
+      flows:
+        password:
+          scopes: {}
+          tokenUrl: /auth/token
