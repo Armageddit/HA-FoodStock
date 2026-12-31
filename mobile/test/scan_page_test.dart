@@ -97,7 +97,9 @@ void main() {
     ocr
       ..nextBarcode = rice
       ..nextText = '08/2032';
-    await run(t, 15);
+    await run(t, 12);
+    expect(find.text('31.08.2032'), findsNothing, reason: 'ohne Tag erst nach einer Wartezeit');
+    await run(t, 8);
     expect(find.text('31.08.2032'), findsOneWidget);
     expect(find.text('Basmatireis'), findsOneWidget);
     ocr.nextBarcode = null;

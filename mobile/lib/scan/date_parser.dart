@@ -1,3 +1,7 @@
+import 'package:clock/clock.dart';
+
+import 'text_layout.dart' show cutMark;
+
 /// Ein aus OCR-Text gelesenes Mindesthaltbarkeitsdatum.
 class DateReading {
   final DateTime date;
@@ -33,12 +37,17 @@ const _sep = r'(?:\s*[.,/\-·•]\s*|\s+)';
 const _start = r'(?<!\d)(?<!\d[.,/\-])';
 const _end = r'(?![\d]|[.,/\-]\d)';
 
+// Vor Monat und Jahr darf nichts stehen, was ein Tag sein könnte: weder eine
+// abgeschnittene Zahl noch ein falsch gelesenes „O4.“ oder ein Punkt ohne Tag.
+const _noDayBefore = '(?<!$cutMark\\s*)(?<!(?:^|\\s)\\S{0,2}(?:[.,/]\\s*|-))';
+const _notCutAfter = '(?!\\s*$cutMark)';
+
 final _ymd = RegExp('$_start(20\\d{2})$_sep(\\d{1,2})$_sep(\\d{1,2})$_end');
 final _dmy = RegExp('$_start(\\d{1,2})$_sep(\\d{1,2})$_sep(20\\d{2}|\\d{2})$_end');
 final _dMonY = RegExp('$_start(\\d{1,2})[\\s.\\-/]*([A-ZÄ]{3})[A-ZÄ]*[\\s.\\-/]*(20\\d{2}|\\d{2})$_end');
-final _monY = RegExp('(?<![A-ZÄ\\d])([A-ZÄ]{3})[A-ZÄ]*[\\s.\\-/]+(20\\d{2}|\\d{2})$_end');
-final _my4 = RegExp('$_start(\\d{1,2})\\s*[./\\-]\\s*(20\\d{2})$_end');
-final _my2 = RegExp('$_start(\\d{1,2})\\s*[./\\-]\\s*(\\d{2})$_end');
+final _monY = RegExp('$_noDayBefore(?<![A-ZÄ\\d])([A-ZÄ]{3})[A-ZÄ]*[\\s.\\-/]+(20\\d{2}|\\d{2})$_end$_notCutAfter');
+final _my4 = RegExp('$_noDayBefore$_start(\\d{1,2})\\s*[./\\-]\\s*(20\\d{2})$_end$_notCutAfter');
+final _my2 = RegExp('$_noDayBefore$_start(\\d{1,2})\\s*[./\\-]\\s*(\\d{2})$_end$_notCutAfter');
 // Bei „12 05 2027“ verschluckt die OCR oft eine Lücke oder macht zwei Zeilen daraus.
 final _gaps = RegExp(r'(?<!\d)(\d{2})(?:\s+(\d{2})\s*|(\d{2})\s+)(20\d{2})(?!\d)');
 final _compact = RegExp(r'(?<!\d)(\d{2})(\d{2})(20\d{2}|\d{2})(?!\d)');
@@ -153,19 +162,36 @@ bool _plausible(DateTime date, DateTime today) =>
 
 /// Sammelt Lesungen aus mehreren Kamerabildern und gibt ein Datum erst frei,
 /// wenn genug davon übereinstimmen. Ein einzelner OCR-Fehler reicht so nicht.
+///
+/// Nur Monat und Jahr zählen erst, wenn sie [_monthOnlyFor] lang ohne Tag zu
+/// lesen waren. Beim Schwenken über ein volles Datum kommt der Tag oft zuletzt.
 class DateVote {
+  static const _monthOnlyFor = Duration(milliseconds: 1200);
+  static const _maxGap = Duration(milliseconds: 500);
   static const _needed = 5;
   static const _window = 12;
   final List<DateReading?> _recent = [];
+  DateReading? _pending;
+  DateTime _since = DateTime(0), _lastSeen = DateTime(0);
 
   DateReading? add(DateReading? reading) {
     _recent.add(reading);
     if (_recent.length > _window) _recent.removeAt(0);
     if (reading == null) return null;
+    final now = clock.now();
+    if (reading != _pending || now.difference(_lastSeen) > _maxGap) {
+      _pending = reading;
+      _since = now;
+    }
+    _lastSeen = now;
+    if (reading.monthOnly && now.difference(_since) < _monthOnlyFor) return null;
     final same = _recent.where((r) => r == reading).cast<DateReading>();
     final weight = same.fold(0, (sum, r) => sum + r.confidence);
     return same.length >= 2 && weight >= _needed ? reading : null;
   }
 
-  void reset() => _recent.clear();
+  void reset() {
+    _recent.clear();
+    _pending = null;
+  }
 }

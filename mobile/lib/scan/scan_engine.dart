@@ -111,8 +111,10 @@ class ScanEngine {
       }
       final cut = frame.crop(area);
       final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
-      last = DateCapture(reading: parseBestBefore(text), text: text, preview: cut.toPng());
-      if (last.reading != null || round != _round) break;
+      final reading = parseBestBefore(text);
+      // Ein früheres „Monat und Jahr“ nicht durch ein leeres Bild ersetzen.
+      if (i == 0 || reading != null) last = DateCapture(reading: reading, text: text, preview: cut.toPng());
+      if ((reading != null && !reading.monthOnly) || round != _round) break;
     }
     return last;
   }

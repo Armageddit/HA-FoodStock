@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
 
@@ -40,6 +41,10 @@ void main() {
       '02/2028': '2028-02-29',
       'DEZ 2027': '2027-12-31',
       'BBE OCT 27': '2027-10-31',
+      'EXP.05.27': '2027-05-31',
+      'BB 05/27': '2027-05-31',
+      'MHD: 05.2027': '2027-05-31',
+      'MHD - 05.2027': '2027-05-31',
     };
     cases.forEach((text, expected) => test(text, () {
           expect(read(text), expected);
@@ -61,7 +66,9 @@ void main() {
   group('wird abgelehnt', () {
     for (final text in [
       '', 'Zutaten: Weizenmehl', '31.02.27', '45.13.2027', '4001234567890', 'L120527', '120527', '14:32:10', //
-      '12.05.1999', '12.05.2049', '250 g', '3.5 % Fett', '2,99',
+      '12.05.1999', '12.05.2049', '250 g', '3.5 % Fett', '2,99', //
+      // Vom Tag ist nur ein Rest zu sehen.
+      '.02.2027', '. 02.2027', 'A.02.2027', '/02/2027', '-02-2027', '… 02.2027', '… 02/27', '… FEB 2027', '02.2027 …',
     ]) {
       test('"$text"', () => expect(read(text), isNull));
     }
@@ -86,6 +93,28 @@ void main() {
     expect(vote.add(good), isNull);
     expect(vote.add(null), isNull);
     expect(vote.add(good), good);
+  });
+
+  test('nur Monat und Jahr müssen über eine Sekunde ohne Tag lesbar sein', () {
+    final month = DateReading(DateTime(2027, 2, 28), monthOnly: true, confidence: 3);
+    final day = DateReading(DateTime(2027, 2, 4), confidence: 3);
+    DateReading? feed(DateVote vote, List<(int, DateReading?)> readings) {
+      for (final (i, (ms, reading)) in readings.indexed) {
+        final result = withClock(Clock.fixed(now.add(Duration(milliseconds: ms))), () => vote.add(reading));
+        if (result == null) continue;
+        expect(i, readings.length - 1, reason: 'zu früh bei $ms ms');
+        return result;
+      }
+      return null;
+    }
+
+    expect(feed(DateVote(), [for (var t = 0; t <= 1200; t += 50) (t, month)]), month);
+    // Der Tag taucht kurz vor Schluss auf und gewinnt.
+    expect(feed(DateVote(), [for (var t = 0; t <= 1100; t += 50) (t, month), (1150, day), (1200, day)]), day);
+    // Einmal gesehen, setzt der Tag die Wartezeit zurück.
+    expect(feed(DateVote(), [for (var t = 0; t <= 1100; t += 50) (t, month), (1150, day), (1250, month), (1300, month)]), isNull);
+    // Zwei kurze Blicke mit Pause dazwischen zählen nicht zusammen.
+    expect(feed(DateVote(), [(0, month), (50, month), (1300, month), (1350, month)]), isNull);
   });
 
   test('DateVote gibt eindeutige Daten nach zwei Bildern frei', () {

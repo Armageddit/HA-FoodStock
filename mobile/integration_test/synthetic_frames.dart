@@ -54,7 +54,9 @@ Future<CameraFrame> syntheticFrame(void Function(Canvas) draw, [PrintStyle style
   return CameraFrame(nv21: nv21, width: h, height: w, rotation: 90);
 }
 
-Future<CameraFrame> textFrame(String text, [PrintStyle style = const PrintStyle()]) => syntheticFrame((canvas) {
+/// [shift] schiebt den Aufdruck zur Seite, auch aus dem Bild hinaus.
+Future<CameraFrame> textFrame(String text, [PrintStyle style = const PrintStyle(), double shift = 0]) =>
+    syntheticFrame((canvas) {
       final painter = TextPainter(
         text: TextSpan(
           text: text,
@@ -63,7 +65,7 @@ Future<CameraFrame> textFrame(String text, [PrintStyle style = const PrintStyle(
         textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,
       )..layout();
-      painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
+      painter.paint(canvas, Offset(shift - painter.width / 2, -painter.height / 2));
     }, style);
 
 /// Zeichnet einen EAN-13- oder EAN-8-Code. [module] ist die Breite des

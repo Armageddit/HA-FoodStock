@@ -58,7 +58,7 @@ void main() {
   testWidgets('1 Erkennung: Barcodes und MHD-Aufdrucke mit ML Kit', (t) async {
     await t.runAsync(() async {
       final kit = MlKitRecognizer();
-      const area = Rect.fromLTRB(0.07, 0.42, 0.93, 0.58);
+      const area = Rect.fromLTRB(0.02, 0.42, 0.98, 0.58);
       const barcodeArea = Rect.fromLTRB(0.02, 0.2, 0.98, 0.8); // fast das ganze sichtbare Bild
       final missed = <String>[];
       final times = <int>[];
@@ -123,6 +123,23 @@ void main() {
         _log('MHD $name: "${read.replaceAll('\n', ' | ')}" $verdict (${watch.elapsedMilliseconds} ms)');
         if (date != null && date != expected) fail('Falsches Datum bei $name: $date aus "$read"');
         if (date == null) missed.add(name);
+      }
+
+      // Schwenk über ein Datum: Teile davon dürfen nie als anderes Datum gelten.
+      for (final text in ['04.02.2027', '14.02.2027', '04. 02. 2027']) {
+        final wanted = DateTime(2027, 2, text.startsWith('1') ? 14 : 4);
+        final seen = <String, int>{};
+        for (var shift = -460.0; shift <= 460; shift += 20) {
+          final raw = await kit.text((await textFrame(text, const PrintStyle(), shift)).crop(area));
+          final reading = parseBestBefore(raw);
+          final key = reading == null ? 'nichts' : '${reading.date.day}.${reading.date.month}.${reading.monthOnly ? ' (nur Monat)' : ''}';
+          seen[key] = (seen[key] ?? 0) + 1;
+          if (reading != null && reading.date != wanted) _log('Schwenk $text bei $shift: "$raw" ergibt $key');
+          if (reading != null && !reading.monthOnly) expect(reading.date, wanted, reason: '"$raw" bei $shift');
+        }
+        _log('Schwenk über $text: $seen');
+        // „Nur Monat“ in einem einzelnen Bild fängt die Wartezeit von DateVote ab.
+        expect(seen.entries.where((e) => e.key.contains('nur')).fold(0, (n, e) => n + e.value), lessThanOrEqualTo(2));
       }
       times.sort();
       _log('Erkennungszeit Median ${times[times.length ~/ 2]} ms, längste ${times.last} ms. Nicht gelesen: $missed');

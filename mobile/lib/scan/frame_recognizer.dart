@@ -6,11 +6,13 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'barcode_vote.dart';
 import 'camera_frame.dart';
 import 'ean.dart';
+import 'text_layout.dart';
 
 /// Barcode- und Texterkennung. In Tests durch eine Attrappe ersetzt.
 abstract class FrameRecognizer {
   /// Alle gültigen Barcodes im Bild, mit ihrer Lage im aufrechten Bild.
   Future<List<BarcodeHit>> barcodes(CameraFrame frame);
+  /// Text im Bild. Angeschnittene Zahlen sind durch [cutMark] ersetzt.
   Future<String> text(CameraFrame frame);
   Future<String> textFromFile(String path);
   Future<void> close();
@@ -41,7 +43,19 @@ class MlKitRecognizer implements FrameRecognizer {
   }
 
   @override
-  Future<String> text(CameraFrame frame) async => (await _text.processImage(_input(frame))).text;
+  Future<String> text(CameraFrame frame) async {
+    final sideways = frame.rotation % 180 != 0;
+    final size = Size(
+      (sideways ? frame.height : frame.width).toDouble(),
+      (sideways ? frame.width : frame.height).toDouble(),
+    );
+    final read = await _text.processImage(_input(frame));
+    return joinWords([
+      for (final block in read.blocks)
+        for (final line in block.lines)
+          if (line.elements.isNotEmpty) [for (final e in line.elements) (text: e.text, box: e.boundingBox)],
+    ], size);
+  }
 
   @override
   Future<String> textFromFile(String path) async =>

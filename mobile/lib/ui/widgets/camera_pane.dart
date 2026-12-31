@@ -48,7 +48,7 @@ class CameraPane extends StatelessWidget {
       final height = windowHeight;
       final window = height == null
           ? (Offset.zero & view).deflate(8)
-          : Rect.fromCenter(center: view.center(Offset.zero), width: view.width * 0.86, height: height);
+          : Rect.fromCenter(center: view.center(Offset.zero), width: view.width - 16, height: height);
       engine.area = frameAreaFor(window: window, view: view, image: driver.imageSize);
       return Stack(
         fit: StackFit.expand,

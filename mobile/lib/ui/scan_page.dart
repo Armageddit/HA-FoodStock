@@ -682,7 +682,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               Text('Erkanntes Datum', textAlign: TextAlign.center, style: theme.textTheme.labelLarge),
               Text(formatDate(reading.date), textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
               if (reading.monthOnly)
-                const Text('Aufgedruckt ist nur der Monat, es gilt der letzte Tag.', textAlign: TextAlign.center),
+                const Text(
+                  'Nur Monat und Jahr gelesen, deshalb gilt der letzte Tag. Steht auf der Packung auch ein Tag? '
+                  'Dann bitte neu aufnehmen.',
+                  textAlign: TextAlign.center,
+                ),
               if (daysUntil(reading.date) <= 0)
                 Text(expiryText(reading.date),
                     textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
