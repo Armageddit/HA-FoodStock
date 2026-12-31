@@ -97,6 +97,13 @@ class _LoginPageState extends State<LoginPage> {
         }
       });
 
+  /// Die Anmeldung gilt nur für ihre Adresse, auch ohne Verbindung.
+  void _enterOffline() {
+    if (widget.auth.hasToken && ApiConfig.normalize(_url.text) == ApiConfig.baseUrl) return widget.onEnter();
+    setState(() => _error =
+        'Unter dieser Adresse bist du nicht angemeldet. Ohne Verbindung geht es nur mit der bisherigen weiter.');
+  }
+
   Future<void> _forget() async {
     await widget.auth.logout();
     if (!mounted) return;
@@ -159,7 +166,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: _busy ? null : widget.onEnter,
+          onPressed: _busy ? null : _enterOffline,
           icon: const Icon(Icons.cloud_off),
           label: const Text('Ohne Verbindung weiter'),
         ),

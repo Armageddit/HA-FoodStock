@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import '../models/ai_prompt.dart';
 import '../models/brand.dart';
 import '../models/consume_result.dart';
+import '../models/inventory_entry.dart';
 import '../models/product.dart';
 import '../models/scan_result.dart';
+import 'api_config.dart';
 import 'auth_service.dart';
 import 'foodstock_api_client.dart';
 import 'offline_cache.dart';
@@ -39,12 +41,22 @@ class ProductService {
       AuthService().asAdmin(() => _api.patchJson('/products/$id', {'name': name, 'active': true}));
 
   /// Nur für Administratoren. Ändert den Bestand um [delta] und gibt den neuen
-  /// Bestand zurück. Mit derselben [operationId] bucht das Backend nur einmal.
-  Future<int> correctStock(int id, {required int delta, required String reason, required String operationId}) async {
+  /// Bestand zurück. Stehen danach zu viele Packungen in der Liste, sagt
+  /// [packages], wie viel in welcher fehlt. Dann darf [delta] auch 0 sein.
+  /// Mit derselben [operationId] bucht das Backend nur einmal.
+  Future<int> correctStock(int id,
+      {required int delta,
+      required String reason,
+      required String operationId,
+      List<(InventoryEntry, int)> packages = const []}) async {
+    // Ein älterer Server übersieht die Packungen und trägt gar keine aus.
+    if (delta < 0 || packages.isNotEmpty) await ServerVersion.require('Zum Verringern');
     final data = await AuthService().asAdmin(() => _api.postJson('/products/$id/correct', {
           'quantity_delta': delta,
           'reason': reason,
           'client_operation_id': operationId,
+          if (packages.isNotEmpty)
+            'packages': [for (final (e, quantity) in packages) {'inventory_id': e.id, 'quantity': quantity}],
         }));
     return CorrectResult.fromJson(data as Map<String, dynamic>).stock;
   }
@@ -131,10 +143,11 @@ class ProductService {
   Future<Product> removeImage(int id) => _changeImage(id, () => _api.deleteJson('/products/$id/image'));
 
   Future<Product> _changeImage(int id, Future<dynamic> Function() request) async {
+    final server = ApiConfig.baseUrl;
     // Fotos nimmt schon ein älterer Server an, zeigt sie aber nicht wieder her.
     await ServerVersion.require();
     final data = await AuthService().asAdmin(request);
-    await ProductImages.forget(id);
+    await ProductImages.forget(server, id);
     return Product.fromJson(data as Map<String, dynamic>);
   }
 

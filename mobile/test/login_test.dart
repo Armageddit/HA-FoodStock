@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -189,6 +191,86 @@ void main() {
       expect(tokenSentTo(), {'zuhause'});
     });
 
+    testWidgets('auch „Ohne Verbindung weiter“ gilt nur für die Adresse der Anmeldung', (t) async {
+      saved(token: 'alt');
+      backend.offline = true;
+      await start(t);
+      final address = find.widgetWithText(TextFormField, 'FoodStock-Adresse');
+      await t.enterText(address, 'fremd:8002');
+      await tap(t, find.text('Ohne Verbindung weiter'));
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.textContaining('Unter dieser Adresse bist du nicht angemeldet.'), findsOneWidget);
+      expect(ApiConfig.baseUrl, 'http://zuhause:8002');
+      await t.enterText(address, 'zuhause:8002/');
+      await tap(t, find.text('Ohne Verbindung weiter'));
+      expect(find.byType(NavigationBar), findsOneWidget);
+    });
+
+    testWidgets('Serverwechsel mit wartender Buchung: sie wartet, bis man wieder beim alten Server ist', (t) async {
+      saved();
+      backend.addProduct('96385074', 'Reis');
+      await start(t);
+      await logIn(t, 'test');
+      Future<void> settle() async {
+        // Die Meldung am unteren Rand läge sonst über dem Knopf.
+        for (var i = 0; i < 7; i++) {
+          await t.pump(const Duration(seconds: 1));
+        }
+      }
+
+      Future<void> moveTo(String address) async {
+        await tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text('Optionen')));
+        await settle();
+        await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse', skipOffstage: false), address);
+        await tap(t, find.text('Adresse speichern', skipOffstage: false));
+        expect(find.text(AuthService.otherServer), findsOneWidget);
+        expect(AuthService.user.value, isNull, reason: 'die alte Rolle gilt nicht mehr');
+      }
+
+      // Der Server ist da, nimmt aber gerade keine Buchungen an.
+      backend.offline = true;
+      await bookRice('99999999-9999-4999-8999-999999999999');
+      backend
+        ..offline = false
+        ..answers['/inventory'] = (503, {'detail': 'Startet noch'});
+      await moveTo('fremd:8002');
+      backend.answers.clear();
+      backend.requests.clear();
+      await logIn(t, 'oma');
+      expect(find.text('Trotzdem anmelden'), findsNothing, reason: 'beim neuen Server wartet nichts');
+      expect(find.text('1 Buchung für eine andere Serveradresse'), findsOneWidget);
+      await settle();
+      expect(backend.sent('POST', '/inventory'), isEmpty);
+      expect(backend.requests.map((r) => r.url.host).toSet(), {'fremd'});
+
+      await moveTo('zuhause:8002');
+      backend.requests.clear();
+      await logIn(t, 'test');
+      expect(find.text('Trotzdem anmelden'), findsNothing);
+      expect(backend.sent('POST', '/inventory').single.url.host, 'zuhause');
+      expect(find.textContaining('andere Serveradresse'), findsNothing);
+      expect(tokenSentTo(), {'zuhause'});
+      expect(backend.inventory, hasLength(1));
+    });
+
+    test('die Rolle vom alten Server zählt nach einem Wechsel nicht mehr', () async {
+      saved();
+      await ApiConfig.setBaseUrl('http://zuhause:8002');
+      final late = Completer<http.Response>();
+      final api = FoodStockApiClient()
+        ..setAccessToken('alt')
+        ..httpClient = MockClient((_) => late.future);
+      final old = AuthService().loadUser();
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl('http://fremd:8002');
+      api.setAccessToken('neu');
+      AuthService.user.value = null;
+      late.complete(http.Response('{"id": 1, "username": "chef", "role": "admin", "active": true, '
+          '"created_at": "2026-01-01T00:00:00"}', 200));
+      await expectLater(old, throwsA(isA<FoodStockApiException>()));
+      expect(AuthService.user.value, isNull);
+    });
+
     testWidgets('ist keine Adresse gespeichert, bekommt auch die Vorgabe den Token nicht', (t) async {
       saved(token: 'alt', url: null);
       await start(t);
@@ -196,6 +278,102 @@ void main() {
       expect(tokenSentTo(), isEmpty);
     });
   });
+
+  group('eigenes Passwort ändern', () {
+    Future<void> openOwnPassword(WidgetTester t) async {
+      saved(token: 'alt');
+      await start(t);
+      await tap(t, find.text('Optionen'));
+      await tap(t, find.text('Benutzer'));
+      await t.pumpAndSettle();
+      await tap(t, find.text('test (du)'));
+      await t.pumpAndSettle();
+    }
+
+    Future<void> save(WidgetTester t) async {
+      await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'zwölf Zeichen!');
+      await tap(t, find.text('Speichern'));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('kündigt die neue Anmeldung an, Wartendes übersteht sie', (t) async {
+      backend
+        ..version = '1.0.4'
+        ..addProduct('96385074', 'Reis');
+      await openOwnPassword(t);
+      backend.offline = true;
+      await bookRice('12121212-1212-4212-8212-121212121212');
+      backend
+        ..offline = false
+        ..answers['/inventory'] = (503, {'detail': 'Startet noch'});
+      expect(find.text('Beendet die Anmeldung auf allen Geräten'), findsOneWidget);
+      await tap(t, find.text('Neues Passwort'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Danach musst du dich mit dem neuen Passwort neu anmelden'), findsOneWidget);
+      expect(find.textContaining('Wartende Buchungen bleiben erhalten.'), findsOneWidget);
+      await save(t);
+      expect(find.text('Benutzer'), findsNothing, reason: 'die Seite verdeckt die Anmeldung nicht');
+      expect(find.text('Anmelden'), findsOneWidget);
+      expect(find.text('Neues Passwort gespeichert. Bitte damit neu anmelden.'), findsOneWidget);
+      expect(await stored('foodstock_access_token'), isNull);
+
+      backend.answers.clear();
+      for (var i = 0; i < 7; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      expect(backend.inventory, isEmpty);
+      await logIn(t, 'test');
+      expect(find.text('Trotzdem anmelden'), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(backend.inventory, hasLength(1));
+    });
+
+    testWidgets('bei Server 1.0.3 bleibt man angemeldet und liest auch nichts anderes', (t) async {
+      await openOwnPassword(t);
+      expect(find.text('Gilt ab der nächsten Anmeldung'), findsOneWidget);
+      await tap(t, find.text('Neues Passwort'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('neu anmelden'), findsNothing);
+      await save(t);
+      expect(find.text('test (du)'), findsOneWidget);
+      expect(find.text('Neues Passwort für test gespeichert'), findsOneWidget);
+    });
+
+    testWidgets('kommt keine Antwort, ist offen, welches gilt', (t) async {
+      await openOwnPassword(t);
+      await tap(t, find.text('Neues Passwort'));
+      await t.pumpAndSettle();
+      backend.loseAnswerFor = '/users/1';
+      await save(t);
+      expect(find.textContaining('Ob das neue Passwort schon gilt, ist offen.'), findsOneWidget);
+    });
+  });
+
+  testWidgets('zu viele Anmeldeversuche: die Seite sagt, wie lange es dauert', (t) async {
+    saved();
+    await start(t);
+    const wait = 'Zu viele Anmeldeversuche. Bitte in 42 Sekunden noch einmal versuchen.';
+    backend.answers['/auth/token'] = (429, {'detail': wait});
+    await logIn(t, 'test');
+    expect(find.text(wait), findsOneWidget);
+    backend.answers.clear();
+    await tap(t, find.text('Anmelden'));
+    expect(find.byType(NavigationBar), findsOneWidget, reason: 'die Eingaben sind noch da');
+  });
+
+  for (final (status, body, headers, message) in [
+    (422, '{"detail": "Menge darf höchstens 1000 sein"}', <String, String>{}, 'Menge darf höchstens 1000 sein'),
+    (422, '{"detail": [{"loc": ["body", "quantity"], "msg": "zu groß"}]}', <String, String>{}, 'quantity: zu groß'),
+    (429, '', {'retry-after': '42'}, 'Zu viele Versuche. Bitte in 42 Sekunden noch einmal versuchen.'),
+    (429, '', <String, String>{}, 'Zu viele Versuche. Bitte später noch einmal versuchen.'),
+  ]) {
+    test('Fehlertext bei $status: $message', () async {
+      FoodStockApiClient().httpClient =
+          MockClient((_) async => http.Response.bytes(utf8.encode(body), status, headers: headers));
+      await expectLater(FoodStockApiClient().getJson('/'),
+          throwsA(isA<FoodStockApiException>().having((e) => e.message, 'Meldung', message)));
+    });
+  }
 
   test('Adresse und Token liegen im selben, verschlüsselten Speicher', () {
     // Liest nur einer der beiden unverschlüsselt, verschiebt das Plugin beim
@@ -442,7 +620,7 @@ void main() {
   });
 
   for (final (name, asks) in [('test', false), ('oma', true)]) {
-    testWidgets('Anmeldung als $name nach einer Buchung von test: ${asks ? 'nach Zustimmung' : 'ohne Frage'}', (t) async {
+    testWidgets('Anmeldung als $name nach Buchung von test: ${asks ? 'nach Zustimmung' : 'ohne Frage'}', (t) async {
       saved();
       await ApiConfig.setBaseUrl('http://zuhause:8002');
       backend.addProduct('96385074', 'Reis');
@@ -475,6 +653,22 @@ void main() {
     expect(report.ok, isTrue);
     expect(backend.requests, hasLength(1));
     expect(backend.requests.single.headers.keys.map((k) => k.toLowerCase()), isNot(contains('authorization')));
+  });
+
+  test('der Token einer Anmeldung gehört dem gefragten Server, auch nach einem Wechsel mittendrin', () async {
+    saved();
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    backend.hold = Completer();
+    final login = AuthService().login('test', 'geheim123');
+    await pumpEventQueue();
+    await ApiConfig.setBaseUrl('http://fremd:8002');
+    backend.hold!.complete();
+    await login;
+    expect(AuthService().hasToken, isFalse);
+    expect(AuthService.user.value, isNull);
+    expect(await stored('foodstock_token_server'), 'http://zuhause:8002');
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    expect(AuthService().hasToken, isTrue);
   });
 
   test('eine wiederholte Anfrage an den alten Server bekommt den neuen Token nicht', () async {

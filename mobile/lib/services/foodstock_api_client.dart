@@ -79,12 +79,12 @@ class FoodStockApiClient {
 
   Future<dynamic> _json(String method, String path,
       {Map<String, dynamic>? body, (Uint8List, String)? file, Duration? timeout}) async {
-    final token = _accessToken;
+    final server = ApiConfig.baseUrl, token = _accessToken;
     final response = await send(method, path, json: body, file: file, timeout: timeout);
     // Eine späte Ablehnung gilt nicht für eine Anmeldung, die es erst seitdem gibt.
     if (response.statusCode == 401 && hasToken && token == _accessToken) onUnauthorized?.call();
     final data = _decode(response);
-    successes.value++;
+    if (server == ApiConfig.baseUrl) successes.value++;
     return data;
   }
 
@@ -98,7 +98,7 @@ class FoodStockApiClient {
         throw FoodStockApiException(response.statusCode, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
       }
     }
-    throw FoodStockApiException(response.statusCode, _errorText(response.statusCode, text));
+    throw FoodStockApiException(response.statusCode, _errorText(response, text));
   }
 
   /// Schickt eine Anfrage. Verbindungsfehler werden zu [FoodStockApiException]
@@ -114,10 +114,14 @@ class FoodStockApiClient {
     Duration? timeout,
   }) async {
     final server = baseUrl ?? ApiConfig.baseUrl;
-    final own = server == ApiConfig.baseUrl;
     final uri = Uri.parse('$server$path');
+    // Die Adresse kann sich ändern, während die Anfrage läuft.
+    void note(bool answered) {
+      if (server == ApiConfig.baseUrl) reachable = answered;
+    }
+
     FoodStockApiException noAnswer(String message) {
-      if (own) reachable = false;
+      note(false);
       return FoodStockApiException(0, message);
     }
 
@@ -141,7 +145,7 @@ class FoodStockApiClient {
         request.bodyFields = form;
       }
       final response = await http.Response.fromStream(await httpClient.send(request));
-      if (own) reachable = true;
+      note(true);
       return response;
     }
 
@@ -166,7 +170,7 @@ class FoodStockApiClient {
     }
   }
 
-  static String _errorText(int status, String body) {
+  static String _errorText(http.Response response, String body) {
     String? detail;
     try {
       final data = jsonDecode(body);
@@ -180,10 +184,13 @@ class FoodStockApiClient {
       }
     } catch (_) {}
     if (detail != null && detail.isNotEmpty) return detail;
+    final status = response.statusCode, wait = int.tryParse(response.headers['retry-after'] ?? '');
     return switch (status) {
       401 => 'Anmeldung abgelaufen. Bitte neu anmelden.',
       403 => 'Dafür fehlt die Berechtigung.',
       404 => 'Nicht gefunden.',
+      429 when wait != null => 'Zu viele Versuche. Bitte in $wait Sekunden noch einmal versuchen.',
+      429 => 'Zu viele Versuche. Bitte später noch einmal versuchen.',
       >= 500 => 'Serverfehler (HTTP $status).',
       _ => 'Anfrage fehlgeschlagen (HTTP $status).',
     };

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
@@ -208,12 +209,97 @@ void main() {
     expect(backend.requests, isEmpty);
   });
 
+  group('Serverwechsel mittendrin', () {
+    const other = 'http://woanders:8002';
+    late List<(String method, String host, String path, String? token)> sent;
+
+    /// Beantwortet alles. Bei der ersten Anfrage nach [path] wechselt der Nutzer
+    /// den Server und meldet sich dort an.
+    void switchDuring(String path, http.Response Function(http.Request) answer) {
+      sent = [];
+      var switched = false;
+      FoodStockApiClient()
+        ..setAccessToken('alt')
+        ..httpClient = MockClient((r) async {
+          sent.add((r.method, r.url.host, r.url.path, r.headers['Authorization']));
+          if (r.url.path == path && !switched) {
+            switched = true;
+            await ApiConfig.setBaseUrl(other);
+            FoodStockApiClient().setAccessToken('neu');
+          }
+          return answer(r);
+        });
+    }
+
+    http.Response json(Object data) => http.Response(jsonEncode(data), 200);
+    bool keepsImageOf(String server) =>
+        File('${ProductImages.root.path}/${Uri.encodeComponent(server)}/1').existsSync();
+
+    test('Bild laden: auch der zweite Versuch geht zum alten Server, ohne den neuen Token', () async {
+      final red = jpeg(200);
+      switchDuring('/products/1/image', (_) {
+        if (sent.length == 1) throw http.ClientException('WLAN gewechselt');
+        return http.Response.bytes(red, 200);
+      });
+      expect(await load('a'), gives(red));
+      expect(sent, [
+        ('GET', 'zuhause', '/products/1/image', 'Bearer alt'),
+        ('GET', 'zuhause', '/products/1/image', null),
+      ]);
+      expect((keepsImageOf(home), keepsImageOf(other)), (true, false));
+    });
+
+    test('Bilder, die noch an der Reihe sind, werden beim neuen Server nicht verlangt', () async {
+      switchDuring('/products/1/image', (_) => http.Response.bytes(jpeg(200), 200));
+      final all = [for (var i = 1; i <= 7; i++) load('a', id: i).then((_) => true, onError: (_) => false)];
+      final loaded = await Future.wait(all);
+      expect(sent.map((r) => r.$2).toSet(), {'zuhause'});
+      expect(sent, hasLength(loaded.where((ok) => ok).length));
+      expect(loaded, contains(false));
+    });
+
+    test('Hochladen: nach einem Wechsel davor geht nichts mehr raus', () async {
+      switchDuring('/', (_) => json({'application': 'FoodStock', 'version': '1.0.4'}));
+      await expectLater(ProductService().uploadImage(1, jpeg(200)),
+          throwsA(isA<FoodStockApiException>().having((e) => e.message, 'Grund', 'Die Serveradresse wurde geändert.')));
+      expect(sent, [('GET', 'zuhause', '/', 'Bearer alt')]);
+    });
+
+    test('Hochladen: ein Wechsel währenddessen lässt den neuen Server in Ruhe', () async {
+      // Von beiden Servern ist ein Bild gemerkt.
+      backend.setImage(1, jpeg(20));
+      await load('a');
+      await ApiConfig.setBaseUrl(other);
+      await ProductImages.load(other, 1, 'a');
+      await ApiConfig.setBaseUrl(home);
+
+      var loggedOut = false;
+      FoodStockApiClient().onUnauthorized = () => loggedOut = true;
+      addTearDown(() => FoodStockApiClient().onUnauthorized = null);
+      http.Response answer(http.Request r) => r.url.path == '/'
+          ? json({'application': 'FoodStock', 'version': '1.0.4'})
+          : json({...backend.products.first, 'stock': 0});
+      switchDuring('/products/1/image', answer);
+      await ProductService().uploadImage(1, jpeg(200));
+      expect(sent, [('GET', 'zuhause', '/', 'Bearer alt'), ('POST', 'zuhause', '/products/1/image', 'Bearer alt')]);
+      expect((keepsImageOf(home), keepsImageOf(other)), (false, true));
+
+      // Lehnt der alte Server ab, gilt das nicht der neuen Anmeldung.
+      await ApiConfig.setBaseUrl(home);
+      switchDuring('/products/1/image', (r) => r.url.path == '/' ? answer(r) : http.Response('{}', 401));
+      await expectLater(ProductService().uploadImage(1, jpeg(200)), fails);
+      expect(sent.map((r) => (r.$2, r.$4)).toSet(), {('zuhause', 'Bearer alt')});
+      expect(loggedOut, isFalse);
+    });
+  });
+
   group('Oberfläche', () {
     const camera = MethodChannel('plugins.flutter.io/image_picker');
     late List<MethodCall> shots;
 
     setUp(() async {
       shots = [];
+      FoodStockApiClient().setAccessToken('angemeldet');
       await AuthService().loadUser();
       addTearDown(() => AuthService.user.value = null);
     });

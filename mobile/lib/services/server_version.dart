@@ -46,10 +46,16 @@ abstract final class ServerVersion {
   /// Fragt den Server und wirft [FoodStockApiException], wenn er nicht antwortet
   /// oder zu alt ist. [what] nennt in der Meldung, wofür.
   static Future<void> require([String what = 'Dafür']) async {
-    if (!isAtLeast(await _fetch(), needed)) {
-      throw FoodStockApiException(409, '$what braucht der Server FoodStock $needed oder neuer.');
+    final server = ApiConfig.baseUrl, version = await _fetch();
+    // Was jetzt folgt, war für den gefragten Server gedacht.
+    if (server != ApiConfig.baseUrl) throw const FoodStockApiException(0, 'Die Serveradresse wurde geändert.');
+    if (!isAtLeast(version, needed)) {
+      throw FoodStockApiException(409, tooOld(what));
     }
   }
+
+  /// Hinweis, wenn der Server für [what] zu alt ist.
+  static String tooOld(String what) => '$what braucht der Server FoodStock $needed oder neuer.';
 
   static Future<String?> _fetch() async {
     final server = ApiConfig.baseUrl;
@@ -58,7 +64,7 @@ abstract final class ServerVersion {
       throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
     }
     final version = data['version']?.toString();
-    if (server != _server || version != _version) {
+    if (server == ApiConfig.baseUrl && (server != _server || version != _version)) {
       _server = server;
       _version = version;
       try {

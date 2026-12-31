@@ -17,12 +17,6 @@ class OutboxPage extends StatefulWidget {
 class _OutboxPageState extends State<OutboxPage> {
   final _outbox = Outbox();
 
-  Future<void> _send(Future<void> Function() action) async {
-    await action();
-    // Dahinter steht inzwischen die Anmeldung, danach geht es von selbst weiter.
-    if (mounted && (_outbox.stopped?.isUnauthorized ?? false)) Navigator.popUntil(context, (r) => r.isFirst);
-  }
-
   Future<void> _discard(PendingBooking b) async {
     final sure = await showDialog<bool>(
       context: context,
@@ -92,7 +86,7 @@ class _OutboxPageState extends State<OutboxPage> {
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                        onPressed: busy ? null : () => _send(_outbox.flush),
+                        onPressed: busy ? null : _outbox.flush,
                         icon: busy ? const SmallSpinner() : const Icon(Icons.cloud_upload_outlined),
                         label: Text(busy ? 'Wird synchronisiert …' : 'Jetzt senden'),
                       ),
@@ -148,7 +142,7 @@ class _OutboxPageState extends State<OutboxPage> {
                   TextButton(onPressed: sending ? null : () => _discard(b), child: const Text('Verwerfen')),
                   if (b.server == ApiConfig.baseUrl)
                     FilledButton.tonal(
-                      onPressed: sending ? null : () => _send(() => _outbox.retry(b)),
+                      onPressed: sending ? null : () => _outbox.retry(b),
                       child: const Text('Erneut senden'),
                     ),
                 ],

@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/models/inventory_entry.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
@@ -192,6 +193,33 @@ void main() {
     await expectLater(ProductImages.load(url, product.id, 'weg'), throwsA(isA<FoodStockApiException>()));
   }, skip: skip);
 
+  test('ab 1.0.4 nennt eine Korrektur nach unten die Packungen', () async {
+    final products = ProductService(), inventory = InventoryService();
+    await AuthService().login(user!, password!);
+    await ServerVersion.refresh();
+    if (!ServerVersion.isRecent) return;
+    final barcode = (DateTime.now().millisecondsSinceEpoch + 3).toString().substring(0, 13);
+    final product = await products.createProduct(barcode: barcode, name: 'Quark $barcode');
+    for (final month in [5, 8]) {
+      await inventory.add(productId: product.id, quantity: 3, expirationDate: DateTime(2031, month), operationId: id());
+    }
+    final [soon, late] = await inventory.getInventoryForProduct(product.id);
+    Future<int> correct(int delta, List<(InventoryEntry, int)> packages) =>
+        products.correctStock(product.id, delta: delta, reason: 'Nachgezählt', operationId: id(), packages: packages);
+    Future<List<int>> quantities() async =>
+        [for (final e in await inventory.getInventoryForProduct(product.id)) e.quantity];
+
+    await expectLater(correct(-2, []), failsWith(422, 'welche Packungen'));
+    await expectLater(correct(-2, [(late, 1)]), failsWith(422, 'es müssen 2 Stück sein'));
+    await expectLater(correct(-4, [(late, 4)]), failsWith(409, 'nicht genug'));
+    await expectLater(correct(0, []), failsWith(422, 'darf nicht 0 sein'));
+    expect(await quantities(), [3, 3], reason: 'bei Ablehnung wird nichts gebucht');
+    expect(await correct(-2, [(soon, 1), (late, 1)]), 4);
+    expect(await quantities(), [2, 2]);
+    expect(await correct(-4, [(soon, 2), (late, 2)]), 0);
+    expect(await quantities(), isEmpty);
+  }, skip: skip);
+
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
   test('Verwaltung passt zum echten Backend', () async {
     final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
@@ -200,15 +228,21 @@ void main() {
     final me = AuthService.user.value!;
     final barcode = (DateTime.now().millisecondsSinceEpoch + 1).toString().substring(0, 13);
 
-    // Korrigieren: jede Kennung wirkt einmal. Erst ab 1.0.4 werden dabei auch die Packungen weniger.
+    // Korrigieren: jede Kennung wirkt einmal. Verringern geht erst ab 1.0.4, dann werden auch die Packungen weniger.
     final product = await products.createProduct(barcode: barcode, name: 'Butter $barcode', manufacturer: 'Hof');
     await inventory.add(productId: product.id, quantity: 5, expirationDate: DateTime(2031, 5, 1), operationId: id());
     final operation = id();
-    for (var i = 0; i < 2; i++) {
+    await ServerVersion.refresh();
+    if (!ServerVersion.isRecent) {
+      await expectLater(products.correctStock(product.id, delta: -2, reason: 'Schimmel', operationId: operation),
+          failsWith(409, 'Zum Verringern braucht der Server FoodStock 1.0.4 oder neuer.'));
+      await FoodStockApiClient().postJson('/products/${product.id}/correct',
+          {'quantity_delta': -2, 'reason': 'Schimmel', 'client_operation_id': operation});
+    }
+    for (var i = 0; ServerVersion.isRecent && i < 2; i++) {
       expect(await products.correctStock(product.id, delta: -2, reason: 'Schimmel', operationId: operation), 3);
     }
     expect((await products.getProduct(product.id)).stock, 3);
-    await ServerVersion.refresh();
     expect((await inventory.getInventoryForProduct(product.id)).single.quantity, ServerVersion.isRecent ? 3 : 5);
     expect(await products.correctStock(product.id, delta: 1, reason: 'Nachgezählt', operationId: id()), 4);
 
@@ -236,7 +270,8 @@ void main() {
     final name = 'kind-$barcode', first = id(), second = id();
     await users.create(username: name, password: first, admin: false);
     await expectLater(users.create(username: name, password: first, admin: false), failsWith(409, 'existiert bereits'));
-    await expectLater(users.create(username: 'x$name', password: 'zu kurz', admin: false), failsWith(422, ServerVersion.isRecent ? 'Passwort' : 'password'));
+    await expectLater(users.create(username: 'x$name', password: 'zu kurz', admin: false),
+        failsWith(422, ServerVersion.isRecent ? 'Passwort' : 'password'));
     final child = (await users.getUsers()).firstWhere((u) => u.username == name);
     expect((child.role, child.active), ('user', true));
     await expectLater(users.setActive(me.id, false), failsWith(422, 'eigene Benutzer'));
@@ -268,7 +303,19 @@ void main() {
     await expectLater(auth.loadUser(), failsWith(401, 'nicht aktiv'));
     await auth.login(user, password);
     await users.setActive(child.id, true);
+    await users.setAdmin(child.id, true);
     await auth.login(name, second);
     expect(AuthService.user.value!.username, name);
+
+    // Das eigene neue Passwort beendet ab 1.0.4 auch die laufende Anmeldung.
+    final third = id();
+    await users.setPassword(child.id, third);
+    if (!ServerVersion.isRecent) return;
+    await expectLater(auth.loadUser(), failsWith(401, 'Das Passwort wurde geändert'));
+    await auth.login(name, third);
+    for (var i = 0; i < 5; i++) {
+      await expectLater(auth.login('niemand-$barcode', 'falsch'), failsWith(401, 'ungültig'));
+    }
+    await expectLater(auth.login('niemand-$barcode', 'falsch'), failsWith(429, 'Sekunden noch einmal versuchen'));
   }, skip: skip);
 }

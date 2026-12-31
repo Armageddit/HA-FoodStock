@@ -1,13 +1,18 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/brand.dart';
+import '../models/inventory_entry.dart';
 import '../models/product.dart';
 import '../models/storage_location.dart';
+import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
+import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/correct_stock_dialog.dart';
@@ -37,9 +42,10 @@ class _ProductPageState extends State<ProductPage> {
 
   late int _stock = widget.product.stock;
 
-  /// Summe der Packungen unter „Bestand“. Sie ist größer als [_stock], wenn nach
+  /// Packungen unter „Bestand“. Zusammen sind es mehr als [_stock], wenn nach
   /// unten korrigiert wurde: Bis 1.0.3 trägt das Backend dabei keine Packung aus.
-  int? _packages;
+  List<InventoryEntry>? _packages;
+  int get _listed => _packages?.fold<int>(0, (sum, e) => sum + e.quantity) ?? 0;
 
   List<StorageLocation>? _locations;
   String? _error, _info;
@@ -81,7 +87,7 @@ class _ProductPageState extends State<ProductPage> {
       if (mounted) {
         setState(() {
           _stock = product.stock;
-          _packages = packages.fold<int>(0, (sum, e) => sum + e.quantity);
+          _packages = packages;
         });
       }
       return null;
@@ -114,6 +120,7 @@ class _ProductPageState extends State<ProductPage> {
       _error = _info = null;
     });
     final error = await _sendWaiting() ?? await _loadStock();
+    if (error == null) await ServerVersion.refresh();
     if (!mounted) return false;
     setState(() {
       _checking = false;
@@ -128,16 +135,23 @@ class _ProductPageState extends State<ProductPage> {
     final result = await showDialog<StockCorrection>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => CorrectStockDialog(product: widget.product, stock: before),
+      builder: (_) => CorrectStockDialog(
+        product: widget.product,
+        stock: before,
+        packages: _packages!,
+        places: {for (final l in _locations ?? const <StorageLocation>[]) l.id: l.name},
+      ),
     );
     if (!mounted) return;
     if (result != null) {
       final unit = widget.product.unit;
       setState(() {
         _stock = result.stock;
-        _info = result.stock == result.counted
-            ? 'Bestand korrigiert: von $before auf ${result.stock} $unit.'
-            : 'Bestand korrigiert. Inzwischen wurde noch etwas gebucht, jetzt sind es ${result.stock} $unit.';
+        _info = result.stock != result.counted
+            ? 'Bestand korrigiert. Inzwischen wurde noch etwas gebucht, jetzt sind es ${result.stock} $unit.'
+            : result.stock == before
+                ? 'Die fehlenden Packungen sind ausgetragen. Es bleiben $before $unit.'
+                : 'Bestand korrigiert: von $before auf ${result.stock} $unit.';
       });
     }
     // Auch nach einem Abbruch: Der letzte Versuch kann angekommen sein.
@@ -148,7 +162,7 @@ class _ProductPageState extends State<ProductPage> {
   Future<void> _remove() async {
     if (!await _readyToBook() || !mounted) return;
     final p = widget.product;
-    final left = [_stock, _packages ?? 0].reduce((a, b) => a > b ? a : b);
+    final left = max(_stock, _listed);
     final sure = await confirm(
       context,
       '„${brandedName(p.name, p.manufacturer)}“ entfernen?',
@@ -283,6 +297,7 @@ class _ProductPageState extends State<ProductPage> {
     const gap = SizedBox(height: 16);
     final locations = _locations ?? const <StorageLocation>[];
     final savedBarcode = widget.product.barcode ?? '', barcode = _barcode.text.trim();
+    final canFix = AuthService.isAdmin && ServerVersion.isRecent;
     return PopScope(
       canPop: !_changed && !_saving,
       onPopInvokedWithResult: (didPop, _) {
@@ -329,10 +344,11 @@ class _ProductPageState extends State<ProductPage> {
                         ),
                       ],
                     ),
-                    if (_packages case final packages? when packages > 0 && packages > _stock)
+                    if (_listed > max(0, _stock))
                       Text(
-                        'Unter „Bestand“ stehen noch $packages ${widget.product.unit}. '
-                        'FoodStock weiß nicht, welche Packungen davon fehlen.',
+                        'Unter „Bestand“ stehen noch $_listed ${widget.product.unit}. '
+                        'FoodStock weiß nicht, welche Packungen davon fehlen.'
+                        '${canFix ? ' Mit „Korrigieren“ kannst du sie austragen.' : ''}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     gap,

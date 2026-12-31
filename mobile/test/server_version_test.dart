@@ -52,6 +52,17 @@ void main() {
     expect(ServerVersion.isRecent, isTrue);
   });
 
+  test('nach einem Serverwechsel während der Frage geht es nicht weiter', () async {
+    const other = 'http://woanders:8002';
+    FoodStockApiClient().httpClient = MockClient((r) async {
+      await ApiConfig.setBaseUrl(other);
+      return http.Response(jsonEncode({'application': 'FoodStock', 'version': '1.0.4'}), 200);
+    });
+    await expectLater(ServerVersion.require(),
+        throwsA(isA<FoodStockApiException>().having((e) => e.message, 'Grund', 'Die Serveradresse wurde geändert.')));
+    expect(ServerVersion.isRecent, isFalse, reason: 'vom neuen Server ist die Version unbekannt');
+  });
+
   test('ein älterer Server wird sofort bemerkt', () async {
     backend.version = '1.0.4';
     await ServerVersion.require();

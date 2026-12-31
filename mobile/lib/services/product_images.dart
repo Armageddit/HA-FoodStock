@@ -55,7 +55,7 @@ abstract final class ProductImages {
         debugPrint('Bild von Produkt $id nicht geladen: $e');
         if (!e.isOffline) _failed[key] = clock.now();
         if (e.statusCode == 404) {
-          await forget(id);
+          await forget(server, id);
           rethrow;
         }
       }
@@ -74,10 +74,10 @@ abstract final class ProductImages {
     return (bytes, etag);
   }
 
-  /// Verwirft das gemerkte Bild eines Produkts beim eingestellten Server.
-  static Future<void> forget(int id) async {
+  /// Verwirft das gemerkte Bild eines Produkts.
+  static Future<void> forget(String server, int id) async {
     try {
-      await _file(ApiConfig.baseUrl, id).delete();
+      await _file(server, id).delete();
     } on FileSystemException {
       // Es war keins da.
     }

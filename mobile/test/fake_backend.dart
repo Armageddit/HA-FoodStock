@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
@@ -10,9 +12,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 /// Kleines Backend im Speicher, mit den Antwortformaten von FoodStock 1.0.3.
-/// Mit [version] 1.0.4 beachtet es die gewählte Packung und liefert Bilder.
+/// Mit [version] 1.0.4 beachtet es die gewählten Packungen, liefert Bilder,
+/// trägt beim Korrigieren Packungen aus und beendet Anmeldungen nach einem neuen Passwort.
+///
+/// Es antwortet unter jeder Adresse. Nach jedem Test prüft es, dass kein Token
+/// an einen anderen Server ging als den, der ihn zuerst bekommen hat.
 class FakeBackend {
   FakeBackend() {
+    addTearDown(() => expect(leaks, isEmpty, reason: 'Token an einen fremden Server geschickt'));
     FoodStockApiClient()
       ..httpClient = MockClient(_handle)
       ..reachable = true
@@ -29,6 +36,15 @@ class FakeBackend {
   final images = <int, Uint8List>{};
   final publicImages = <String, Uint8List>{};
   int _changes = 0;
+
+  /// Zu welchem Server ein Token gehört, und wohin er fälschlich ging.
+  final _home = <String, String>{};
+  final leaks = <String>[];
+
+  /// Anmeldungen, die ein neues Passwort beendet hat.
+  final _ended = <String>{};
+
+  int _logins = 0;
 
   final requests = <http.Request>[];
   final locations = <Map<String, dynamic>>[
@@ -117,8 +133,14 @@ class FakeBackend {
   List<http.Request> sent(String method, String path) =>
       requests.where((r) => r.method == method && r.url.path == path).toList();
 
+  static String? _token(http.Request r) => r.headers['Authorization'];
+
   Future<http.Response> _handle(http.Request r) async {
     requests.add(r);
+    if (_token(r) case final token?) {
+      final server = r.url.origin, home = _home.putIfAbsent(token, () => server);
+      if (home != server) leaks.add('${r.method} ${r.url} mit dem Token von $home');
+    }
     if (r.method == 'GET') return _respond(r);
     if (++_writing > maxWriting) maxWriting = _writing;
     try {
@@ -158,7 +180,12 @@ class FakeBackend {
       return (200, {'application': 'FoodStock', 'status': 'ok', 'version': version});
     }
     if (path == '/health') return (200, {'status': 'healthy', 'database': 'connected'});
-    if (path == '/auth/token') return (200, {'access_token': 'token-1', 'token_type': 'bearer'});
+    if (path == '/auth/token') {
+      final token = 'token-${++_logins}';
+      _home['Bearer $token'] = r.url.origin;
+      return answers[path] ?? (200, {'access_token': token, 'token_type': 'bearer'});
+    }
+    if (_ended.contains(_token(r))) return (401, {'detail': 'Das Passwort wurde geändert, bitte neu anmelden'});
     if (path == '/auth/me') {
       return meStatus == 200
           ? (200, {...users.first, 'role': admin ? 'admin' : 'user'})
@@ -213,12 +240,19 @@ class FakeBackend {
         return (200, active);
       }
       final b = body();
-      if (_applied.contains(b['client_operation_id'])) return (201, {'status': 'already_applied'});
-      if (!products.any((p) => p['id'] == b['product_id'])) return (404, {'detail': 'Produkt nicht gefunden'});
+      final id = b['product_id'] as int;
+      if (_applied.contains(b['client_operation_id'])) {
+        return (201, {'status': 'already_applied', if (_recent) 'stock': _stock(id)});
+      }
+      if (!products.any((p) => p['id'] == id)) return (404, {'detail': 'Produkt nicht gefunden'});
       _applied.add(b['client_operation_id'] as String);
-      stockUp(b['product_id'] as int, b['quantity'] as int, b['expiration_date'] as String?,
-          location: b['storage_location_id'] as int?);
-      return (201, {'status': 'created'});
+      if (_recent && !inventory.any((i) => i['product_id'] == id && i['status'] == 'active' && i['quantity'] != 0)) {
+        for (final gap in inventory.where((i) => i['product_id'] == id)) {
+          gap['quantity'] = 0;
+        }
+      }
+      stockUp(id, b['quantity'] as int, b['expiration_date'] as String?, location: b['storage_location_id'] as int?);
+      return (201, {'status': 'created', 'inventory_id': inventory.last['id'], 'stock': _stock(id)});
     }
     if (path == '/ai/prompt') return (200, {'prompt': 'Erstelle 3 Rezeptvorschläge'});
     final external = RegExp(r'^/products/(\d+)/external$').firstMatch(path);
@@ -239,7 +273,7 @@ class FakeBackend {
     final consume = RegExp(r'^/products/(\d+)/consume$').firstMatch(path);
     if (consume != null) {
       final id = int.parse(consume[1]!), b = body();
-      if (_applied.contains(b['client_operation_id'])) return (200, {'status': 'already_applied', 'stock': 0});
+      if (_applied.contains(b['client_operation_id'])) return (200, {'status': 'already_applied', 'stock': _stock(id)});
       var open = b['quantity'] as int;
       var batches = inventory.where((i) => i['product_id'] == id && i['status'] == 'active').toList();
       if (_recent && b['inventory_id'] != null) {
@@ -258,6 +292,7 @@ class FakeBackend {
         i['quantity'] = (i['quantity'] as int) - take;
         open -= take;
       }
+      if (open > 0) _miss(id, open);
       return (200, {'status': 'consumed', 'stock': _stock(id)});
     }
     return (404, {'detail': 'Not Found'});
@@ -293,11 +328,58 @@ class FakeBackend {
     return (200, withStock(product));
   }
 
-  static (int, Object) _invalid(String field, String message) => (422, {
-        'detail': [
-          {'type': 'value_error', 'loc': ['body', field], 'msg': message},
-        ],
+  (int, Object) _invalid(String field, String message) => (422, {
+        'detail': _recent
+            ? 'Eingabe „$field“ ist ungültig'
+            : [
+                {'type': 'value_error', 'loc': ['body', field], 'msg': message},
+              ],
       });
+
+  void _miss(int id, int quantity) {
+    stockUp(id, quantity, null);
+    inventory.last['status'] = 'missing';
+  }
+
+  /// Eine Korrektur ab 1.0.4. [packages] sagt, was in welcher Packung fehlt, und
+  /// ist nur entbehrlich, wenn es klar ist. Gibt eine Ablehnung zurück oder null.
+  (int, Object)? _correct(int id, int delta, List<dynamic>? packages) {
+    final own = inventory.where((i) => i['product_id'] == id && i['quantity'] != 0).toList();
+    final there = own.where((i) => i['status'] == 'active').toList()..sort(_byDate);
+    final listed = there.fold<int>(0, (sum, i) => sum + (i['quantity'] as int)), wanted = _stock(id) + delta;
+    final int gone = max(0, listed - max(0, wanted));
+    if (delta == 0 && gone == 0) return (422, {'detail': 'Korrektur darf nicht 0 sein'});
+    if (packages == null) {
+      if (there.length > 1 && gone > 0 && gone < listed) {
+        return (422, {'detail': 'Bitte auswählen, welche Packungen es nicht mehr gibt: zusammen $gone Stück'});
+      }
+      packages = [
+        for (final i in there)
+          if (gone > 0) {'inventory_id': i['id'], 'quantity': min(gone, i['quantity'] as int)},
+      ];
+    }
+    final parts = [
+      for (final p in packages) (there.where((i) => i['id'] == p['inventory_id']).firstOrNull, p['quantity'] as int),
+    ];
+    if (parts.any((p) => p.$1 == null)) return (409, {'detail': 'Diese Packung ist nicht mehr im Bestand'});
+    if (parts.any((p) => p.$2 > (p.$1!['quantity'] as int))) {
+      return (409, {'detail': 'In dieser Packung ist nicht genug'});
+    }
+    final chosen = parts.fold(0, (sum, p) => sum + p.$2);
+    if (chosen != gone) {
+      return (422, {'detail': 'Die gewählten Packungen ergeben zusammen $chosen Stück, es müssen $gone Stück sein'});
+    }
+    for (final (entry, taken) in parts) {
+      entry!['quantity'] = (entry['quantity'] as int) - taken;
+    }
+    for (final gap in own.where((i) => i['status'] == 'missing')) {
+      gap['quantity'] = 0;
+    }
+    final rest = wanted - (listed - gone);
+    if (rest > 0) stockUp(id, rest, null);
+    if (rest < 0) _miss(id, -rest);
+    return null;
+  }
 
   /// Verwaltung: Benutzer, Verlauf, Korrektur, Entfernen. null, wenn [path] nicht dazugehört.
   (int, Object)? _manage(http.Request r, String path, Map<String, dynamic> Function(Map<String, dynamic>) withStock) {
@@ -326,12 +408,17 @@ class FakeBackend {
       final delta = b['quantity_delta'] as int;
       if (delta.abs() > 1000) return _invalid('quantity_delta', 'Input should be less than or equal to 1000');
       if ((b['reason'] as String).length < 3) return _invalid('reason', 'String should have at least 3 characters');
-      if (delta == 0) return (422, {'detail': 'Korrektur darf nicht 0 sein'});
-      if (!_applied.add(b['client_operation_id'] as String)) {
+      if (delta == 0 && !_recent) return (422, {'detail': 'Korrektur darf nicht 0 sein'});
+      if (_applied.contains(b['client_operation_id'])) {
         return (200, {'status': 'already_applied', 'stock': _stock(id!)});
       }
-      stockUp(id!, delta.abs(), null);
-      if (delta < 0) inventory.last['status'] = 'missing';
+      if (_recent) {
+        if (_correct(id!, delta, b['packages'] as List?) case final refused?) return refused;
+      } else {
+        // Welche Packungen fehlen, übersieht 1.0.3 einfach.
+        delta > 0 ? stockUp(id!, delta, null) : _miss(id!, -delta);
+      }
+      _applied.add(b['client_operation_id'] as String);
       log(id, 'corrected', delta, b['reason'] as String);
       return (200, {'status': 'corrected', 'stock': _stock(id)});
     }
@@ -346,6 +433,7 @@ class FakeBackend {
     }
     final user = users.firstWhere((u) => u['id'] == id);
     if (id == 1 && b['active'] == false) return (422, {'detail': 'Der eigene Benutzer kann nicht deaktiviert werden'});
+    if (_recent && id == 1 && b['password'] != null) _ended.add(_token(r)!);
     return (200, user..addAll({...b}..remove('password')));
   }
 

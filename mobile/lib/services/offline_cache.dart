@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,7 +25,7 @@ abstract final class OfflineCache {
   static Future<List<dynamic>> fetch(String path) async {
     final server = ApiConfig.baseUrl;
     final list = await FoodStockApiClient().getJson(path) as List<dynamic>;
-    await _write(path, server, DateTime.now(), list);
+    if (server == ApiConfig.baseUrl) await _write(path, server, DateTime.now(), list);
     return list;
   }
 
@@ -63,29 +64,43 @@ abstract final class OfflineCache {
   }
 
   /// Ein Produkt, wie der Server es gerade genannt hat: neu oder zurückgeholt.
-  static Future<void> remember(ProductSuggestion product) async {
-    final known = await _read(products);
+  static Future<void> remember(ProductSuggestion product, {String? server}) async {
+    server ??= ApiConfig.baseUrl;
+    final known = await _read(products, server);
     if (known == null || known.$1.any((p) => p['id'] == product.id && p['active'] == product.active)) return;
     final others = known.$1.where((p) => p['id'] != product.id);
-    await _write(products, ApiConfig.baseUrl, known.$2, [...others, product.toJson()]);
+    await _write(products, server, known.$2, [...others, product.toJson()]);
   }
 
-  /// Rechnet eine bestätigte Buchung in den gemerkten Bestand ein.
-  static Future<void> apply(List<InventoryEntry> Function(List<InventoryEntry>) booking) async {
-    final stock = await readInventory();
-    if (stock == null) return;
-    await _write(inventory, ApiConfig.baseUrl, stock.$2, [for (final e in booking(stock.$1)) e.toJson()]);
+  /// Merkt sich den Bestand nach einer bestätigten Buchung von [b]. [total] ist
+  /// der Bestand des Produkts, den der Server nennt. Passt er nicht zu den
+  /// Packungen, hat er sie anders verrechnet oder jemand anders etwas gebucht.
+  /// Dann wird neu geladen.
+  static Future<void> apply(PendingBooking b, int? total,
+      List<InventoryEntry> Function(List<InventoryEntry>, PendingBooking) booking) async {
+    final known = _parse(await _read(inventory, b.server), InventoryEntry.fromJson);
+    if (known == null) return;
+    final stock = booking(known.$1, b);
+    await _write(inventory, b.server, known.$2, [for (final e in stock) e.toJson()]);
+    final counted = stock.where((e) => e.productId == b.stockId).fold(0, (sum, e) => sum + e.quantity);
+    if (total == null || counted == max(0, total) || b.server != ApiConfig.baseUrl) return;
+    try {
+      await fetch(inventory);
+    } on FoodStockApiException catch (e) {
+      debugPrint('Bestand nicht neu geladen: $e');
+    }
   }
 
   static (List<T>, DateTime)? _parse<T>((List<dynamic>, DateTime)? saved, T Function(Map<String, dynamic>) fromJson) =>
       saved == null ? null : ([for (final e in saved.$1) fromJson(e as Map<String, dynamic>)], saved.$2);
 
-  static Future<(List<dynamic>, DateTime)?> _read(String path) async {
+  static Future<(List<dynamic>, DateTime)?> _read(String path, [String? server]) async {
+    server ??= ApiConfig.baseUrl;
     try {
       final text = (await SharedPreferences.getInstance()).getString('cache$path');
       if (text == null) return null;
       final saved = jsonDecode(text) as Map<String, dynamic>;
-      if (saved['server'] != ApiConfig.baseUrl) return null;
+      if (saved['server'] != server) return null;
       return (saved['data'] as List<dynamic>, DateTime.parse(saved['time'] as String));
     } catch (e) {
       debugPrint('Zwischenspeicher nicht lesbar: $e');

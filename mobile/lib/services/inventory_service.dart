@@ -5,7 +5,8 @@ import 'server_version.dart';
 
 /// Bestandsbuchungen. Jede Buchung trägt eine `client_operation_id`: Wird
 /// dieselbe ID nach einem Verbindungsabbruch erneut geschickt, bucht das
-/// Backend nicht doppelt.
+/// Backend nicht doppelt. Zurück kommt der Bestand des Produkts nach der
+/// Buchung, oder null, wenn der Server ihn nicht nennt.
 class InventoryService {
   final FoodStockApiClient _api = FoodStockApiClient();
 
@@ -19,14 +20,14 @@ class InventoryService {
   Future<List<InventoryEntry>> getInventoryForProduct(int productId) async =>
       (await getInventory()).where((e) => e.productId == productId).toList();
 
-  Future<void> add({
+  Future<int?> add({
     required int productId,
     required int quantity,
     required String operationId,
     DateTime? expirationDate,
     int? storageLocationId,
   }) async {
-    _confirm(await _api.postJson('/inventory', {
+    return _confirm(await _api.postJson('/inventory', {
       'product_id': productId,
       'quantity': quantity,
       'expiration_date': expirationDate == null ? null : isoDate(expirationDate),
@@ -39,14 +40,14 @@ class InventoryService {
   ///
   /// Vorher [ServerVersion.require] fragen, wenn eine Packung gewählt ist: Ein
   /// älterer Server übersieht sie und entnimmt trotzdem.
-  Future<void> consume({
+  Future<int?> consume({
     required int productId,
     required int quantity,
     required String operationId,
     int? inventoryId,
     String reason = 'verbraucht',
   }) async {
-    _confirm(await _api.postJson('/products/$productId/consume', {
+    return _confirm(await _api.postJson('/products/$productId/consume', {
       'quantity': quantity,
       'inventory_id': ?inventoryId,
       'reason': reason,
@@ -56,10 +57,11 @@ class InventoryService {
 
   /// Gebucht ist erst, was FoodStock bestätigt. Ein fremdes WLAN kann auf jede
   /// Anfrage mit einer eigenen Seite antworten.
-  static void _confirm(dynamic answer) {
+  static int? _confirm(dynamic answer) {
     if (answer is! Map || answer['status'] is! String) {
       throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
     }
+    return answer['stock'] as int?;
   }
 }
 

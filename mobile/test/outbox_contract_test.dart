@@ -98,7 +98,10 @@ class _BadWire extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (offline) throw http.ClientException('offline');
     final response = await _inner.send(request);
-    if (loseFirst && request is http.Request && request.method == 'POST' && _lost.add(request.url.path + request.body)) {
+    if (loseFirst &&
+        request is http.Request &&
+        request.method == 'POST' &&
+        _lost.add(request.url.path + request.body)) {
       await response.stream.drain<void>();
       throw http.ClientException('Antwort verloren');
     }

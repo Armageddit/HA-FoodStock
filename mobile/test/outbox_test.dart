@@ -6,12 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/models/scan_result.dart';
 import 'package:foodstockmobile/services/api_config.dart';
+import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_service.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // ignore: depend_on_referenced_packages
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -43,7 +46,8 @@ void main() {
 
   String id() => const Uuid().v4();
 
-  PendingBooking add(String barcode, {int? product, int quantity = 1, DateTime? until, String name = 'Artikel', String? brand}) =>
+  PendingBooking add(String barcode,
+          {int? product, int quantity = 1, DateTime? until, String name = 'Artikel', String? brand}) =>
       PendingBooking(
           server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: id(), productId: product, barcode: barcode, //
           name: name, brand: brand, quantity: quantity, expirationDate: until, locationId: 1);
@@ -82,8 +86,9 @@ void main() {
             (jsonDecode(r.body) as Map)['client_operation_id'],
       ];
 
-  int stock(int product) =>
-      backend.inventory.where((i) => i['product_id'] == product).fold(0, (sum, i) => sum + (i['quantity'] as int));
+  int stock(int product) => backend.inventory
+      .where((i) => i['product_id'] == product && i['status'] == 'active')
+      .fold(0, (sum, i) => sum + (i['quantity'] as int));
 
   Future<List<dynamic>> stored() async {
     SharedPreferences.resetStatic();
@@ -265,6 +270,57 @@ void main() {
       expect(backend.requests.last.url.toString(), '$home/inventory');
       expect(stock(1), 1);
     });
+
+    test('Wechsel während des Sendens: der neue Server erfährt nichts, sein Zwischenspeicher bleibt', () async {
+      const other = 'http://woanders:8002';
+      final api = FoodStockApiClient();
+      await AuthService().login('test', 'geheim');
+      final token = 'Bearer ${api.accessToken}';
+      await bookOffline([add(milk, product: 1, quantity: 3), add(rice, product: 2)]);
+      backend.hold = Completer();
+      final run = Outbox().flush();
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl(other);
+      api.setAccessToken('anmeldung-woanders');
+      await OfflineCache.refresh();
+      expect(await OfflineCache.readInventory(), isNotNull);
+      backend.hold!.complete();
+      await run;
+      await pumpEventQueue();
+
+      List<(String, String?)> booked() =>
+          [for (final r in backend.sent('POST', '/inventory')) (r.url.host, r.headers['Authorization'])];
+      expect(booked(), [('zuhause', token)]);
+      expect((await OfflineCache.readInventory())!.$1, isEmpty, reason: 'die Milch liegt zu Hause');
+      expect((Outbox().waiting.length, Outbox().elsewhere.single.barcode), (0, rice));
+
+      await ApiConfig.setBaseUrl(home);
+      await AuthService().login('test', 'geheim');
+      await Outbox().flush();
+      expect(booked().last, ('zuhause', 'Bearer ${api.accessToken}'));
+      expect((stock(1), stock(2)), (3, 1));
+      expect(Outbox().elsewhere, isEmpty);
+    });
+
+    test('eine späte Antwort des alten Servers überschreibt nichts vom neuen', () async {
+      const other = 'http://woanders:8002';
+      final late = Completer<http.Response>(), real = FoodStockApiClient().httpClient;
+      FoodStockApiClient().httpClient = MockClient((_) => late.future);
+      final old = OfflineCache.fetch(OfflineCache.locations), version = ServerVersion.refresh();
+      await pumpEventQueue();
+      FoodStockApiClient().httpClient = real;
+      await ApiConfig.setBaseUrl(other);
+      backend.version = '1.0.4';
+      await OfflineCache.refresh();
+      var successes = 0;
+      FoodStockApiClient().successes.addListener(() => successes++);
+      late.complete(http.Response('[]', 200));
+      expect(await old, isEmpty);
+      await version;
+      expect(await OfflineCache.readLocations(), hasLength(2));
+      expect(ServerVersion.isRecent, isTrue);
+      expect(successes, 0, reason: 'über den neuen Server sagt sie nichts');
+    });
   });
 
   group('unbekanntes Produkt', () {
@@ -338,7 +394,8 @@ void main() {
       await bookOffline([b]);
       await Outbox().flush();
       expect(sentIds(), [b.takeId, b.addId]);
-      expect(backend.inventory.map((i) => (i['quantity'], i['expiration_date'])), [(1, '2031-05-01'), (1, '2031-01-01')]);
+      expect(backend.inventory.map((i) => (i['quantity'], i['expiration_date'])),
+          [(1, '2031-05-01'), (1, '2031-01-01')]);
     });
 
     for (final (name, lose) in [('Abbruch vor', false), ('verlorene Antwort bei', true)]) {
@@ -377,7 +434,7 @@ void main() {
 
   group('gewählte Packung', () {
     const consume = '/products/1/consume';
-    List<Object?> quantities() => [for (final i in backend.inventory) i['quantity']];
+    List<Object?> quantities() => [for (final i in backend.inventory) if (i['product_id'] == 1) i['quantity']];
     setUp(() => backend
       ..version = '1.0.4'
       ..stockUp(1, 3, '2031-05-01')
@@ -494,15 +551,16 @@ void main() {
   });
 
   test('Serverfehler: später erneut, andere Artikel gehen weiter', () async {
+    backend.stockUp(1, 1, '2031-05-01');
     final b = take(milk, product: 1);
-    await bookOffline([b, add(milk, product: 1), add(rice, product: 2)]);
+    await bookOffline([b, add(milk, product: 1, quantity: 2), add(rice, product: 2)]);
     backend.answers['/products/1/consume'] = (500, {'detail': 'Interner Fehler'});
     await Outbox().flush();
     expect((b.rejected, b.error), (false, 'Interner Fehler'));
-    expect((Outbox().waiting.length, stock(1), stock(2)), (2, 0, 1));
+    expect((Outbox().waiting.length, stock(1), stock(2)), (2, 1, 1));
     backend.answers.clear();
     await Outbox().flush();
-    expect(stock(1), 1);
+    expect(stock(1), 2);
     expect(Outbox().waiting, isEmpty);
   });
 
@@ -532,7 +590,8 @@ void main() {
     final b = add(milk, product: 1);
     for (final reachable in [true, false]) {
       FoodStockApiClient().reachable = reachable;
-      await expectLater(Outbox().book(b), throwsA(isA<FoodStockApiException>().having((e) => e.isOffline, '0', isTrue)));
+      await expectLater(
+          Outbox().book(b), throwsA(isA<FoodStockApiException>().having((e) => e.isOffline, '0', isTrue)));
       expect(Outbox().waiting, isEmpty);
     }
     // Mit Verbindung stört der volle Speicher nicht.
@@ -579,6 +638,22 @@ void main() {
       await OfflineCache.remember(ProductSuggestion.fromJson({...removed.toJson(), 'active': true}));
       expect((await OfflineCache.find(milk))!.$1.active, isTrue);
       expect((await OfflineCache.find(rice))!.$1.active, isTrue);
+    });
+
+    test('passt er nach dem Buchen nicht zum Server, wird er neu geladen', () async {
+      backend.stockUp(1, 3, '2031-05-01');
+      await OfflineCache.refresh();
+      backend.requests.clear();
+      await Outbox().book(take(milk, product: 1));
+      expect(backend.sent('GET', '/inventory'), isEmpty, reason: 'stimmt überein');
+      Future<List<int>> known() async => [for (final e in (await OfflineCache.readInventory())!.$1) e.quantity];
+      expect(await known(), [2]);
+
+      // Inzwischen hat jemand anders etwas entnommen.
+      backend.inventory.first['quantity'] = 1;
+      await Outbox().book(add(milk, product: 1, quantity: 4));
+      expect(backend.sent('GET', '/inventory'), hasLength(1));
+      expect(await known(), [1, 4]);
     });
 
     test('gilt nur für den Server, von dem er stammt', () async {

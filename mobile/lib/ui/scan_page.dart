@@ -760,8 +760,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NoteBox(
-              '„$_title“ wurde aus der Produktliste entfernt. '
-              '${_mode == _Mode.stockIn ? 'Einlagern geht erst, wenn ein Administrator es zurückholt.' : 'Was noch da ist, kannst du auslagern.'}',
+              [
+                '„$_title“ wurde aus der Produktliste entfernt.',
+                _mode == _Mode.stockIn
+                    ? 'Einlagern geht erst, wenn ein Administrator es zurückholt.'
+                    : 'Was noch da ist, kannst du auslagern.',
+              ].join(' '),
               icon: Icons.visibility_off_outlined,
             ),
             AdminOnly(

@@ -8,7 +8,9 @@ import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/models/transaction.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
+import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/ui/history_page.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/settings_page.dart';
@@ -27,6 +29,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     backend = FakeBackend();
+    FoodStockApiClient().setAccessToken('angemeldet');
     AuthService.user.value = null;
   });
 
@@ -65,7 +68,9 @@ void main() {
 
   group('Bestand korrigieren', () {
     const path = '/products/1/correct';
+    List<Object?> quantities() => [for (final i in backend.inventory) i['quantity']];
     setUp(() => backend
+      ..version = '1.0.4'
       ..addProduct(code, 'Butter', brand: 'Hof')
       ..stockUp(1, 2, '2031-05-01')
       ..stockUp(1, 3, '2031-08-01'));
@@ -78,7 +83,7 @@ void main() {
       await tap(t, find.text('Nachgezählt'));
       expect(enabled(t, 'Korrigieren'), isFalse, reason: 'nichts geändert');
       await tap(t, inDialog(find.byTooltip('Weniger')));
-      await tap(t, inDialog(find.byTooltip('Weniger')));
+      await tap(t, inDialog(find.byTooltip('Weniger')).first);
       expect(find.text('Von 5 auf 3 Stück, also 2 weniger.'), findsOneWidget);
       await t.enterText(inDialog(find.byType(TextField)), ' ab ');
       await t.pump();
@@ -92,10 +97,178 @@ void main() {
       expect(body('POST', path), containsPair('reason', 'Schimmel'));
       expect(find.text('Bestand korrigiert: von 5 auf 3 Stück.'), findsOneWidget);
       expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
-      // Das Backend trägt keine Packung aus. Das muss sichtbar sein.
-      expect(find.textContaining('Unter „Bestand“ stehen noch 5 Stück.'), findsOneWidget);
       await tap(t, find.byType(BackButton));
       expect(find.text('3 Stück'), findsOneWidget, reason: 'Liste neu geladen');
+    });
+
+    group('nach unten', () {
+      final correct = find.widgetWithText(FilledButton, 'Korrigieren');
+      Future<void> less(WidgetTester t, int by) async {
+        await tap(t, find.text('Korrigieren'));
+        for (var i = 0; i < by; i++) {
+          await tap(t, inDialog(find.byTooltip('Weniger')).first);
+        }
+        await tap(t, find.text('Nachgezählt'));
+      }
+
+      /// Die Knöpfe einer Packung. Ganz oben stehen die für die gezählte Menge.
+      Finder button(String label, int row) => inDialog(find.byTooltip(label)).at(row + 1);
+
+      testWidgets('fragt, welche Packungen fehlen, und schlägt das früheste MHD vor', (t) async {
+        backend
+          ..stockUp(1, 1, '2031-08-01')
+          ..stockUp(1, 2, '2031-08-01', location: 2)
+          ..stockUp(1, 1, null);
+        await openProduct(t, 'Hof Butter');
+        await less(t, 3);
+        expect(find.text('Welche 3 fehlen?'), findsOneWidget);
+        expect(find.text('MHD 01.05.2031'), findsOneWidget);
+        expect(find.text('MHD 01.08.2031'), findsNWidgets(2), reason: 'je Lagerort eine Zeile');
+        expect(find.text('4 Stück'), findsOneWidget, reason: 'zwei gleiche Einträge zusammen');
+        expect(find.text('Kühlschrank, 2 Stück'), findsOneWidget);
+        expect(find.text('ohne MHD'), findsOneWidget);
+        expect(find.text('Ausgewählt: 3 von 3'), findsOneWidget);
+        expect(enabled(t, 'Korrigieren'), isTrue);
+
+        await tap(t, button('Weniger', 0));
+        expect(find.text('Ausgewählt: 2 von 3'), findsOneWidget);
+        expect(enabled(t, 'Korrigieren'), isFalse);
+        await tap(t, button('Mehr', 2));
+        await tap(t, button('Mehr', 2));
+        expect(find.text('Ausgewählt: 4 von 3'), findsOneWidget);
+        expect(enabled(t, 'Korrigieren'), isFalse);
+        await tap(t, button('Weniger', 1));
+        await tap(t, correct);
+        expect(body('POST', path)['quantity_delta'], -3);
+        expect(body('POST', path)['packages'], [
+          {'inventory_id': 1, 'quantity': 1},
+          {'inventory_id': 4, 'quantity': 2},
+        ]);
+        expect(quantities(), [1, 3, 1, 0, 1]);
+        expect(find.text('Aktuell 6 Stück im Bestand'), findsOneWidget);
+        expect(find.textContaining('stehen noch'), findsNothing);
+      });
+
+      testWidgets('eine andere Menge schlägt neu vor, mehr als da ist geht nicht', (t) async {
+        await openProduct(t, 'Hof Butter');
+        await less(t, 1);
+        expect(find.text('Welche fehlt?'), findsOneWidget);
+        await tap(t, button('Weniger', 0));
+        await tap(t, button('Mehr', 1));
+        await tap(t, inDialog(find.byTooltip('Weniger')).first);
+        await tap(t, correct);
+        expect(body('POST', path)['packages'], [
+          {'inventory_id': 1, 'quantity': 2},
+        ]);
+
+        await less(t, 1);
+        final plus = find.ancestor(of: inDialog(find.byIcon(Icons.add)).last, matching: find.byType(IconButton));
+        VoidCallback? more() => t.widget<IconButton>(plus).onPressed;
+        expect(find.text('Welche fehlt?'), findsNothing, reason: 'nur noch eine Packung da');
+        expect(more(), isNotNull);
+      });
+
+      for (final (name, by, expected) in [
+        ('alles', 5, [(1, 2), (2, 3)]),
+        ('nur ein Eintrag', 2, [(2, 2)]),
+        ('lauter gleiche', 2, [(1, 1), (2, 1)]),
+      ]) {
+        testWidgets('$name: keine Frage, genannt werden die Packungen trotzdem', (t) async {
+          if (name == 'nur ein Eintrag') backend.inventory.first['quantity'] = 0;
+          if (name == 'lauter gleiche') {
+            backend.inventory.first['quantity'] = 1;
+            backend.inventory.last['expiration_date'] = '2031-05-01';
+          }
+          await openProduct(t, 'Hof Butter');
+          await less(t, by);
+          expect(find.textContaining('fehlen?'), findsNothing);
+          expect(find.textContaining('Ausgewählt'), findsNothing);
+          await tap(t, correct);
+          final sent = body('POST', path)['packages'] as List;
+          expect([for (final p in sent) (p['inventory_id'], p['quantity'])], expected);
+          expect(find.textContaining('Bestand korrigiert: von'), findsOneWidget);
+        });
+      }
+
+      testWidgets('eine Packung ist inzwischen weg: Grund anzeigen, nichts gebucht', (t) async {
+        await openProduct(t, 'Hof Butter');
+        await less(t, 1);
+        backend.inventory.first['quantity'] = 0;
+        await tap(t, correct);
+        expect(find.text('Diese Packung ist nicht mehr im Bestand'), findsOneWidget);
+        await tap(t, find.text('Abbrechen'));
+        expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
+      });
+
+      testWidgets('Server 1.0.3: verringern geht nicht, erhöhen schon', (t) async {
+        backend.version = '1.0.3';
+        await openProduct(t, 'Hof Butter');
+        await less(t, 1);
+        expect(find.text('Zum Verringern braucht der Server FoodStock 1.0.4 oder neuer.'), findsOneWidget);
+        expect(find.text('So viel steht schon in FoodStock.'), findsOneWidget);
+        expect(enabled(t, 'Korrigieren'), isFalse);
+        await tap(t, inDialog(find.byTooltip('Mehr')));
+        await tap(t, correct);
+        expect(body('POST', path)['quantity_delta'], 1);
+        expect(body('POST', path).containsKey('packages'), isFalse);
+        expect(find.text('Aktuell 6 Stück im Bestand'), findsOneWidget);
+      });
+
+      test('an einen Server, der die Packungen übersieht, geht nichts', () async {
+        backend.version = '1.0.3';
+        await expectLater(
+            ProductService().correctStock(1, delta: -1, reason: 'Test', operationId: const Uuid().v4()),
+            throwsA(isA<FoodStockApiException>().having((e) => e.message, 'Grund', contains('FoodStock 1.0.4'))));
+        expect(backend.sent('POST', path), isEmpty);
+      });
+    });
+
+    group('stehen mehr Packungen da als gezählt sind', () {
+      // So hinterlässt es eine Korrektur mit einem Server bis 1.0.3.
+      setUp(() {
+        backend.stockUp(1, 2, null);
+        backend.inventory.last['status'] = 'missing';
+      });
+
+      testWidgets('lässt es sich mit derselben Menge richtigstellen', (t) async {
+        await openProduct(t, 'Hof Butter');
+        expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
+        await tap(t, find.text('Korrigieren'));
+        await tap(t, find.text('Nachgezählt'));
+        expect(find.text('So viel steht schon in FoodStock, unter „Bestand“ aber noch 5 Stück.'), findsOneWidget);
+        expect(find.text('Welche 2 fehlen?'), findsOneWidget);
+        await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+        expect(body('POST', path)['quantity_delta'], 0);
+        expect(quantities(), [0, 3, 0]);
+        expect(find.text('Die fehlenden Packungen sind ausgetragen. Es bleiben 3 Stück.'), findsOneWidget);
+        expect(find.textContaining('stehen noch'), findsNothing);
+      });
+
+      testWidgets('auch mit einer größeren Menge, dann kommt keine Packung dazu', (t) async {
+        await openProduct(t, 'Hof Butter');
+        expect(find.textContaining('stehen noch 5 Stück. FoodStock weiß nicht, welche Packungen davon fehlen.'),
+            findsOneWidget);
+        await tap(t, find.text('Korrigieren'));
+        expect(find.textContaining('Mit „Korrigieren“ kannst du sie austragen.'), findsOneWidget);
+        await tap(t, inDialog(find.byTooltip('Mehr')).first);
+        await tap(t, find.text('Nachgezählt'));
+        expect(find.text('Von 3 auf 4 Stück, also 1 mehr. Unter „Bestand“ stehen noch 5 Stück.'), findsOneWidget);
+        expect(find.text('Welche fehlt?'), findsOneWidget);
+        await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+        expect(body('POST', path)['quantity_delta'], 1);
+        expect(quantities(), [1, 3, 0]);
+      });
+
+      testWidgets('mit Server 1.0.3 bleibt es beim Hinweis', (t) async {
+        backend.version = '1.0.3';
+        await openProduct(t, 'Hof Butter');
+        await tap(t, find.text('Korrigieren'));
+        expect(find.text('So viel steht schon in FoodStock.'), findsOneWidget);
+        expect(find.textContaining('fehlen?'), findsNothing);
+        await tap(t, find.text('Abbrechen'));
+        expect(find.textContaining('stehen noch 5 Stück.'), findsOneWidget);
+        expect(find.textContaining('austragen'), findsNothing);
+      });
     });
 
     testWidgets('rechnet mit dem Bestand vom Server, nicht mit der alten Liste', (t) async {
@@ -129,14 +302,15 @@ void main() {
       backend.loseAnswerFor = path;
       await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
       expect(find.textContaining('bucht sie nicht doppelt'), findsOneWidget);
-      expect(inDialog(find.byTooltip('Weniger')), findsNothing, reason: 'die Menge steht jetzt fest');
+      expect(inDialog(find.byTooltip('Weniger')), findsNothing, reason: 'Menge und Packungen stehen jetzt fest');
+      expect(find.text('1 × MHD 01.05.2031'), findsOneWidget);
       expect(t.widget<TextField>(inDialog(find.byType(TextField))).readOnly, isTrue);
       await tap(t, find.text('Erneut versuchen'));
 
       final sent = backend.sent('POST', path);
       expect(sent, hasLength(2));
       expect(sent[1].body, sent[0].body);
-      expect(backend.inventory.where((i) => i['status'] == 'missing'), hasLength(1));
+      expect(quantities(), [1, 3]);
       expect(find.text('Aktuell 4 Stück im Bestand'), findsOneWidget);
 
       // Die nächste Korrektur ist eine neue Buchung.

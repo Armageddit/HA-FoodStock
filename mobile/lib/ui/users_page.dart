@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/user.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/server_version.dart';
 import '../services/user_service.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
@@ -25,8 +26,9 @@ class _UsersPageState extends State<UsersPage> {
 
   /// Lädt auch den eigenen Benutzer: Ihn darf man hier nicht aussperren.
   Future<(User, List<User>)> _load() async {
-    await AuthService().loadUser();
-    return (AuthService.user.value!, await _users.getUsers());
+    final me = await AuthService().loadUser();
+    await ServerVersion.refresh(); // Davon hängt ab, was ein neues Passwort bewirkt.
+    return (me, await _users.getUsers());
   }
 
   void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -69,7 +71,12 @@ class _UsersPageState extends State<UsersPage> {
                       ? const Text('Das bist du. Sperren und Rechte ändern kann nur ein anderer Administrator.')
                       : null,
                 ),
-                entry(Icons.key_outlined, 'Neues Passwort', 'Gilt ab der nächsten Anmeldung', () => _setPassword(user)),
+                entry(
+                  Icons.key_outlined,
+                  'Neues Passwort',
+                  ServerVersion.isRecent ? 'Beendet die Anmeldung auf allen Geräten' : 'Gilt ab der nächsten Anmeldung',
+                  () => _setPassword(user, own: own),
+                ),
                 if (!own) ...[
                   admin
                       ? entry(Icons.remove_moderator_outlined, 'Administratorrechte entziehen',
@@ -95,13 +102,16 @@ class _UsersPageState extends State<UsersPage> {
     if (mounted) await reload();
   }
 
-  Future<void> _setPassword(User user) async {
+  Future<void> _setPassword(User user, {required bool own}) async {
     final done = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _UserDialog(user: user),
+      builder: (_) => _UserDialog(user: user, own: own),
     );
-    if (done != null && mounted) _say('Neues Passwort für ${user.username} gespeichert');
+    if (done == null || !mounted) return;
+    _say(own && ServerVersion.isRecent
+        ? 'Neues Passwort gespeichert. Bitte damit neu anmelden.'
+        : 'Neues Passwort für ${user.username} gespeichert');
   }
 
   Future<void> _setAdmin(User user, bool admin) async {
@@ -117,7 +127,8 @@ class _UsersPageState extends State<UsersPage> {
   Future<void> _setActive(User user, bool active) async {
     if (!active &&
         !await confirm(context, '${user.username} sperren?',
-            'Die Anmeldung endet auf allen Geräten. Gebuchtes bleibt erhalten, Entsperren geht jederzeit.', 'Sperren')) {
+            'Die Anmeldung endet auf allen Geräten. Gebuchtes bleibt erhalten, Entsperren geht jederzeit.', //
+            'Sperren')) {
       return;
     }
     await _users.setActive(user.id, active);
@@ -163,7 +174,10 @@ class _UsersPageState extends State<UsersPage> {
 /// Erfolg den Benutzernamen zurück.
 class _UserDialog extends StatefulWidget {
   final User? user;
-  const _UserDialog({this.user});
+
+  /// [user] ist, wer gerade angemeldet ist.
+  final bool own;
+  const _UserDialog({this.user, this.own = false});
   @override
   State<_UserDialog> createState() => _UserDialogState();
 }
@@ -205,7 +219,7 @@ class _UserDialogState extends State<_UserDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = e.message;
+        _error = user != null && e.isOffline ? '${e.message}\nOb das neue Passwort schon gilt, ist offen.' : e.message;
       });
     }
   }
@@ -224,6 +238,13 @@ class _UserDialogState extends State<_UserDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (user != null && ServerVersion.isRecent) ...[
+                Text(widget.own
+                    ? 'Danach musst du dich mit dem neuen Passwort neu anmelden, auch auf diesem Handy. '
+                        'Wartende Buchungen bleiben erhalten.'
+                    : 'Danach muss sich ${user.username} auf allen Geräten neu anmelden.'),
+                const SizedBox(height: 16),
+              ],
               if (user == null) ...[
                 TextFormField(
                   controller: _name,

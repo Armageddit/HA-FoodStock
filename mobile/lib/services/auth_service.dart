@@ -56,6 +56,7 @@ class AuthService {
   Future<void> login(String username, String password) async {
     _api.clearAccessToken();
     user.value = null;
+    final server = ApiConfig.baseUrl; // Kann sich ändern, bis die Antwort da ist.
     final data = await _api.login(username, password);
     final token = data is Map ? data['access_token'] : null;
     if (token is! String || token.isEmpty) {
@@ -63,9 +64,9 @@ class AuthService {
     }
     // In dieser Reihenfolge gehört auch nach einem Abbruch nie ein Token zur falschen Adresse.
     await secureStorage.delete(key: _tokenKey);
-    await secureStorage.write(key: _serverKey, value: ApiConfig.baseUrl);
+    await secureStorage.write(key: _serverKey, value: server);
     await secureStorage.write(key: _tokenKey, value: token);
-    _api.setAccessToken(token);
+    _api.setAccessToken(token, server: server);
     try {
       await loadUser();
     } on FoodStockApiException catch (_) {
@@ -74,8 +75,13 @@ class AuthService {
   }
 
   /// Fragt den Server, wer angemeldet ist und mit welcher Rolle.
-  Future<void> loadUser() async =>
-      user.value = User.fromJson(await _api.getJson('/auth/me') as Map<String, dynamic>);
+  Future<User> loadUser() async {
+    final token = _api.accessToken;
+    final loaded = User.fromJson(await _api.getJson('/auth/me') as Map<String, dynamic>);
+    // Nach dem Abmelden oder einem Serverwechsel gilt die Rolle von vorhin nicht mehr.
+    if (!hasToken || token != _api.accessToken) throw const FoodStockApiException(401, 'Bitte neu anmelden.');
+    return user.value = loaded;
+  }
 
   /// Für alles, was nur Administratoren dürfen. Lehnt der Server es ab, stimmt
   /// die gemerkte Rolle nicht mehr und wird neu geladen.
@@ -98,9 +104,7 @@ class AuthService {
           : const SessionCheck(SessionState.expired, message: otherServer);
     }
     try {
-      final data = await _api.getJson('/auth/me') as Map<String, dynamic>;
-      user.value = User.fromJson(data);
-      return SessionCheck(SessionState.valid, user: user.value);
+      return SessionCheck(SessionState.valid, user: await loadUser());
     } on FoodStockApiException catch (e) {
       if (e.isUnauthorized) {
         await logout();

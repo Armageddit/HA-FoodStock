@@ -8,6 +8,7 @@ import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
+import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/server_version.dart';
@@ -518,6 +519,7 @@ void main() {
       backend
         ..addProduct(milk, 'Milch', location: 1, brand: 'Hof')['active'] = false
         ..stockUp(1, 2, '2031-05-01', location: 1);
+      FoodStockApiClient().setAccessToken('angemeldet');
       addTearDown(() => AuthService.user.value = null);
     });
 
@@ -697,7 +699,8 @@ void main() {
 
       Future<void> comeBack(WidgetTester t) async {
         for (final s in [
-          AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed, //
+          AppLifecycleState.inactive, AppLifecycleState.hidden, //
+          AppLifecycleState.inactive, AppLifecycleState.resumed,
         ]) {
           t.binding.handleAppLifecycleStateChanged(s);
         }

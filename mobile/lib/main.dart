@@ -85,10 +85,12 @@ class _AuthGateState extends State<AuthGate> {
 
   /// Der Server hat den Token während der Nutzung abgelehnt.
   Future<void> _expired() async {
-    if (_session?.state != SessionState.valid) return;
+    if (!mounted || _session?.state != SessionState.valid) return;
     setState(
       () => _session = const SessionCheck(SessionState.expired, message: 'Anmeldung abgelaufen. Bitte neu anmelden.'),
     );
+    // Eine offene Seite würde die Anmeldung verdecken und zeigt nur noch Altes.
+    Navigator.of(context).popUntil((route) => route.isFirst);
     await _auth.logout();
   }
 

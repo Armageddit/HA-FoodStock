@@ -76,9 +76,20 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
   `setString` unter Android erst nach dem Schreiben der Datei zurück, bei `SharedPreferencesAsync`
   nicht.
 
+### Wechsel der Serveradresse
+
+Anmeldung, Rolle, wartende Buchungen, `OfflineCache`, `ServerVersion` und Produktbilder gelten nur für
+die Adresse, von der sie stammen. Den Token bekommt nur der Server, der ihn ausgestellt hat, auch
+wenn eine Anfrage wiederholt wird.
+
+Die Adresse kann sich ändern, während eine Anfrage läuft. Wer nach einer Antwort weitermacht, prüft
+deshalb vorher, ob sie noch gilt (`Outbox._sameServer`, `ServerVersion.require`,
+`AuthService.loadUser`).
+
 ### Was der Server können muss
 
-Packungswahl und Produktbilder brauchen FoodStock 1.0.4 auf dem Server (`ServerVersion`).
+Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1.0.4 auf dem Server
+(`ServerVersion`).
 
 - Ein älterer Server übersieht die gewählte Packung stillschweigend und bucht eine andere. Die App
   bietet die Wahl dort nicht an. Vor dem Senden fragt `Outbox` noch einmal nach der Version, denn
@@ -86,6 +97,12 @@ Packungswahl und Produktbilder brauchen FoodStock 1.0.4 auf dem Server (`ServerV
   abgelehnt stehen.
 - Packungen, die selbst noch auf den Server warten, haben dort noch keine Nummer und sind deshalb
   nicht wählbar.
+- Beim Verringern sagt der Nutzer, welche Packungen fehlen. Vorgeschlagen ist das früheste MHD. Die App
+  nennt dem Server immer die Packungen, auch wenn es nichts zu wählen gab. So fällt auf, wenn
+  inzwischen jemand anders etwas entnommen hat.
+- Ein älterer Server ließ beim Verringern alle Packungen stehen. Zeigt „Bestand“ deshalb mehr, als da
+  ist, lässt es sich ab 1.0.4 mit „Korrigieren“ richtigstellen, auch ohne die Menge zu ändern.
+- Ab 1.0.4 beendet ein neues Passwort alle Anmeldungen. Die App kündigt das an.
 
 ### Produktbilder
 
@@ -112,7 +129,9 @@ FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_
 ## Gerätetest
 
 `integration_test/device_test.dart` prüft auf einem angeschlossenen Handy die echte Kamera, die
-Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend.
+Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend. Für
+die Buchungen ohne Verbindung steht ein kleiner Zwischenserver im Test, der die Verbindung kappt oder
+Antworten verschluckt. Der letzte Test braucht ein Backend ab 1.0.4, sonst überspringt er sich.
 Mit `-P appIdSuffix=.test` entsteht eine eigene App. Die installierte App und ihre Anmeldung
 bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
 deinstalliert am Ende die normale App.

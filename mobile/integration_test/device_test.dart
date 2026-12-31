@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,10 +15,17 @@ import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
+import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/product_service.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:foodstockmobile/ui/widgets/product_image.dart';
+import 'package:http/http.dart' as http;
+// ignore: depend_on_referenced_packages
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:uuid/uuid.dart';
 
@@ -38,6 +49,79 @@ class _SceneDriver extends PluginCameraDriver {
       super.open(onFrame: (f) => onFrame(scene ?? f), onError: onError);
 }
 
+/// Die Kamera-App lässt sich nicht fernsteuern. Hier kommt das Foto fertig zurück.
+class _FinishedPhoto extends ImagePickerPlatform {
+  final String path;
+  _FinishedPhoto(this.path);
+  @override
+  Future<XFile?> getImageFromSource(
+          {required ImageSource source, ImagePickerOptions options = const ImagePickerOptions()}) async =>
+      XFile(path);
+}
+
+enum _Link { up, down, losesAnswers }
+
+/// Steht zwischen App und Backend und stört die Verbindung. Die Adresse bleibt
+/// dabei gleich, denn Anmeldung und Buchungen gelten nur für ihren Server.
+class _Relay {
+  final ServerSocket _door;
+  final _open = <Socket>{};
+  _Link _link = _Link.up;
+  _Relay._(this._door) {
+    _door.listen(_accept);
+  }
+
+  static Future<_Relay> start() async => _Relay._(await ServerSocket.bind(InternetAddress.loopbackIPv4, 0));
+
+  String get url => 'http://127.0.0.1:${_door.port}';
+
+  set link(_Link link) {
+    _link = link;
+    if (link == _Link.down) _hangUp();
+  }
+
+  Future<void> close() async {
+    await _door.close();
+    _hangUp();
+  }
+
+  void _hangUp() {
+    for (final socket in [..._open]) {
+      socket.destroy();
+    }
+    _open.clear();
+  }
+
+  Future<void> _accept(Socket app) async {
+    app.done.ignore();
+    if (_link == _Link.down) return app.destroy();
+    final target = Uri.parse(_url);
+    final backend = await Socket.connect(target.host, target.port);
+    backend.done.ignore();
+    _open.addAll([app, backend]);
+    void end([Object? _]) {
+      for (final socket in [app, backend]) {
+        socket.destroy();
+        _open.remove(socket);
+      }
+    }
+
+    app.listen(backend.add, onError: end, onDone: end);
+    // Die Anfrage ist angekommen, die Antwort geht verloren.
+    backend.listen((data) => _link == _Link.losesAnswers ? end() : app.add(data), onError: end, onDone: end);
+  }
+}
+
+/// Gültiger EAN-13 aus dem Bereich 20 für hausinterne Codes, [i] ist einstellig.
+String _ean(int run, int i) {
+  final base = '20${(run % 100000000 * 10 + i).toString().padLeft(10, '0')}';
+  var sum = 0;
+  for (var k = 0; k < 12; k++) {
+    sum += int.parse(base[k]) * (k.isEven ? 1 : 3);
+  }
+  return '$base${(10 - sum % 10) % 10}';
+}
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
@@ -53,6 +137,46 @@ void main() {
       }
       await t.pump(const Duration(milliseconds: 50));
     }
+  }
+
+  bool sees(String text) => find.text(text).evaluate().isNotEmpty;
+  bool seesPart(String text) => find.textContaining(text).evaluate().isNotEmpty;
+
+  Future<void> tapOn(WidgetTester t, Finder what) async {
+    await t.ensureVisible(what);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(what);
+    await t.pump(const Duration(milliseconds: 100));
+  }
+
+  /// Erst weitertippen, wenn die Bildschirmtastatur wieder zu ist.
+  Future<void> closeKeyboard(WidgetTester t) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pump(const Duration(milliseconds: 1500));
+  }
+
+  /// Startet die ganze App, angemeldet bei [server].
+  Future<void> startApp(WidgetTester t, String server) async {
+    // Ohne Anmeldung der Testeingabe verwirft ein Release-Build den Text.
+    t.testTextInput.register();
+    addTearDown(t.testTextInput.unregister);
+    await ApiConfig.setBaseUrl(server);
+    await AuthService().login(_user, _password);
+    await t.pumpWidget(const FoodStockApp());
+    await wait(t, () => find.byType(NavigationBar).evaluate().isNotEmpty, 'angemeldet bei $server');
+  }
+
+  Future<void> openTab(WidgetTester t, String name) async {
+    await t.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(name)));
+    await t.pump(const Duration(milliseconds: 700));
+  }
+
+  /// Gibt den Barcode auf der Scan-Seite von Hand ein.
+  Future<void> typeEan(WidgetTester t, String code, {required String mode}) async {
+    await tapOn(t, find.text(mode).first);
+    await t.enterText(find.widgetWithText(TextField, 'EAN von Hand eingeben'), code);
+    await closeKeyboard(t);
+    await tapOn(t, find.byTooltip('EAN suchen'));
   }
 
   testWidgets('1 Erkennung: Barcodes und MHD-Aufdrucke mit ML Kit', (t) async {
@@ -207,7 +331,6 @@ void main() {
   });
 
   testWidgets('3 Anmelden, Verbindung prüfen und alle Seiten', (t) async {
-    // Ohne Anmeldung der Testeingabe verwirft ein Release-Build den Text.
     t.testTextInput.register();
     addTearDown(t.testTextInput.unregister);
     await AuthService().logout();
@@ -216,19 +339,13 @@ void main() {
     await wait(t, () => find.text('Anmelden').evaluate().isNotEmpty, 'Anmeldeseite');
     await t.tap(find.text('Verbindung prüfen'));
     await wait(t, () => find.textContaining('nicht erreichbar').evaluate().isNotEmpty, 'Meldung ohne Server');
-    // Erst weitertippen, wenn die Bildschirmtastatur wieder zu ist.
-    Future<void> closeKeyboard() async {
-      FocusManager.instance.primaryFocus?.unfocus();
-      await t.pump(const Duration(milliseconds: 1500));
-    }
-
     await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse'), _url);
-    await closeKeyboard();
+    await closeKeyboard(t);
     await t.tap(find.text('Verbindung prüfen'));
     await wait(t, () => find.textContaining('Verbunden').evaluate().isNotEmpty, 'Meldung mit Server');
     await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), _user);
     await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), _password);
-    await closeKeyboard();
+    await closeKeyboard(t);
     await t.ensureVisible(find.text('Anmelden'));
     await t.tap(find.text('Anmelden'));
     await wait(t, () => find.byType(NavigationBar).evaluate().isNotEmpty, 'Startseite');
@@ -259,17 +376,7 @@ void main() {
     final run = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final place = await StorageLocationService().create('Regal $run');
 
-    // Fünf verschiedene gültige EAN-13, Bereich 20 ist für hausinterne Codes.
-    String ean(int i) {
-      final base = '20${(run % 100000000 * 10 + i).toString().padLeft(10, '0')}';
-      var sum = 0;
-      for (var k = 0; k < 12; k++) {
-        sum += int.parse(base[k]) * (k.isEven ? 1 : 3);
-      }
-      return '$base${(10 - sum % 10) % 10}';
-    }
-
-    final codes = [for (var i = 0; i < 5; i++) ean(i)];
+    final codes = [for (var i = 0; i < 5; i++) _ean(run, i)];
     final ids = [
       for (final (i, c) in codes.indexed)
         (await products.createProduct(barcode: c, name: 'Testartikel ${i + 1}', defaultStorageLocationId: place.id)).id,
@@ -288,13 +395,7 @@ void main() {
         engine: ScanEngine(camera: ScanCamera(_SceneDriver.new)),
       ),
     ));
-    bool sees(String text) => find.text(text).evaluate().isNotEmpty;
-    Future<void> tap(String text) async {
-      await t.ensureVisible(find.text(text).last);
-      await t.pump(const Duration(milliseconds: 100));
-      await t.tap(find.text(text).last);
-      await t.pump(const Duration(milliseconds: 100));
-    }
+    Future<void> tap(String text) => tapOn(t, find.text(text).last);
 
     for (var i = 0; i < 5; i++) {
       final watch = Stopwatch()..start();
@@ -365,6 +466,149 @@ void main() {
     stock = await inventory.getInventoryForProduct(ids[1]);
     expect(stock.map((e) => (e.quantity, e.expirationDate)), [(2, DateTime(2032))]);
 
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('5 Ohne Verbindung buchen, dann senden. Eine verlorene Antwort bucht nicht doppelt', (t) async {
+    final relay = await _Relay.start();
+    addTearDown(relay.close);
+    await startApp(t, relay.url);
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, code = _ean(run, 5), name = 'Funkloch $run';
+    final place = await StorageLocationService().create('Fach $run');
+    final id = (await ProductService().createProduct(barcode: code, name: name, defaultStorageLocationId: place.id)).id;
+    await InventoryService()
+        .add(productId: id, quantity: 3, expirationDate: DateTime(2031, 5, 10), operationId: const Uuid().v4());
+    await OfflineCache.refresh();
+
+    /// Fragt das Backend an App und Zwischenserver vorbei.
+    Future<List<(int, String?)>> onServer() async {
+      final answer = await http.get(Uri.parse('$_url/inventory'),
+          headers: {'Authorization': 'Bearer ${FoodStockApiClient().accessToken}'});
+      expect(answer.statusCode, 200);
+      return [
+        for (final e in jsonDecode(answer.body) as List)
+          if (e['product_id'] == id) (e['quantity'] as int, e['expiration_date'] as String?),
+      ];
+    }
+
+    expect(await onServer(), [(3, '2031-05-10')]);
+
+    relay.link = _Link.down;
+    await openTab(t, 'Scannen');
+    await typeEan(t, code, mode: 'Auslagern');
+    await wait(t, () => sees('3 Stück im Bestand') && seesPart('Keine Verbindung. Stand von'), 'gemerkter Bestand', 30);
+    await tapOn(t, find.text('Auslagern').last);
+    await wait(t, () => sees('1 Buchung wartet') && seesPart('Auf dem Handy gespeichert'), 'Auslagern wartet', 30);
+    await typeEan(t, code, mode: 'Einlagern');
+    await wait(t, () => sees('Ohne MHD'), 'MHD-Schritt');
+    await tapOn(t, find.text('Ohne MHD'));
+    await wait(t, () => seesPart('aktuell 2 im Bestand'), 'wartende Entnahme ist eingerechnet', 30);
+    await tapOn(t, find.text('Einlagern').last);
+    await wait(t, () => sees('2 Buchungen warten'), 'Einlagern wartet', 30);
+    expect(await onServer(), [(3, '2031-05-10')], reason: 'noch ist nichts angekommen');
+
+    await tapOn(t, find.text('2 Buchungen warten'));
+    await wait(t, () => sees('Jetzt senden'), 'Liste der wartenden Buchungen', 30);
+    relay.link = _Link.up;
+    await tapOn(t, find.text('Jetzt senden'));
+    await wait(t, () => sees('Alles gesendet, nichts wartet mehr.'), 'gesendet', 30);
+    expect(await onServer(), [(2, '2031-05-10'), (1, null)]);
+    _log('Ohne Verbindung gebucht und danach gesendet');
+    await t.tap(find.byType(BackButton));
+    await t.pump(const Duration(seconds: 1));
+
+    // Der Server bucht, aber die App erfährt es nicht.
+    await typeEan(t, code, mode: 'Auslagern');
+    await wait(t, () => sees('3 Stück im Bestand') && !seesPart('Keine Verbindung.'), 'Bestand vom Server', 30);
+    relay.link = _Link.losesAnswers;
+    await tapOn(t, find.text('Auslagern').last);
+    await wait(t, () => sees('1 Buchung wartet'), 'Buchung ohne Antwort wartet', 30);
+    expect(await onServer(), [(1, '2031-05-10'), (1, null)], reason: 'angekommen ist sie');
+    await tapOn(t, find.text('1 Buchung wartet'));
+    await wait(t, () => sees('Jetzt senden'), 'Liste der wartenden Buchungen', 30);
+    relay.link = _Link.up;
+    await tapOn(t, find.text('Jetzt senden'));
+    await wait(t, () => sees('Alles gesendet, nichts wartet mehr.'), 'noch einmal gesendet', 30);
+    expect(await onServer(), [(1, '2031-05-10'), (1, null)], reason: 'nicht doppelt gebucht');
+    _log('Verlorene Antwort: nur einmal gebucht');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('6 Packung wählen, Bestand verringern, Bild hochladen und anzeigen', (t) async {
+    await startApp(t, _url);
+    await ServerVersion.refresh();
+    if (!ServerVersion.isRecent) {
+      _log('Test 6 übersprungen, das Backend ist älter als ${ServerVersion.needed}');
+      return markTestSkipped('braucht Backend ${ServerVersion.needed}');
+    }
+    final inventory = InventoryService();
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, code = _ean(run, 6), name = 'Packungswahl $run';
+    final place = await StorageLocationService().create('Schrank $run');
+    final id = (await ProductService().createProduct(barcode: code, name: name, defaultStorageLocationId: place.id)).id;
+    for (final until in [DateTime(2031, 5, 10), DateTime(2032, 1, 20)]) {
+      await inventory.add(productId: id, quantity: 2, expirationDate: until, operationId: const Uuid().v4());
+    }
+    Future<List<(int, DateTime?)>> packages() async =>
+        [for (final e in await inventory.getInventoryForProduct(id)) (e.quantity, e.expirationDate)];
+
+    await openTab(t, 'Scannen');
+    await typeEan(t, code, mode: 'Auslagern');
+    await wait(t, () => sees('Andere Packung wählen'), 'Packungswahl');
+    await tapOn(t, find.text('Andere Packung wählen'));
+    await wait(t, () => sees('Aus welcher Packung?'), 'Liste der Packungen');
+    await tapOn(t, find.descendant(of: find.byType(SimpleDialog), matching: find.textContaining('20.01.2032')));
+    await wait(t, () => sees('Aus dieser Packung entnehmen'), 'gewählte Packung');
+    await tapOn(t, find.text('Auslagern').last);
+    await wait(t, () => sees('1 × $name ausgelagert'), 'Auslagern gebucht');
+    expect(await packages(), [(2, DateTime(2031, 5, 10)), (1, DateTime(2032, 1, 20))]);
+
+    // Eine weniger gezählt: Vorgeschlagen ist das früheste MHD, gefehlt hat die andere.
+    await openTab(t, 'Produkte');
+    await t.enterText(find.widgetWithText(TextField, 'Suchen'), name);
+    await closeKeyboard(t);
+    await wait(t, () => find.widgetWithText(ListTile, name).evaluate().isNotEmpty, 'Produkt in der Liste');
+    await tapOn(t, find.widgetWithText(ListTile, name));
+    await wait(t, () => sees('Produkt bearbeiten'), 'Produktseite');
+    await tapOn(t, find.text('Korrigieren'));
+    await wait(t, () => sees('Bestand korrigieren'), 'Korrektur');
+    // Die oberen Knöpfe zählen den Bestand, darunter hat jede Packung eigene.
+    Finder button(String label, int row) =>
+        find.descendant(of: find.byType(AlertDialog), matching: find.byTooltip(label)).at(row);
+    await tapOn(t, button('Weniger', 0));
+    await wait(t, () => sees('Welche fehlt?') && sees('Ausgewählt: 1 von 1'), 'Frage nach der Packung');
+    await tapOn(t, button('Weniger', 1));
+    expect(find.text('Ausgewählt: 0 von 1'), findsOneWidget);
+    await tapOn(t, button('Mehr', 2));
+    await tapOn(t, find.text('Nachgezählt'));
+    await tapOn(t, find.text('Korrigieren').last);
+    await wait(t, () => sees('Bestand korrigiert: von 3 auf 2 Stück.'), 'Korrektur gebucht');
+    expect(await packages(), [(2, DateTime(2031, 5, 10))]);
+
+    final drawing = ui.PictureRecorder();
+    Canvas(drawing).drawColor(Colors.teal, BlendMode.src);
+    final picture = await drawing.endRecording().toImage(1200, 300);
+    final png = (await picture.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+    final camera = ImagePickerPlatform.instance;
+    addTearDown(() => ImagePickerPlatform.instance = camera);
+    final photo = File('${Directory.systemTemp.path}/geraetetest.png')..writeAsBytesSync(png);
+    ImagePickerPlatform.instance = _FinishedPhoto(photo.path);
+
+    /// Zeigt [where] das Bild im Seitenverhältnis 4 zu 1 und keinen Platzhalter?
+    bool shows(Finder where) => find
+        .descendant(of: where, matching: find.byType(RawImage))
+        .evaluate()
+        .map((e) => (e.widget as RawImage).image)
+        .any((image) => image != null && (image.width / image.height - 4).abs() < 0.1);
+    expect(shows(find.byType(ProductImage)), isFalse);
+    await tapOn(t, find.text('Foto aufnehmen'));
+    await wait(t, () => sees('Foto gespeichert.'), 'Foto hochgeladen', 40);
+    await wait(t, () => shows(find.byType(ProductImage)), 'Bild auf der Produktseite', 30);
+    await t.tap(find.byType(BackButton));
+    await t.pump(const Duration(seconds: 1));
+    await wait(t, () => shows(find.widgetWithText(ListTile, name)), 'Bild in der Produktliste', 30);
+    _log('Packung gewählt, Bestand verringert, Bild angezeigt');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));
   });

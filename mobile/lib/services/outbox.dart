@@ -203,7 +203,7 @@ class Outbox extends ChangeNotifier {
         await ServerVersion.require('Für eine bestimmte Packung');
         _sameServer(b);
       }
-      await _inventory.consume(
+      final total = await _inventory.consume(
         productId: id,
         quantity: b.quantity,
         operationId: b.takeId!,
@@ -212,18 +212,18 @@ class Outbox extends ChangeNotifier {
       );
       b.taken = true;
       await _save();
-      await OfflineCache.apply((stock) => stockAfterTaking(stock, b));
+      await OfflineCache.apply(b, total, stockAfterTaking);
     }
     if (b.addId != null) {
       _sameServer(b);
-      await _inventory.add(
+      final total = await _inventory.add(
         productId: id,
         quantity: b.quantity,
         expirationDate: b.expirationDate,
         storageLocationId: b.locationId,
         operationId: b.addId!,
       );
-      await OfflineCache.apply((stock) => stockAfterAdding(stock, b));
+      await OfflineCache.apply(b, total, stockAfterAdding);
     }
   }
 
@@ -260,7 +260,7 @@ class Outbox extends ChangeNotifier {
       if (other.server == b.server && other.barcode == b.barcode) other.productId ??= id;
     }
     await _save();
-    await OfflineCache.remember(product!);
+    await OfflineCache.remember(product!, server: b.server);
     return id;
   }
 
