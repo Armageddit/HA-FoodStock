@@ -1,4 +1,4 @@
-# FoodStock Backend 1.0.2
+# FoodStock Backend 1.0.3
 
 Dieses Add-on stellt die private, authentifizierte REST-API für FoodStock bereit.
 PostgreSQL bleibt ausschließlich innerhalb des Home-Assistant-Add-on-Netzwerks; die Android-App spricht nur diese API an.
@@ -49,3 +49,12 @@ Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID 
 * PostgreSQL-Port nicht veröffentlichen; die Datenbank ist nur für FoodStock im Add-on-Netzwerk bestimmt.
 * Den API-Port nur im Heimnetz und extern ausschließlich über das WireGuard-VPN der FRITZ!Box verwenden. Für den Produktivbetrieb vor der Android-Verteilung HTTPS über einen geeigneten Home-Assistant-Ingress/Reverse-Proxy aktivieren.
 * Sichere Passwörter, regelmäßig aktualisierte Add-ons und mindestens ein externes Backup der PostgreSQL-Datenbank **und** von `/data/foodstock` verwenden. Eine Wiederherstellung regelmäßig testen.
+
+## Tests
+
+```bash
+cd backend/foodstock
+python -m unittest discover tests
+```
+
+Die Tests nutzen eine temporäre SQLite-Datenbank und fragen Open Food Facts nicht wirklich ab.

@@ -188,6 +188,9 @@ Authorization: Bearer <admin-token>
 
 Storage locations support hierarchical relationships through `parent_id`.
 
+Names are unique. An existing name returns `409`. Creating a location whose name belongs to a
+deactivated location activates that location again.
+
 ## Products
 
 ### List products
@@ -231,6 +234,9 @@ Authorization: Bearer <admin-token>
 ```
 
 Product modification requires administrator privileges.
+
+Returns `409` if another product already uses the barcode. Changed values for `minimum_stock` and
+`ideal_stock` update the shopping list immediately.
 
 ### Deactivate product
 
@@ -315,6 +321,19 @@ The response may contain:
   }
 }
 ```
+
+### Refresh data of a known product
+
+```http
+GET /products/{product_id}/external
+Authorization: Bearer <token>
+```
+
+Looks up the product's barcode at Open Food Facts and returns `found`, `source` and `suggestion`
+in the format shown above. The local product is never changed. A client must show the difference
+and send accepted values with `PATCH /products/{product_id}`.
+
+Returns `422` if the product has no barcode and `502` if Open Food Facts cannot be reached.
 
 ## Inventory
 
@@ -403,6 +422,9 @@ The current implementation supports status filtering.
 
 The default status filter is active inventory.
 
+Each entry contains `product_name` and `manufacturer`. `manufacturer` holds the brand. It is stored
+separately from the name, and clients put it in front of the name when they display a product.
+
 ### Expiring inventory
 
 ```http
@@ -410,7 +432,8 @@ GET /expiring?days=14
 Authorization: Bearer <token>
 ```
 
-Returns active inventory entries with an expiration date within the requested number of days.
+Returns active inventory entries with an expiration date within the requested number of days, in the
+same format as `GET /inventory`.
 
 The accepted range is currently:
 
@@ -461,12 +484,13 @@ GET /shopping-list
 Authorization: Bearer <token>
 ```
 
-Returns the current shopping-list entries.
+Returns the current shopping-list entries. Deactivated products are never listed.
 
 The response includes product information such as:
 
 -   Product ID
 -   Product name
+-   Manufacturer (brand)
 -   Unit
 -   Required quantity
 -   Status

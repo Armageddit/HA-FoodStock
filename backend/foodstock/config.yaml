@@ -1,5 +1,5 @@
 name: FoodStock
-version: "1.0.2"
+version: "1.0.3"
 slug: foodstock
 description: Private Lebensmittelverwaltung
 url: "https://github.com/Armageddit/HA-FoodStock"
@@ -10,6 +10,7 @@ boot: auto
 init: false
 ingress: true
 ingress_port: 8000
+ingress_entry: ui/
 panel_icon: mdi:food-apple
 panel_title: FoodStock
 ports:
