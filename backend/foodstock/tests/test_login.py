@@ -6,6 +6,8 @@ import os
 import tempfile
 import unittest
 from base64 import urlsafe_b64encode
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from hashlib import scrypt
 from unittest.mock import patch
@@ -43,7 +45,7 @@ class Login(unittest.TestCase):
         cls._context.__exit__(None, None, None)
 
     def setUp(self):
-        main._attempts.clear()
+        main._failures.clear()
         self.clock = 1000.0
         clock = patch("app.main.monotonic", lambda: self.clock)
         clock.start(); self.addCleanup(clock.stop)
@@ -75,7 +77,7 @@ class Login(unittest.TestCase):
         # Asking again does not prolong the pause.
         self.clock += 36
         self.assertEqual(self.login(name).status_code, 200)
-        self.assertEqual(main._attempts, {})
+        self.assertEqual(main._failures, {})
 
     def test_the_brake_never_locks_out_others(self):
         (_, attacked), (_, other) = self.user(), self.user()
@@ -92,12 +94,31 @@ class Login(unittest.TestCase):
             self.assertEqual(self.login(name, "wrong").status_code, 401)
             self.assertEqual(self.login(name).status_code, 200)
 
+    def test_simultaneous_logins_count_only_if_they_are_wrong(self):
+        _, name = self.user()
+        with ThreadPoolExecutor(12) as workers:
+            def together(*passwords): return Counter(a.status_code for a in workers.map(lambda password: self.login(name, password), passwords))
+            self.assertEqual(together(*[PASSWORD] * 12), {200: 12})
+            for _ in range(4): self.login(name, "wrong")
+            self.assertEqual(together(*[PASSWORD] * 12), {200: 12})
+            # Sent all at once, still only five wrong ones are checked.
+            with patch("app.main.verify_password", wraps=main.verify_password) as verify: self.assertEqual(together(*["wrong"] * 12), {401: 5, 429: 7})
+            self.assertEqual(verify.call_count, 5)
+        self.assertEqual(main._checking, set())
+
+    def test_a_failure_of_the_server_does_not_block_the_next_login(self):
+        _, name = self.user(); http = TestClient(main.app, raise_server_exceptions=False)
+        self.login(name, "wrong")
+        with patch("app.main.verify_password", side_effect=RuntimeError): self.assertEqual(self.login(name, http=http).status_code, 500)
+        self.assertEqual((main._checking, [len(times) for times in main._failures.values()]), (set(), [1]))
+        self.assertEqual(self.login(name).status_code, 200)
+
     def test_old_attempts_are_forgotten(self):
         for number in range(8): self.login(f"unknown{number}", "wrong")
-        self.assertEqual(len(main._attempts), 8)
+        self.assertEqual(len(main._failures), 8)
         self.clock += main.LOGIN_PAUSE_SECONDS
         self.login("another", "wrong")
-        self.assertEqual(len(main._attempts), 1)
+        self.assertEqual(len(main._failures), 1)
 
     def test_unknown_and_inactive_users_take_as_long_as_a_wrong_password(self):
         user_id, name = self.user()

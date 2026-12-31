@@ -61,7 +61,7 @@ The client should send the token with subsequent authenticated requests:
 Authorization: Bearer <jwt>
 ```
 
-After five attempts for the same user name from the same address within a minute, the endpoint answers
+After five wrong passwords for the same user name from the same address within a minute, the endpoint answers
 `429` until the oldest of them is a minute old. `Retry-After` contains the seconds to wait. A successful
 login resets the counter. Other users and other addresses are not affected.
 

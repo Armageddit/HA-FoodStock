@@ -151,8 +151,9 @@ Each token contains a mark derived from the user's password hash. A new password
 all older tokens of that user become invalid. Tokens issued before version 1.0.4 have no mark and are
 accepted as long as the password has not been changed since.
 
-Login attempts are counted in memory per user name and address: five per minute. An unknown user name
-takes as long to check as a wrong password.
+Wrong passwords are counted in memory per user name and address: five per minute. Attempts for the same
+name and address are checked one after the other, so simultaneous correct logins do not count. An unknown
+user name takes as long to check as a wrong password.
 
 ### Current limitations
 

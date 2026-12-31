@@ -16,7 +16,7 @@ from hashlib import scrypt, sha256
 from hmac import compare_digest, digest as hmac_digest
 from pathlib import Path
 from secrets import token_bytes
-from threading import Lock
+from threading import Condition
 from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -229,21 +229,33 @@ def token_matches(user: User, mark: str | None) -> bool:
     if mark is None: return len("".join(user.password_hash.split("$")[4:5])) == len(urlsafe_b64encode(bytes(16)))
     return compare_digest(str(mark).encode("utf-8"), password_mark(user).encode("utf-8"))
 
-_attempts: dict[tuple[str, str], list[float]] = {}
-_attempts_lock = Lock()
-def count_attempt(who: tuple[str, str]) -> int:
-    """Note a login attempt. Returns the seconds to wait if there were too many, otherwise 0.
+_failures: dict[tuple[str, str], list[float]] = {}
+_checking: set[tuple[str, str]] = set()
+_logins = Condition()
+@contextmanager
+def login_attempt(who: tuple[str, str]):
+    """Surrounds the check of a password and refuses it after too many wrong ones.
 
-    Counted per name and address, so nobody can lock out other people or other devices.
+    Counted per name and address, so nobody can lock out other people or other devices. Attempts for the
+    same name and address are checked one after the other: so only wrong passwords count, and sending
+    many at once does not help either.
     """
-    now = monotonic()
-    with _attempts_lock:
-        for key, times in list(_attempts.items()):
-            if times[-1] <= now - LOGIN_PAUSE_SECONDS: del _attempts[key]
-        times = [t for t in _attempts.get(who, []) if t > now - LOGIN_PAUSE_SECONDS]
-        if len(times) >= LOGIN_ATTEMPTS: return int(times[0] + LOGIN_PAUSE_SECONDS - now) + 1
-        _attempts[who] = [*times, now]
-        return 0
+    def refuse(seconds: int): raise HTTPException(429, f"Zu viele Anmeldeversuche. Bitte in {seconds} Sekunden noch einmal versuchen.", headers={"Retry-After": str(seconds)})
+    with _logins:
+        if not _logins.wait_for(lambda: who not in _checking, LOCK_SECONDS): refuse(LOCK_SECONDS)
+        now = monotonic()
+        for key, times in list(_failures.items()):
+            if times[-1] <= now - LOGIN_PAUSE_SECONDS: del _failures[key]
+        times = [t for t in _failures.get(who, []) if t > now - LOGIN_PAUSE_SECONDS]
+        if len(times) >= LOGIN_ATTEMPTS: refuse(int(times[0] + LOGIN_PAUSE_SECONDS - now) + 1)
+        _checking.add(who)
+    try: yield; times = []
+    except HTTPException: times.append(now); raise
+    finally:
+        with _logins:
+            if times: _failures[who] = times
+            else: _failures.pop(who, None)
+            _checking.remove(who); _logins.notify_all()
 
 def current_user(token: Annotated[str, Depends(oauth2_scheme)], db: DB) -> User:
     try:
@@ -410,11 +422,10 @@ def recipe_prompt(_: CurrentUser, db: DB):
 @app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
     who = (form.username[:80], request.client.host if request.client else "")
-    if wait := count_attempt(who): raise HTTPException(429, f"Zu viele Anmeldeversuche. Bitte in {wait} Sekunden noch einmal versuchen.", headers={"Retry-After": str(wait)})
-    user = db.scalar(select(User).where(User.username == form.username))
-    correct = verify_password(form.password, user.password_hash if user else NOBODY)
-    if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
-    with _attempts_lock: _attempts.pop(who, None)
+    with login_attempt(who):
+        user = db.scalar(select(User).where(User.username == form.username))
+        correct = verify_password(form.password, user.password_hash if user else NOBODY)
+        if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
     expires = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRES_HOURS)
     return Token(access_token=jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256"))
 @app.get("/auth/me", response_model=UserOut, tags=["auth"])
