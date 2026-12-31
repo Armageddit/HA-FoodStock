@@ -169,10 +169,14 @@ class AtTheSameTime(unittest.TestCase):
 
     def test_a_waiting_request_never_stops_the_server(self):
         p = self.product(barcode=str(next(self.numbers)))
-        for request in (("GET", "/scan/1", None), ("GET", f"/products/{p}/external", None), ("POST", f"/products/{p}/image", None, IMAGES[0]), ("POST", f"/products/{p}/image/external", None)):
-            with self.subTest(request[1]), patch("app.main.open_food_facts", AsyncMock(return_value=None)):
+        scan, data = ("GET", "/scan/1", None), ("GET", f"/products/{p}/external", None)
+        upload, download = ("POST", f"/products/{p}/image", None, IMAGES[0]), ("POST", f"/products/{p}/image/external", None)
+        # The first lock stops even reading, the second one only the change after the network was used.
+        table, row = "lock table products", f"select 1 from products where id = {p} for update"
+        for lock, request in ((table, scan), (table, data), (table, upload), (table, download), (row, upload), (row, download)):
+            with self.subTest(request[1], lock=lock), patch("app.main.open_food_facts", AsyncMock(return_value={"remote_image_url": "x"})), patch("app.main.download_image", AsyncMock(return_value=(".png", b"x"))):
                 with self.other_connection() as db:
-                    db.execute(text("lock table products"))
+                    db.execute(text(lock))
                     waiting = self.workers.submit(self.send, *request)
                     self.assertRaises(TimeoutError, waiting.result, timeout=0.5)
                     try: self.assertEqual(self.workers.submit(self.send, "GET", "/", None).result(timeout=5).status_code, 200)

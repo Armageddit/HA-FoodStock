@@ -404,12 +404,12 @@ class RunningBackend(unittest.TestCase):
         ha.handle_request = hang; self.addCleanup(answer.set)
         client = self.start(ha, SUPERVISOR_TOKEN=TOKEN)
         self.assertTrue(asked.wait(10))
-        self.book(client, "Hängt nicht")
+        self.book(client, "Ananas")  # First in the list: the sensor names 50 products, and other tests may have left more.
         self.assertEqual(client.get("/dashboard").status_code, 200)
         self.assertFalse(answer.is_set())
         self.assertEqual(ha.states, {})
         answer.set()
-        self.assertTrue(ha.wait_for(lambda: "Hängt nicht" in [p["name"] for p in (ha.products("bestand") if len(ha.states) == 4 else [])]))
+        self.assertTrue(ha.wait_for(lambda: "Ananas" in [p["name"] for p in (ha.products("bestand") if len(ha.states) == 4 else [])]))
 
     def test_without_token_nothing_is_sent(self):
         ha = FakeHomeAssistant(); client = self.start(ha, SUPERVISOR_TOKEN="")
