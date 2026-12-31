@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FoodStock API
-  version: "1.0.2"
+  version: "1.0.3"
   description: "Private FoodStock REST API — authoritative backend contract"
 servers:
   - url: http://192.168.66.10:8000
@@ -67,7 +67,7 @@ paths:
     get:
       tags: [system]
       summary: Health check
-      responses: {"200": {description: healthy}}; {"503": {description: DB unreachable}}
+      responses: {"200": {description: healthy}, "503": {description: DB unreachable}}
   /scan/{barcode}:
     get:
       tags: [products]
@@ -90,6 +90,25 @@ paths:
                   source: {type: string}
                   product: {type: object}
                   suggestion: {type: object}
+  /products/{product_id}/external:
+    get:
+      tags: [products]
+      summary: Public data for a known product, never stored automatically
+      security: [{BearerAuth: []}]
+      parameters: [{name: product_id, in: path, required: true, schema: {type: integer}}]
+      responses:
+        "200":
+          description: OpenFoodFacts result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  found: {type: boolean}
+                  source: {type: string, nullable: true}
+                  suggestion: {type: object, nullable: true}
+        "422": {description: Product has no barcode}
+        "502": {description: OpenFoodFacts is not reachable}
   /inventory:
     get:
       tags: [inventory]
@@ -114,7 +133,7 @@ paths:
                 storage_location_id: {type: integer}
                 client_operation_id: {type: string, format: uuid}
       responses:
-        "201": {description: Created; content: {application/json: {schema: {type: object, properties: {status: {}, inventory_id: {}, stock: {}}}}}}
+        "201": {description: Created, content: {application/json: {schema: {type: object, properties: {status: {}, inventory_id: {}, stock: {}}}}}}
   /products/{product_id}/consume:
     post:
       tags: [inventory]
@@ -155,7 +174,7 @@ paths:
                 quantity_delta: {type: integer}
                 reason: {type: string, minLength: 3}
                 client_operation_id: {type: string, format: uuid}
-      responses: {"200": {description: Corrected; content: {application/json: {schema: {type: object, properties: {status: {}, stock: {}}}}}}}
+      responses: {"200": {description: Corrected, content: {application/json: {schema: {type: object, properties: {status: {}, stock: {}}}}}}}
   /expiring:
     get:
       tags: [inventory]

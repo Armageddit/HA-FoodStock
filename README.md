@@ -264,7 +264,7 @@ The detailed API contract is documented separately in the project documentation.
 
 ### FoodStock-Home
 
-The current development version is **1.0.2**.
+The current development version is **1.0.3**.
 
 Implemented functionality includes:
 

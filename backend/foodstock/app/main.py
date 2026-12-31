@@ -28,7 +28,7 @@ from app.database import Base, SessionLocal, engine
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 
-API_VERSION = "1.0.2"
+API_VERSION = "1.0.3"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -147,6 +147,7 @@ def product_out(db: Session, product: Product) -> ProductOut:
     data["stock"] = stock(db, product.id)
     return ProductOut(**data)
 def update_shopping(db: Session, product: Product, actor_id: int):
+    db.flush()  # Sessions do not autoflush, the stock below would miss the current booking.
     amount = stock(db, product.id)
     required = (product.ideal_stock if product.ideal_stock is not None else product.minimum_stock) - amount
     item = db.get(ShoppingListItem, product.id)
@@ -154,7 +155,8 @@ def update_shopping(db: Session, product: Product, actor_id: int):
         if not item: item = ShoppingListItem(product_id=product.id); db.add(item)
         if item.status not in (ShoppingStatus.PURCHASED, ShoppingStatus.STOCKED): item.status = ShoppingStatus.ON_LIST
         item.quantity, item.updated_by = required, actor_id
-    elif item and item.status in (ShoppingStatus.NEEDED, ShoppingStatus.ON_LIST):
+    elif item:
+        # Also drops purchased entries, otherwise the product would never return to the list.
         db.delete(item)
 def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
@@ -268,14 +270,16 @@ def products(_: CurrentUser, db: DB, include_inactive: bool = Query(default=Fals
 def product(product_id: int, _: CurrentUser, db: DB):
     p = ensure_product(db, product_id); return product_out(db, p)
 @app.post("/products", response_model=ProductOut, status_code=201, tags=["products"])
-def create_product(data: ProductIn, _: CurrentUser, db: DB):
+def create_product(data: ProductIn, user: CurrentUser, db: DB):
     if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode)): raise HTTPException(409, "Barcode existiert bereits")
-    p = Product(**data.model_dump()); db.add(p); db.commit(); db.refresh(p); return product_out(db, p)
+    p = Product(**data.model_dump()); db.add(p); db.flush(); update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
 @app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"])
-def patch_product(product_id: int, data: ProductUpdate, _: Admin, db: DB):
+def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     p = ensure_product(db, product_id)
+    if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
-    db.commit(); db.refresh(p); return product_out(db, p)
+    # Changed target quantities must reach the shopping list without waiting for the next booking.
+    update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
 @app.delete("/products/{product_id}", tags=["products"])
 def deactivate_product(product_id: int, _: Admin, db: DB):
     p = ensure_product(db, product_id); p.active = False; db.commit()
@@ -290,15 +294,33 @@ async def product_image(product_id: int, file: UploadFile, _: Admin, db: DB):
     target = DATA_DIR / "products" / f"{product_id}{suffix}"; target.write_bytes(content)
     p.image_path = str(target.relative_to(DATA_DIR)); db.commit(); db.refresh(p); return product_out(db, p)
 
+async def open_food_facts(barcode: str) -> dict | None:
+    """Return a product suggestion, or None if Open Food Facts does not know the barcode.
+
+    Raises httpx.HTTPError or ValueError if the service cannot be reached or answers nonsense.
+    """
+    async with httpx.AsyncClient(timeout=5) as client:
+        response = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json", params={"fields": "product_name,brands,categories,image_url"})
+    data = response.json(); item = data.get("product", {}) if data.get("status") == 1 else {}
+    if not item: return None
+    return {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url")}
+
 @app.get("/scan/{barcode}", tags=["products"])
 async def scan(barcode: str, _: CurrentUser, db: DB):
     local = db.scalar(select(Product).where(Product.barcode == barcode))
     if local: return {"found": True, "source": "local", "product": product_out(db, local)}
-    try:
-        async with httpx.AsyncClient(timeout=5) as client: response = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json", params={"fields": "product_name,brands,categories,image_url"})
-        data = response.json(); item = data.get("product", {}) if data.get("status") == 1 else {}
-    except (httpx.HTTPError, ValueError): item = {}
-    return {"found": False, "source": "openfoodfacts" if item else None, "suggestion": {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url")} if item else None}
+    try: suggestion = await open_food_facts(barcode)
+    except (httpx.HTTPError, ValueError): suggestion = None
+    return {"found": False, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
+
+@app.get("/products/{product_id}/external", tags=["products"])
+async def external_product_data(product_id: int, _: CurrentUser, db: DB):
+    """Look up public data for a known product. Never changes the local product."""
+    p = ensure_product(db, product_id)
+    if not p.barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
+    try: suggestion = await open_food_facts(p.barcode)
+    except (httpx.HTTPError, ValueError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
+    return {"found": suggestion is not None, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
 
 @app.post("/inventory", status_code=201, tags=["inventory"])
 def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
