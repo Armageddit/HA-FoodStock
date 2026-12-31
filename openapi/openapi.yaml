@@ -212,7 +212,7 @@ paths:
     get:
       tags: [users]
       security: [{BearerAuth: []}]
-      responses: {"200": {description: User list (admin)}
+      responses: {"200": {description: User list (admin)}}
   /transactions:
     get:
       tags: [audit]
