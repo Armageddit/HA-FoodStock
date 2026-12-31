@@ -2,7 +2,7 @@
 
 ## Purpose
 
-FoodStock-Mobile is the planned Android client for household inventory management.
+FoodStock-Mobile is the Android client for household inventory management.
 
 The mobile application must use the FoodStock Backend as its source of truth.
 
@@ -77,16 +77,17 @@ POST /inventory
 
 ## Consumption
 
-The mobile client must send:
+The mobile client sends the product and the quantity. Without a package, the backend takes the packages that expire first (FEFO).
 
-```text
-product_id
-quantity
-```
+If the packages differ in expiration date or location, the user can choose one. The app then also sends its `inventory_id`.
 
-It must not calculate which inventory entries are consumed.
+## Stock Correction
 
-The backend decides this using FEFO.
+If fewer pieces are counted than recorded, the app asks which packages are missing and suggests those that expire first. The user decides, neither the app nor the backend chooses silently.
+
+## Intake With Negative Stock
+
+If more was consumed than recorded, the app asks before the next intake whether those pieces came from the new package, and sends the answer as `settle_missing`.
 
 ## Idempotency
 
@@ -94,9 +95,7 @@ For operations that may be retried, the client should generate a UUID and send i
 
 The client must persist the operation ID until the server confirms the operation.
 
-This is an idempotency mechanism.
-
-It is not yet a complete offline synchronization protocol.
+This is an idempotency mechanism, not a general synchronization protocol.
 
 ## OCR
 
@@ -106,10 +105,10 @@ A recognized date is only a candidate until the user confirms it.
 
 ## Offline Operation
 
-Offline-first operation is a planned mobile capability.
+The app works without a connection for storing and consuming items. There is no `/sync` API:
 
-The current backend does not expose a synchronization endpoint.
-
-The mobile application must therefore not assume that a generic `/sync` API exists.
-
-Offline synchronization should be designed only after the command and conflict model has been formally specified.
+-   Bookings wait on the phone and are sent later with their original `client_operation_id`, for each product in their original order. A lost answer therefore never books twice.
+-   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
+-   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
+-   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
+-   Administration, such as users, stock corrections and product images, needs a connection.
