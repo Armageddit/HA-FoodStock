@@ -82,6 +82,8 @@ void main() {
         ('Hafermilch', 'Hof', null, 2, 5));
     expect(changed.defaultStorageLocationId, isNull);
     expect(await needed(), 4);
+    expect((await ShoppingService().getItems()).firstWhere((i) => i.productId == product.id).manufacturer, 'Hof');
+    expect((await inventory.getInventoryForProduct(product.id)).single.manufacturer, 'Hof');
     await edit();
     expect(await needed(), isNull);
     expect(await ProductService().recipePrompt(), contains('Hafermilch'));

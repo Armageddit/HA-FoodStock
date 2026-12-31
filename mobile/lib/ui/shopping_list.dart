@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/brand.dart';
 import '../models/shopping_item.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/shopping_service.dart';
@@ -39,7 +40,7 @@ class ShoppingListPage extends StatelessWidget {
                   value: _done(items[i]),
                   onChanged: (_) => _toggle(context, items[i], reload),
                   title: Text(
-                    items[i].name,
+                    brandedName(items[i].name, items[i].manufacturer),
                     style: _done(items[i]) ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
                   ),
                   subtitle: Text('${items[i].quantity} ${items[i].unit}'),

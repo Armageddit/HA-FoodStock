@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
@@ -54,7 +55,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   final _locationService = StorageLocationService();
 
   final _ean = TextEditingController();
+
+  /// Bei bekannten Produkten der Anzeigename mit Marke. Bei neuen der reine
+  /// Name, die Marke steht dann in [_brand].
   final _name = TextEditingController();
+  final _brand = TextEditingController();
+  String get _title => brandedName(_name.text.trim(), _brand.text);
 
   _Mode _mode = _Mode.stockIn;
   _Step _step = _Step.barcode;
@@ -139,6 +145,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _engine.dispose();
     _ean.dispose();
     _name.dispose();
+    _brand.dispose();
     super.dispose();
   }
 
@@ -203,6 +210,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     });
     _ean.clear();
     _name.clear();
+    _brand.clear();
     _goTo(_Step.barcode);
   }
 
@@ -228,8 +236,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final run = _run;
     for (final hit in hits) {
       _scan.lookup(hit.value).then((r) {
-        final name = (r.product ?? r.suggestion)?.name ?? '';
-        return name.isEmpty ? 'Unbekanntes Produkt' : name;
+        final product = r.product ?? r.suggestion;
+        final name = product?.name ?? '';
+        return name.isEmpty ? 'Unbekanntes Produkt' : brandedName(name, product?.manufacturer);
       }).catchError((Object _) => 'Name nicht abrufbar').then((name) {
         if (mounted && run == _run) setState(() => _choiceNames[hit.value] = name);
       });
@@ -277,7 +286,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         : (_product?.name ?? '').isNotEmpty
             ? _Lookup.suggestion
             : _Lookup.unknown;
-    if (_productId != null || _name.text.trim().isEmpty) _name.text = _product?.name ?? '';
+    final name = _product?.name ?? '';
+    if (_productId != null) {
+      _name.text = brandedName(name, _product?.manufacturer);
+      _brand.clear();
+    } else {
+      if (_name.text.trim().isEmpty) _name.text = name;
+      if (_brand.text.trim().isEmpty) _brand.text = firstEntry(_product?.manufacturer) ?? '';
+    }
     final standard = _product?.defaultStorageLocationId;
     if (standard != null && _locations.any((l) => l.id == standard)) _locationId = standard;
   }
@@ -438,7 +454,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         _productId ??= (await _products.createProduct(
           barcode: _ean.text,
           name: name,
-          manufacturer: _product?.manufacturer,
+          manufacturer: _brand.text,
           category: _product?.category,
           defaultStorageLocationId: _locationId,
         ))
@@ -450,7 +466,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           storageLocationId: _locationId,
           operationId: _operationId('add $_productId $_quantity $_date $_locationId'),
         );
-        return '$_quantity × $name eingelagert';
+        return '$_quantity × $_title eingelagert';
       });
 
   Future<void> _take() => _book(() async {
@@ -459,7 +475,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           quantity: _quantity,
           operationId: _operationId('take $_productId $_quantity'),
         );
-        return '$_quantity × ${_name.text} ausgelagert';
+        return '$_quantity × $_title ausgelagert';
       });
 
   /// Geöffnet: ein Stück entnehmen und mit kürzerem MHD wieder einlagern.
@@ -483,7 +499,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         storageLocationId: source.storageLocationId,
         operationId: _operationId('open-add $_productId'),
       );
-      return '${_name.text} geöffnet, haltbar bis ${formatDate(until)}';
+      return '$_title geöffnet, haltbar bis ${formatDate(until)}';
     });
   }
 
@@ -731,6 +747,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   List<Widget> _stockInFields(Widget gap) => [
+        if (_lookup != _Lookup.known) ...[
+          TextField(
+            controller: _brand,
+            readOnly: _productId != null || _busy,
+            canRequestFocus: _productId == null,
+            maxLength: 255,
+            decoration: const InputDecoration(
+              labelText: 'Marke',
+              counterText: '',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          gap,
+        ],
         TextField(
           controller: _name,
           readOnly: _productId != null || _busy,

@@ -6,6 +6,7 @@ part 'shopping_item.g.dart';
 class ShoppingItem {
   final int productId;
   final String name;
+  final String? manufacturer; // Marke, ab Backend 1.0.3
   final String unit;
   final int quantity;
   final String status; // needed, on_list, purchased, stocked
@@ -13,6 +14,7 @@ class ShoppingItem {
   ShoppingItem({
     required this.productId,
     required this.name,
+    this.manufacturer,
     required this.unit,
     required this.quantity,
     required this.status,

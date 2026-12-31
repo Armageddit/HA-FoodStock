@@ -144,6 +144,39 @@ void main() {
     await close(t);
   });
 
+  testWidgets('Marke wird bei neuen Artikeln vorgeschlagen und getrennt gespeichert', (t) async {
+    backend
+      ..suggestions[milk] = 'Cold Tea Apfel'
+      ..brands[milk] = 'Meßmer, Ostfriesische Tee Gesellschaft';
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'MHD 12.05.2031';
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Übernehmen');
+    expect(find.widgetWithText(TextField, 'Meßmer'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Cold Tea Apfel'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Marke'), 'Messmer');
+    await t.ensureVisible(find.byType(DropdownButton<int>));
+    await t.tap(find.byType(DropdownButton<int>));
+    await run(t, 5);
+    await tap(t, 'Keller');
+    await tap(t, 'Einlagern');
+    expect(find.text('1 × Messmer Cold Tea Apfel eingelagert'), findsOneWidget);
+    expect(backend.products.single, containsPair('name', 'Cold Tea Apfel'));
+    expect(backend.products.single, containsPair('manufacturer', 'Messmer'));
+
+    // Beim nächsten Mal ist es bekannt: ein Feld mit vollem Namen.
+    ocr.nextBarcode = milk;
+    await run(t);
+    ocr.nextBarcode = null;
+    await tap(t, 'Übernehmen');
+    expect(find.widgetWithText(TextField, 'Messmer Cold Tea Apfel'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Marke'), findsNothing);
+    await close(t);
+  });
+
   testWidgets('MHD beliebig oft neu aufnehmen', (t) async {
     backend.addProduct(milk, 'Milch', location: 1);
     await open(t);

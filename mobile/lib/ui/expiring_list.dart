@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/brand.dart';
 import '../services/inventory_service.dart';
 import 'widgets/tab_loader.dart';
 
@@ -27,7 +28,7 @@ class ExpiringListPage extends StatelessWidget {
                   final color = expiryColor(context, e.expirationDate);
                   return ListTile(
                     leading: Icon(Icons.schedule, color: color),
-                    title: Text(e.productName),
+                    title: Text(brandedName(e.productName, e.manufacturer)),
                     subtitle: Text(expiryText(e.expirationDate), style: TextStyle(color: color)),
                     trailing: Text('${e.quantity} ${e.unit}'),
                   );

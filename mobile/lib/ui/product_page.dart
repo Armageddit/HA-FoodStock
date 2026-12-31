@@ -126,7 +126,7 @@ class _ProductPageState extends State<ProductPage> {
     final differences = [
       for (final (label, controller, value) in [
         ('Name', _name, found.name),
-        ('Hersteller', _manufacturer, found.manufacturer),
+        ('Marke', _manufacturer, found.manufacturer),
         ('Kategorie', _category, found.category),
       ])
         if (value != null && value != controller.text.trim()) (label, controller, value),
@@ -184,9 +184,9 @@ class _ProductPageState extends State<ProductPage> {
                     if (_info != null) ...[MessageBox(_info!, ok: true), gap],
                     Text('Aktuell ${widget.product.stock} ${widget.product.unit} im Bestand'),
                     gap,
-                    _text(_name, 'Name', 255),
+                    _text(_manufacturer, 'Marke', 255),
                     gap,
-                    _text(_manufacturer, 'Hersteller', 255),
+                    _text(_name, 'Name', 255, hint: 'Ohne Marke. Sie wird überall davor angezeigt.'),
                     gap,
                     _text(_category, 'Kategorie', 120),
                     gap,
@@ -274,7 +274,7 @@ class _ProductPageState extends State<ProductPage> {
     );
   }
 
-  Widget _text(TextEditingController controller, String label, int max, {bool digits = false}) => TextField(
+  Widget _text(TextEditingController controller, String label, int max, {bool digits = false, String? hint}) => TextField(
         controller: controller,
         readOnly: _saving,
         keyboardType: digits ? TextInputType.number : null,
@@ -282,7 +282,7 @@ class _ProductPageState extends State<ProductPage> {
           if (digits) FilteringTextInputFormatter.digitsOnly,
           LengthLimitingTextInputFormatter(max),
         ],
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+        decoration: InputDecoration(labelText: label, helperText: hint, border: const OutlineInputBorder()),
       );
 
   Widget _amount(String label, String hint, Widget stepper) => Row(

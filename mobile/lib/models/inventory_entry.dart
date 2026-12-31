@@ -8,6 +8,7 @@ class InventoryEntry {
   final int id;
   final int productId;
   final String productName;
+  final String? manufacturer; // Marke, ab Backend 1.0.3
   final String unit;
   final int quantity;
   final DateTime? expirationDate;
@@ -18,6 +19,7 @@ class InventoryEntry {
     required this.id,
     required this.productId,
     required this.productName,
+    this.manufacturer,
     required this.unit,
     required this.quantity,
     this.expirationDate,

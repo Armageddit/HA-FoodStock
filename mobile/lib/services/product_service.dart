@@ -1,4 +1,5 @@
 import '../models/ai_prompt.dart';
+import '../models/brand.dart';
 import '../models/product.dart';
 import '../models/scan_result.dart';
 import 'foodstock_api_client.dart';
@@ -73,7 +74,7 @@ class ProductService {
     if (found == null) return null;
     return (
       name: _limit(found.name, 255),
-      manufacturer: _limit(found.manufacturer, 255),
+      manufacturer: _limit(firstEntry(found.manufacturer), 255),
       category: _firstCategory(found.category),
     );
   }
@@ -83,7 +84,7 @@ class ProductService {
       AiPrompt.fromJson(await _api.getJson('/ai/prompt') as Map<String, dynamic>).prompt;
 
   /// Open Food Facts liefert lange Kategorielisten, das Backend erlaubt 120 Zeichen.
-  static String? _firstCategory(String? list) => _limit(list?.split(',').first, 120);
+  static String? _firstCategory(String? list) => _limit(firstEntry(list), 120);
 
   static String? _limit(String? value, int max) {
     final text = value?.trim();

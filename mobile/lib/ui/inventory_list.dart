@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import '../models/storage_location.dart';
 import '../services/foodstock_api_client.dart';
@@ -39,7 +40,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
         operationId: _pendingIds.putIfAbsent(id, const Uuid().v4),
       );
       _pendingIds.remove(id);
-      message = '1 ${entry.unit} ${entry.productName} verbraucht';
+      message = '1 ${entry.unit} ${_title(entry)} verbraucht';
       await reload();
     } on FoodStockApiException catch (e) {
       if (!e.isOffline) _pendingIds.remove(id);
@@ -69,15 +70,17 @@ class _InventoryListPageState extends State<InventoryListPage> {
     );
   }
 
+  static String _title(InventoryEntry e) => brandedName(e.productName, e.manufacturer);
+
   Widget _list(List<InventoryEntry> entries, List<StorageLocation> locations, Future<void> Function() reload) {
     final names = {for (final l in locations) l.id: l.name};
     final groups = <int, List<InventoryEntry>>{};
     for (final e in entries) {
-      if (e.productName.toLowerCase().contains(_search)) groups.putIfAbsent(e.productId, () => []).add(e);
+      if (_title(e).toLowerCase().contains(_search)) groups.putIfAbsent(e.productId, () => []).add(e);
     }
     if (groups.isEmpty) return EmptyHint(_search.isEmpty ? 'Noch nichts eingelagert.' : 'Kein Treffer.');
     final products = groups.values.toList()
-      ..sort((a, b) => a.first.productName.toLowerCase().compareTo(b.first.productName.toLowerCase()));
+      ..sort((a, b) => _title(a.first).toLowerCase().compareTo(_title(b.first).toLowerCase()));
 
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -89,7 +92,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
         return ExpansionTile(
           key: PageStorageKey(first.productId),
           leading: Icon(Icons.circle, size: 14, color: expiryColor(context, first.expirationDate)),
-          title: Text(first.productName),
+          title: Text(_title(first)),
           subtitle: Text('$total ${first.unit}, ${expiryText(first.expirationDate)}'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: [

@@ -20,6 +20,7 @@ class FakeBackend {
   final products = <Map<String, dynamic>>[];
   final inventory = <Map<String, dynamic>>[];
   final suggestions = <String, String>{};
+  final brands = <String, String>{}; // Marke zum Vorschlag
 
   /// Antwort von Open Food Facts für bekannte Produkte, nach Barcode.
   final publicData = <String, Map<String, dynamic>>{};
@@ -39,9 +40,9 @@ class FakeBackend {
   String? failFor;
   int meStatus = 200;
 
-  Map<String, dynamic> addProduct(String barcode, String name, {int? location}) {
+  Map<String, dynamic> addProduct(String barcode, String name, {int? location, String? brand}) {
     final p = {
-      'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': null, 'category': null, //
+      'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
       'unit': 'Stück', 'image_path': null, 'default_storage_location_id': location, 'minimum_stock': 0,
       'ideal_stock': null, 'active': true,
     };
@@ -51,7 +52,8 @@ class FakeBackend {
 
   void stockUp(int productId, int quantity, String? date, {int? location}) => inventory.add({
         'id': inventory.length + 1, 'product_id': productId, //
-        'product_name': products.firstWhere((p) => p['id'] == productId)['name'], 'unit': 'Stück',
+        'product_name': products.firstWhere((p) => p['id'] == productId)['name'], 'unit': 'Stück', //
+        'manufacturer': products.firstWhere((p) => p['id'] == productId)['manufacturer'],
         'quantity': quantity, 'expiration_date': date, 'storage_location_id': location, 'status': 'active',
       });
 
@@ -112,7 +114,7 @@ class FakeBackend {
       return (200, {
         'found': false,
         'source': name == null ? null : 'openfoodfacts',
-        if (name != null) 'suggestion': {'barcode': code, 'name': name, 'manufacturer': null, 'category': null},
+        if (name != null) 'suggestion': {'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null},
       });
     }
     if (path == '/products') {
@@ -120,7 +122,7 @@ class FakeBackend {
       final b = body();
       if (products.any((p) => p['barcode'] == b['barcode'])) return (409, {'detail': 'Barcode existiert bereits'});
       return (201, withStock(addProduct(b['barcode'] as String, b['name'] as String,
-          location: b['default_storage_location_id'] as int?)));
+          location: b['default_storage_location_id'] as int?, brand: b['manufacturer'] as String?)));
     }
     if (path == '/inventory') {
       if (r.method == 'GET') {

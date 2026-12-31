@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/ui/home_page.dart';
+import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -73,6 +74,7 @@ void main() {
     await openProduct(t, 'Mein Tee');
     await tap(t, find.text('Daten aktualisieren'));
     expect(find.text('Bisher: Mein Tee'), findsOneWidget);
+    expect(find.text('Marke: Meßmer'), findsOneWidget);
     await tap(t, find.text('Übernehmen'));
     // Vorausgewählt war nur, was leer war.
     expect(find.widgetWithText(TextField, 'Mein Tee'), findsOneWidget);
@@ -87,9 +89,25 @@ void main() {
     expect(backend.products.single, containsPair('name', 'Cold Tea Apfel'));
     expect(backend.products.single, containsPair('manufacturer', 'Meßmer'));
 
-    await tap(t, find.text('Cold Tea Apfel'));
+    // In der Liste steht die Marke vor dem Namen.
+    await tap(t, find.text('Meßmer Cold Tea Apfel'));
     await tap(t, find.text('Daten aktualisieren'));
     expect(find.text('Die Daten stimmen schon mit Open Food Facts überein.'), findsOneWidget);
+  });
+
+  testWidgets('Bestand zeigt und findet die Marke', (t) async {
+    backend
+      ..addProduct(code, 'Cold Tea', brand: 'Meßmer')
+      ..addProduct('96385074', 'DM Bio Kekse', brand: 'dmBio')
+      ..stockUp(1, 2, '2031-05-12')
+      ..stockUp(2, 1, null);
+    await show(t, const InventoryListPage(active: true));
+    expect(find.text('Meßmer Cold Tea'), findsOneWidget);
+    expect(find.text('DM Bio Kekse'), findsOneWidget, reason: 'Marke steht schon im Namen');
+    await t.enterText(find.byType(TextField), 'meßmer');
+    await t.pumpAndSettle();
+    expect(find.text('Meßmer Cold Tea'), findsOneWidget);
+    expect(find.text('DM Bio Kekse'), findsNothing);
   });
 
   testWidgets('klare Meldungen: unbekannt, alter Server, keine Rechte, Barcode vergeben', (t) async {
