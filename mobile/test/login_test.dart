@@ -103,7 +103,7 @@ void main() {
     await start(t);
     for (final (tab, expected) in [
       ('Bestand', 'Reis'), ('Ablauf', 'Bald ablaufend'), ('Einkauf', 'Einkaufsliste'), //
-      ('Produkte', 'Reis'), ('Optionen', 'Keller'),
+      ('Produkte', 'Reis'), ('Optionen', 'Angemeldet als test'),
     ]) {
       await tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
       expect(find.text(expected), findsWidgets, reason: tab);

@@ -1,5 +1,20 @@
 import 'package:flutter/material.dart';
 
+/// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst.
+Future<bool> confirm(BuildContext context, String title, String text, String action) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(text),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
+        ],
+      ),
+    ) ??
+    false;
+
 /// Fragt einen kurzen Text ab. Gibt null zurück, wenn abgebrochen wurde.
 Future<String?> askForName(BuildContext context, {required String title, String initial = ''}) =>
     showDialog<String>(context: context, builder: (_) => _NameDialog(title: title, initial: initial));

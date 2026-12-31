@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/services/api_config.dart';
+import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/dashboard_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
@@ -14,6 +15,8 @@ import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
 import 'package:foodstockmobile/services/shopping_service.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
+import 'package:foodstockmobile/services/transaction_service.dart';
+import 'package:foodstockmobile/services/user_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -22,21 +25,31 @@ import 'package:uuid/uuid.dart';
 /// Schreibt Testdaten und lehnt deshalb alles außer localhost ab.
 void main() {
   final url = Platform.environment['FOODSTOCK_TEST_URL'];
+  final skip = url == null ? 'FOODSTOCK_TEST_URL nicht gesetzt' : false;
+  final user = Platform.environment['FOODSTOCK_TEST_USER'], password = Platform.environment['FOODSTOCK_TEST_PASSWORD'];
+  final id = const Uuid().v4;
 
-  test('alle Aufrufe der App passen zum echten Backend', () async {
-    expect(Uri.parse(url!).host, anyOf('127.0.0.1', 'localhost'));
+  setUp(() async {
+    if (url == null) return;
+    expect(Uri.parse(url).host, anyOf('127.0.0.1', 'localhost'));
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
+    FoodStockApiClient().clearAccessToken();
     await ApiConfig.setBaseUrl(url);
-    final api = FoodStockApiClient();
-    expect((await checkConnection(url)).ok, isTrue);
+  });
 
-    final login = await api.login(
-        Platform.environment['FOODSTOCK_TEST_USER']!, Platform.environment['FOODSTOCK_TEST_PASSWORD']!);
+  Matcher failsWith(int status, String message) => throwsA(isA<FoodStockApiException>()
+      .having((e) => e.statusCode, 'Status', status)
+      .having((e) => e.message, 'Meldung', contains(message)));
+
+  test('alle Aufrufe der App passen zum echten Backend', () async {
+    final api = FoodStockApiClient();
+    expect((await checkConnection(url!)).ok, isTrue);
+
+    final login = await api.login(user!, password!);
     api.setAccessToken((login as Map)['access_token'] as String);
     expect((await checkConnection(url)).message, contains('gültig'));
 
-    final id = const Uuid().v4;
     final barcode = DateTime.now().millisecondsSinceEpoch.toString().substring(0, 13);
     final locations = StorageLocationService();
     final place = await locations.create('Test $barcode');
@@ -102,5 +115,84 @@ void main() {
     );
     await locations.remove(place.id);
     expect((await locations.getLocations()).map((l) => l.id), isNot(contains(place.id)));
-  }, skip: url == null ? 'FOODSTOCK_TEST_URL nicht gesetzt' : false);
+  }, skip: skip);
+
+  // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
+  test('Verwaltung passt zum echten Backend', () async {
+    final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
+    await auth.login(user!, password!);
+    expect(AuthService.isAdmin, isTrue);
+    final me = AuthService.user.value!;
+    final barcode = (DateTime.now().millisecondsSinceEpoch + 1).toString().substring(0, 13);
+
+    // Korrigieren: jede Kennung wirkt einmal. Nach unten trägt das Backend keine Packung aus.
+    final product = await products.createProduct(barcode: barcode, name: 'Butter $barcode', manufacturer: 'Hof');
+    await inventory.add(productId: product.id, quantity: 5, expirationDate: DateTime(2031, 5, 1), operationId: id());
+    final operation = id();
+    for (var i = 0; i < 2; i++) {
+      expect(await products.correctStock(product.id, delta: -2, reason: 'Schimmel', operationId: operation), 3);
+    }
+    expect((await products.getProduct(product.id)).stock, 3);
+    expect((await inventory.getInventoryForProduct(product.id)).single.quantity, 5);
+    expect(await products.correctStock(product.id, delta: 1, reason: 'Nachgezählt', operationId: id()), 4);
+
+    // Verlauf: verschachtelte Zeilen, neueste zuerst, Zeiten in Ortszeit.
+    final history = (await TransactionService().getTransactions()).where((t) => t.productId == product.id).toList();
+    expect(history.map((t) => (t.event, t.quantityDelta, t.reason)), [
+      ('corrected', 1, 'Nachgezählt'), ('corrected', -2, 'Schimmel'), ('added', 5, 'eingelagert'), //
+    ]);
+    expect((history.first.username, history.first.productName), (user, 'Butter $barcode'));
+    expect(history.first.createdAt.difference(DateTime.now()).inMinutes.abs(), lessThan(2));
+
+    // Entfernen blendet nur aus, Zurückholen lässt alle Angaben unverändert.
+    Future<(bool, bool)> listed() async => (
+          (await products.getProducts()).any((p) => p.id == product.id),
+          (await products.getAllProducts()).any((p) => p.id == product.id),
+        );
+    await products.remove(product.id);
+    expect(await listed(), (false, true));
+    expect((await products.getProduct(product.id)).active, isFalse);
+    await products.restore(product);
+    final restored = await products.getProduct(product.id);
+    expect((restored.active, restored.manufacturer, restored.barcode, restored.stock), (true, 'Hof', barcode, 4));
+
+    // Benutzer
+    final name = 'kind-$barcode', first = id(), second = id();
+    await users.create(username: name, password: first, admin: false);
+    await expectLater(users.create(username: name, password: first, admin: false), failsWith(409, 'existiert bereits'));
+    await expectLater(users.create(username: 'x$name', password: 'zu kurz', admin: false), failsWith(422, 'password'));
+    final child = (await users.getUsers()).firstWhere((u) => u.username == name);
+    expect((child.role, child.active), ('user', true));
+    await expectLater(users.setActive(me.id, false), failsWith(422, 'eigene Benutzer'));
+    await users.setPassword(child.id, second);
+    await users.setAdmin(child.id, true);
+    expect((await users.getUsers()).firstWhere((u) => u.id == child.id).role, 'admin');
+    await users.setAdmin(child.id, false);
+
+    // Ohne Adminrechte lehnt der Server alles ab, auch wenn die App es versucht.
+    await expectLater(auth.login(name, first), failsWith(401, 'ungültig'));
+    await auth.login(name, second);
+    expect(AuthService.isAdmin, isFalse);
+    for (final attempt in <Future<void> Function()>[
+      users.getUsers,
+      TransactionService().getTransactions,
+      () => products.remove(product.id),
+      () => products.restore(product),
+      () => products.correctStock(product.id, delta: 1, reason: 'Versuch', operationId: id()),
+      () => users.setAdmin(child.id, true),
+    ]) {
+      await expectLater(attempt(), failsWith(403, 'Das dürfen nur Administratoren.'));
+    }
+
+    // Eine Sperre wirkt sofort, auch auf die laufende Anmeldung.
+    final childToken = FoodStockApiClient().accessToken!;
+    await auth.login(user, password);
+    await users.setActive(child.id, false);
+    FoodStockApiClient().setAccessToken(childToken);
+    await expectLater(auth.loadUser(), failsWith(401, 'nicht aktiv'));
+    await auth.login(user, password);
+    await users.setActive(child.id, true);
+    await auth.login(name, second);
+    expect(AuthService.user.value!.username, name);
+  }, skip: skip);
 }

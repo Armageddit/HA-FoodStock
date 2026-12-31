@@ -1,0 +1,443 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/core/app_theme.dart';
+import 'package:foodstockmobile/models/transaction.dart';
+import 'package:foodstockmobile/services/auth_service.dart';
+import 'package:foodstockmobile/ui/history_page.dart';
+import 'package:foodstockmobile/ui/product_list.dart';
+import 'package:foodstockmobile/ui/settings_page.dart';
+import 'package:foodstockmobile/ui/users_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_backend.dart';
+
+void main() {
+  WidgetController.hitTestWarningShouldBeFatal = true;
+  const code = '4002221050136';
+  late FakeBackend backend;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    backend = FakeBackend();
+    AuthService.user.value = null;
+  });
+
+  Future<void> show(WidgetTester t, Widget page) async {
+    t.view
+      ..physicalSize = const Size(1080, 2094)
+      ..devicePixelRatio = 3;
+    t.platformDispatcher.textScaleFactorTestValue = 1.15;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await AuthService().loadUser();
+    await t.pumpWidget(MaterialApp(theme: AppTheme.dark, home: page));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester t, Finder what) async {
+    await t.ensureVisible(what.last);
+    await t.pumpAndSettle();
+    await t.tap(what.last);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> openProduct(WidgetTester t, String name) async {
+    await show(t, const ProductListPage(active: true));
+    await tap(t, find.text(name));
+    expect(find.text('Produkt bearbeiten'), findsOneWidget);
+  }
+
+  bool enabled(WidgetTester t, String button) =>
+      t.widget<FilledButton>(find.widgetWithText(FilledButton, button)).onPressed != null;
+
+  Finder inDialog(Finder what) => find.descendant(of: find.byType(AlertDialog), matching: what);
+
+  Map<String, dynamic> body(String method, String path) =>
+      jsonDecode(backend.sent(method, path).last.body) as Map<String, dynamic>;
+
+  group('Bestand korrigieren', () {
+    const path = '/products/1/correct';
+    setUp(() => backend
+      ..addProduct(code, 'Butter', brand: 'Hof')
+      ..stockUp(1, 2, '2031-05-01')
+      ..stockUp(1, 3, '2031-08-01'));
+
+    testWidgets('bucht die Differenz und zeigt vorher, was passiert', (t) async {
+      await openProduct(t, 'Hof Butter');
+      await tap(t, find.text('Korrigieren'));
+      expect(find.text('Wie viel Hof Butter ist wirklich da?'), findsOneWidget);
+      expect(find.text('So viel steht schon in FoodStock.'), findsOneWidget);
+      await tap(t, find.text('Nachgezählt'));
+      expect(enabled(t, 'Korrigieren'), isFalse, reason: 'nichts geändert');
+      await tap(t, inDialog(find.byTooltip('Weniger')));
+      await tap(t, inDialog(find.byTooltip('Weniger')));
+      expect(find.text('Von 5 auf 3 Stück, also 2 weniger.'), findsOneWidget);
+      await t.enterText(inDialog(find.byType(TextField)), ' ab ');
+      await t.pump();
+      expect(enabled(t, 'Korrigieren'), isFalse, reason: 'Grund zu kurz für das Backend');
+      await t.enterText(inDialog(find.byType(TextField)), 'Schimmel');
+      await t.pump();
+      expect(backend.sent('POST', path), isEmpty);
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+
+      expect(body('POST', path), containsPair('quantity_delta', -2));
+      expect(body('POST', path), containsPair('reason', 'Schimmel'));
+      expect(find.text('Bestand korrigiert: von 5 auf 3 Stück.'), findsOneWidget);
+      expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
+      // Das Backend trägt keine Packung aus. Das muss sichtbar sein.
+      expect(find.textContaining('Unter „Bestand“ stehen noch 5 Stück.'), findsOneWidget);
+      await tap(t, find.byType(BackButton));
+      expect(find.text('3 Stück'), findsOneWidget, reason: 'Liste neu geladen');
+    });
+
+    testWidgets('rechnet mit dem Bestand vom Server, nicht mit der alten Liste', (t) async {
+      await openProduct(t, 'Hof Butter');
+      backend.stockUp(1, 4, null);
+      await tap(t, find.text('Korrigieren'));
+      await tap(t, inDialog(find.byTooltip('Mehr')));
+      expect(find.text('Von 9 auf 10 Stück, also 1 mehr, ohne MHD.'), findsOneWidget);
+      await tap(t, find.text('Nachgezählt'));
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+      expect(body('POST', path)['quantity_delta'], 1);
+      expect(find.text('Aktuell 10 Stück im Bestand'), findsOneWidget);
+      expect(find.textContaining('Unter „Bestand“ stehen noch'), findsNothing);
+    });
+
+    testWidgets('meldet, wenn während der Eingabe jemand anderes bucht', (t) async {
+      await openProduct(t, 'Hof Butter');
+      await tap(t, find.text('Korrigieren'));
+      await tap(t, inDialog(find.byTooltip('Mehr')));
+      await tap(t, find.text('Nachgezählt'));
+      backend.inventory.first['quantity'] = 1;
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+      expect(find.textContaining('Inzwischen wurde noch etwas gebucht, jetzt sind es 5 Stück.'), findsOneWidget);
+    });
+
+    testWidgets('nach verlorener Antwort wird dieselbe Korrektur wiederholt, gebucht wird einmal', (t) async {
+      await openProduct(t, 'Hof Butter');
+      await tap(t, find.text('Korrigieren'));
+      await tap(t, inDialog(find.byTooltip('Weniger')));
+      await tap(t, find.text('Weggeworfen'));
+      backend.loseAnswerFor = path;
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+      expect(find.textContaining('bucht sie nicht doppelt'), findsOneWidget);
+      expect(inDialog(find.byTooltip('Weniger')), findsNothing, reason: 'die Menge steht jetzt fest');
+      expect(t.widget<TextField>(inDialog(find.byType(TextField))).readOnly, isTrue);
+      await tap(t, find.text('Erneut versuchen'));
+
+      final sent = backend.sent('POST', path);
+      expect(sent, hasLength(2));
+      expect(sent[1].body, sent[0].body);
+      expect(backend.inventory.where((i) => i['status'] == 'missing'), hasLength(1));
+      expect(find.text('Aktuell 4 Stück im Bestand'), findsOneWidget);
+
+      // Die nächste Korrektur ist eine neue Buchung.
+      await tap(t, find.text('Korrigieren'));
+      await tap(t, inDialog(find.byTooltip('Weniger')));
+      await tap(t, find.text('Weggeworfen'));
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+      expect(body('POST', path)['client_operation_id'], isNot(jsonDecode(sent[0].body)['client_operation_id']));
+      expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
+    });
+
+    testWidgets('Abbruch nach verlorener Antwort zeigt den wirklichen Bestand', (t) async {
+      await openProduct(t, 'Hof Butter');
+      await tap(t, find.text('Korrigieren'));
+      await tap(t, inDialog(find.byTooltip('Weniger')));
+      await tap(t, find.text('Weggeworfen'));
+      backend.loseAnswerFor = path;
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+      await tap(t, find.text('Abbrechen'));
+      expect(find.text('Aktuell 4 Stück im Bestand'), findsOneWidget);
+    });
+
+    testWidgets('ohne Verbindung geht es gar nicht erst los', (t) async {
+      await openProduct(t, 'Hof Butter');
+      backend.offline = true;
+      await tap(t, find.text('Korrigieren'));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+    });
+
+    testWidgets('verlorene Adminrechte: klare Meldung, danach ist der Knopf weg', (t) async {
+      await openProduct(t, 'Hof Butter');
+      await tap(t, find.text('Korrigieren'));
+      await tap(t, inDialog(find.byTooltip('Weniger')));
+      await tap(t, find.text('Weggeworfen'));
+      backend.admin = false;
+      await tap(t, find.widgetWithText(FilledButton, 'Korrigieren'));
+      expect(find.text('Das dürfen nur Administratoren.'), findsOneWidget);
+      await tap(t, find.text('Abbrechen'));
+      expect(find.text('Korrigieren'), findsNothing);
+      expect(find.byTooltip('Produkt entfernen'), findsNothing);
+      expect(find.text('Aktuell 5 Stück im Bestand'), findsOneWidget);
+    });
+  });
+
+  testWidgets('Produkt entfernen und zurückholen', (t) async {
+    backend
+      ..addProduct(code, 'Butter', brand: 'Hof')
+      ..addProduct('96385074', 'Reis')
+      ..stockUp(1, 5, '2031-05-01');
+    await openProduct(t, 'Hof Butter');
+    await tap(t, find.byTooltip('Produkt entfernen'));
+    expect(find.text('„Hof Butter“ entfernen?'), findsOneWidget);
+    expect(find.textContaining('noch 5 Stück eingelagert'), findsOneWidget);
+    await tap(t, find.text('Abbrechen'));
+    expect(backend.sent('DELETE', '/products/1'), isEmpty);
+    await tap(t, find.byTooltip('Produkt entfernen'));
+    await tap(t, find.text('Entfernen'));
+    expect(backend.sent('DELETE', '/products/1'), hasLength(1));
+    expect(find.text('Hof Butter'), findsNothing);
+    expect(find.text('Reis'), findsOneWidget);
+
+    await tap(t, find.byType(PopupMenuButton<void>));
+    await tap(t, find.text('Entfernte Produkte'));
+    expect(find.text('Hof Butter'), findsOneWidget);
+    expect(find.text('Reis'), findsNothing);
+    await tap(t, find.text('Zurückholen'));
+    expect(find.text('Hof Butter ist wieder da'), findsOneWidget);
+    expect(find.text('Keine entfernten Produkte.'), findsOneWidget);
+    // Nur diese beiden Felder, sonst gingen andere Angaben verloren.
+    expect(body('PATCH', '/products/1'), {'name': 'Butter', 'active': true});
+    await tap(t, find.byType(BackButton));
+    expect(find.text('Hof Butter'), findsOneWidget);
+  });
+
+  testWidgets('ohne Bestand kommt beim Entfernen kein Hinweis darauf', (t) async {
+    backend.addProduct(code, 'Tee');
+    await openProduct(t, 'Tee');
+    await tap(t, find.byTooltip('Produkt entfernen'));
+    expect(find.textContaining('eingelagert'), findsNothing);
+    expect(find.textContaining('Entfernte Produkte'), findsOneWidget);
+  });
+
+  group('Verlauf', () {
+    test('Zeiten: mit und ohne Zeitzone dieselbe Ortszeit', () {
+      final expected = DateTime.utc(2026, 7, 1, 22, 30).toLocal();
+      for (final text in ['2026-07-01T22:30:00', '2026-07-01T22:30:00+00:00', '2026-07-02T00:30:00+02:00']) {
+        expect(localTime(text), expected);
+        expect(localTime(text).isUtc, isFalse);
+      }
+    });
+
+    testWidgets('neueste zuerst, deutsch, mit Marke, durchsuchbar', (t) async {
+      String utc(DateTime local) => local.toUtc().toIso8601String().replaceFirst('Z', '');
+      final now = DateTime.now();
+      backend
+        ..addProduct(code, 'Butter', brand: 'Hof')
+        ..addProduct('96385074', 'Reis')
+        ..log(1, 'added', 3, 'eingelagert', at: utc(DateTime(2026, 7, 1, 9, 5)))
+        ..log(2, 'consumed', -1, 'geöffnet', at: utc(DateTime(now.year, now.month, now.day, 0, 1)), user: 'kind')
+        ..log(1, 'consumed', -2, 'verbraucht', at: utc(DateTime(now.year, now.month, now.day, 0, 2)))
+        ..log(1, 'corrected', -4, 'Schimmel', at: utc(DateTime(now.year, now.month, now.day, 0, 2)))
+        ..log(1, 'umgelagert', 0, null, at: utc(DateTime(2026, 7, 1, 9, 4)));
+      await show(t, const HistoryPage());
+      double y(String text) => t.getTopLeft(find.text(text, skipOffstage: false)).dy;
+      final order = [
+        'Heute',
+        'Korrigiert von test, 00:02\nGrund: Schimmel',
+        'Verbraucht von test, 00:02',
+        'Verbraucht von kind, 00:01\nGrund: geöffnet',
+        '01.07.2026',
+        'Eingelagert von test, 09:05',
+        'umgelagert von test, 09:04',
+      ].map(y).toList();
+      expect(order, [...order]..sort());
+      expect(find.text('−4 Stück'), findsOneWidget);
+      expect(find.text('+3 Stück', skipOffstage: false), findsOneWidget);
+      expect(find.text('Hof Butter', skipOffstage: false), findsNWidgets(4));
+
+      await t.enterText(find.byType(TextField), 'reis');
+      await t.pumpAndSettle();
+      expect(find.text('Reis'), findsOneWidget);
+      expect(find.text('Hof Butter'), findsNothing);
+      await t.enterText(find.byType(TextField), 'HOF');
+      await t.pumpAndSettle();
+      expect(find.text('Hof Butter', skipOffstage: false), findsNWidgets(4));
+      await t.enterText(find.byType(TextField), 'xyz');
+      await t.pumpAndSettle();
+      expect(find.text('Kein Treffer.'), findsOneWidget);
+    });
+
+    testWidgets('sagt, wenn ältere Buchungen fehlen', (t) async {
+      backend.addProduct(code, 'Tee');
+      for (var i = 0; i < 501; i++) {
+        backend.log(1, 'added', 1, 'eingelagert');
+      }
+      await show(t, const HistoryPage());
+      await t.enterText(find.byType(TextField), 'xyz');
+      await t.pumpAndSettle();
+      expect(find.text('Hier stehen nur die letzten 500 Buchungen.'), findsOneWidget);
+    });
+
+    testWidgets('leer und ohne Rechte', (t) async {
+      await show(t, const HistoryPage());
+      expect(find.text('Noch keine Buchungen.'), findsOneWidget);
+      backend.admin = false;
+      await show(t, HistoryPage(key: UniqueKey()));
+      expect(find.text('Das dürfen nur Administratoren.'), findsOneWidget);
+    });
+  });
+
+  group('Benutzer', () {
+    const password = 'zwölf Zeichen!';
+    void addUser(String name, {String role = 'user', bool active = true}) => backend.users.add({
+          'id': backend.users.length + 1, 'username': name, 'role': role, 'active': active, //
+          'created_at': '2026-01-01T00:00:00',
+        });
+
+    testWidgets('anlegen: prüft wie das Backend, Passwort bleibt verdeckt', (t) async {
+      addUser('kind');
+      await show(t, const UsersPage());
+      await tap(t, find.text('Neuer Benutzer'));
+      final name = find.widgetWithText(TextFormField, 'Benutzername');
+      final secret = find.widgetWithText(TextFormField, 'Passwort');
+      EditableText field() => t.widget(find.descendant(of: secret, matching: find.byType(EditableText)));
+      expect(field().controller.text, isEmpty);
+      expect(field().obscureText, isTrue);
+      expect((field().autocorrect, field().enableSuggestions), (false, false));
+
+      await t.enterText(name, 'Jürgen');
+      await t.enterText(secret, 'elf Zeichen');
+      await tap(t, find.text('Anlegen'));
+      expect(find.textContaining('ohne Umlaute'), findsOneWidget);
+      expect(find.text('Mindestens 12 Zeichen, bisher 11'), findsOneWidget);
+      expect(backend.sent('POST', '/users'), isEmpty);
+
+      await t.enterText(name, 'kind');
+      await t.enterText(secret, password);
+      await tap(t, find.text('Anlegen'));
+      expect(find.text('Benutzername existiert bereits'), findsOneWidget);
+      await t.enterText(name, 'oma');
+      await tap(t, find.text('Anlegen'));
+      expect(body('POST', '/users'), {'username': 'oma', 'password': password, 'role': 'user'});
+      expect(find.text('oma kann sich jetzt anmelden'), findsOneWidget);
+      expect(find.text('oma'), findsOneWidget, reason: 'Liste neu geladen');
+    });
+
+    testWidgets('Administrator anlegen', (t) async {
+      await show(t, const UsersPage());
+      await tap(t, find.text('Neuer Benutzer'));
+      await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), 'papa');
+      await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), password);
+      await tap(t, inDialog(find.byType(Switch)));
+      await tap(t, find.text('Anlegen'));
+      expect(body('POST', '/users')['role'], 'admin');
+    });
+
+    testWidgets('Rolle, Sperre und Passwort ändern', (t) async {
+      addUser('kind');
+      await show(t, const UsersPage());
+      Future<void> choose(String action) async {
+        await tap(t, find.text('kind'));
+        await tap(t, find.text(action));
+      }
+
+      await choose('Zum Administrator machen');
+      await tap(t, find.text('Abbrechen'));
+      expect(backend.sent('PATCH', '/users/2'), isEmpty);
+      await choose('Zum Administrator machen');
+      await tap(t, find.text('Rechte geben'));
+      expect(body('PATCH', '/users/2'), {'role': 'admin'});
+      expect(find.text('Administrator'), findsNWidgets(2));
+      await choose('Administratorrechte entziehen');
+      expect(body('PATCH', '/users/2'), {'role': 'user'});
+
+      await choose('Sperren');
+      await tap(t, find.widgetWithText(FilledButton, 'Sperren'));
+      expect(body('PATCH', '/users/2'), {'active': false});
+      expect(find.text('Benutzer, gesperrt'), findsOneWidget);
+      await choose('Entsperren');
+      expect(body('PATCH', '/users/2'), {'active': true});
+
+      await choose('Neues Passwort');
+      expect(find.widgetWithText(TextFormField, 'Benutzername'), findsNothing);
+      await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), password);
+      await tap(t, find.text('Speichern'));
+      expect(body('PATCH', '/users/2'), {'password': password});
+    });
+
+    testWidgets('sich selbst kann man nicht sperren oder herabstufen', (t) async {
+      addUser('papa', role: 'admin');
+      await show(t, const UsersPage());
+      await tap(t, find.text('test (du)'));
+      expect(find.textContaining('Das bist du.'), findsOneWidget);
+      expect(find.text('Neues Passwort'), findsOneWidget);
+      expect(find.text('Sperren'), findsNothing);
+      expect(find.text('Administratorrechte entziehen'), findsNothing);
+    });
+
+    testWidgets('Fehler beim Ändern wird gemeldet, die Liste bleibt', (t) async {
+      addUser('kind');
+      await show(t, const UsersPage());
+      await tap(t, find.text('kind'));
+      backend.failFor = '/users/2';
+      await tap(t, find.text('Zum Administrator machen'));
+      await tap(t, find.text('Rechte geben'));
+      expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+      expect(find.text('Benutzer'), findsNWidgets(2), reason: 'Überschrift und Rolle, nichts geändert');
+    });
+  });
+
+  group('Einstellungen', () {
+    testWidgets('Administrator: Benutzer, Rolle und Wege zur Verwaltung', (t) async {
+      await show(t, SettingsPage(active: true, onLogout: () {}));
+      expect(find.text('Angemeldet als test'), findsOneWidget);
+      expect(find.text('Administrator'), findsOneWidget);
+      expect(find.text('Hinzufügen', skipOffstage: false), findsOneWidget);
+      await tap(t, find.text('Änderungsverlauf'));
+      expect(find.byType(HistoryPage), findsOneWidget);
+      await tap(t, find.byType(BackButton));
+      await tap(t, find.text('Benutzer'));
+      expect(find.byType(UsersPage), findsOneWidget);
+    });
+
+    testWidgets('normaler Benutzer sieht nichts, was er nicht darf', (t) async {
+      backend
+        ..admin = false
+        ..addProduct(code, 'Tee');
+      await show(t, SettingsPage(active: true, onLogout: () {}));
+      expect(find.text('Angemeldet als test'), findsOneWidget);
+      expect(find.text('Benutzer'), findsOneWidget, reason: 'nur die Rolle');
+      expect(find.text('Änderungsverlauf'), findsNothing);
+      expect(find.text('Keller', skipOffstage: false), findsOneWidget);
+      expect(find.text('Hinzufügen', skipOffstage: false), findsNothing);
+      expect(find.byTooltip('Keller entfernen', skipOffstage: false), findsNothing);
+      await openProduct(t, 'Tee');
+      expect(find.text('Korrigieren'), findsNothing);
+      expect(find.byTooltip('Produkt entfernen'), findsNothing);
+      await tap(t, find.byType(BackButton));
+      expect(find.byType(PopupMenuButton<void>), findsNothing);
+    });
+
+    testWidgets('geänderte Rolle gilt, sobald die Seite wieder offen ist', (t) async {
+      Widget page(bool active) => SettingsPage(active: active, onLogout: () {});
+      await show(t, page(true));
+      backend.admin = false;
+      await t.pumpWidget(MaterialApp(home: page(false)));
+      await t.pumpWidget(MaterialApp(home: page(true)));
+      await t.pumpAndSettle();
+      expect(find.text('Änderungsverlauf'), findsNothing);
+    });
+  });
+
+  test('Anmelden lädt die Rolle, Abmelden vergisst sie', () async {
+    final auth = AuthService();
+    await auth.login('test', 'geheim');
+    expect(AuthService.isAdmin, isTrue);
+    await auth.logout();
+    expect(AuthService.user.value, isNull);
+    expect(AuthService.isAdmin, isFalse);
+    // Antwortet der Server darauf nicht, gilt die Anmeldung trotzdem.
+    backend.failFor = '/auth/me';
+    backend.meStatus = 500;
+    await auth.login('test', 'geheim');
+    expect(auth.hasToken, isTrue);
+    expect(AuthService.isAdmin, isFalse);
+  });
+}

@@ -48,6 +48,7 @@ class FoodStockApiClient {
   Future<dynamic> getJson(String path) => _json('GET', path);
   Future<dynamic> postJson(String path, Map<String, dynamic> body) => _json('POST', path, body: body);
   Future<dynamic> patchJson(String path, Map<String, dynamic> body) => _json('PATCH', path, body: body);
+  Future<dynamic> deleteJson(String path) => _json('DELETE', path);
 
   /// `POST /auth/token` erwartet Formulardaten statt JSON.
   Future<dynamic> login(String username, String password) async =>

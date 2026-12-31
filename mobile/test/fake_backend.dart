@@ -32,6 +32,14 @@ class FakeBackend {
   /// Ein Server vor 1.0.3 kennt `/products/{id}/external` nicht.
   bool oldServer = false;
   bool admin = true;
+
+  /// Benutzer 1 ist angemeldet, seine Rolle bestimmt [admin].
+  final users = <Map<String, dynamic>>[
+    {'id': 1, 'username': 'test', 'role': 'admin', 'active': true, 'created_at': '2026-01-01T00:00:00'},
+  ];
+
+  /// Zeilen aus `/transactions`, älteste zuerst.
+  final transactions = <Map<String, dynamic>>[];
   final _applied = <String>{};
 
   /// Server nicht erreichbar.
@@ -68,8 +76,21 @@ class FakeBackend {
         'quantity': quantity, 'expiration_date': date, 'storage_location_id': location, 'status': 'active',
       });
 
-  int _stock(int id) =>
-      inventory.where((i) => i['product_id'] == id).fold(0, (sum, i) => sum + (i['quantity'] as int));
+  /// [at] ist UTC ohne Zeitzone, so antwortet das Backend mit SQLite.
+  void log(int productId, String event, int delta, String? reason, {String at = '2026-01-01T12:00:00', String? user}) =>
+      transactions.add({
+        'Transaction': {
+          'id': transactions.length + 1, 'product_id': productId, 'inventory_id': null, 'user_id': 1, //
+          'event': event, 'quantity_delta': delta, 'reason': reason, 'client_operation_id': null, 'created_at': at,
+        },
+        'name': products.firstWhere((p) => p['id'] == productId)['name'],
+        'username': user ?? 'test',
+      });
+
+  /// Wie im Backend: Fehlmengen zählen gegen den Bestand, die Packungen bleiben.
+  int _stock(int id) => inventory
+      .where((i) => i['product_id'] == id)
+      .fold(0, (sum, i) => sum + (i['status'] == 'missing' ? -1 : 1) * (i['quantity'] as int));
 
   List<http.Request> sent(String method, String path) =>
       requests.where((r) => r.method == method && r.url.path == path).toList();
@@ -109,7 +130,7 @@ class FakeBackend {
     if (path == '/auth/token') return (200, {'access_token': 'token-1', 'token_type': 'bearer'});
     if (path == '/auth/me') {
       return meStatus == 200
-          ? (200, {'id': 1, 'username': 'test', 'role': 'admin', 'active': true, 'created_at': '2026-01-01T00:00:00'})
+          ? (200, {...users.first, 'role': admin ? 'admin' : 'user'})
           : (meStatus, {'detail': 'Fehler'});
     }
     if (answers[path] case final fixed?) return fixed;
@@ -140,8 +161,13 @@ class FakeBackend {
         if (name != null) 'suggestion': {'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null},
       });
     }
+    final managed = _manage(r, path, withStock);
+    if (managed != null) return managed;
     if (path == '/products') {
-      if (r.method == 'GET') return (200, products.map(withStock).toList());
+      if (r.method == 'GET') {
+        final all = r.url.queryParameters['include_inactive'] == 'true';
+        return (200, products.where((p) => all || p['active'] == true).map(withStock).toList());
+      }
       final b = body();
       if (products.any((p) => p['barcode'] == b['barcode'])) return (409, {'detail': 'Barcode existiert bereits'});
       return (201, withStock(addProduct(b['barcode'] as String, b['name'] as String,
@@ -149,7 +175,8 @@ class FakeBackend {
     }
     if (path == '/inventory') {
       if (r.method == 'GET') {
-        final active = inventory.where((i) => (i['quantity'] as int) > 0).toList()..sort(_byDate);
+        final active = inventory.where((i) => i['status'] == 'active' && (i['quantity'] as int) > 0).toList()
+          ..sort(_byDate);
         return (200, active);
       }
       final b = body();
@@ -170,6 +197,7 @@ class FakeBackend {
     if (edit != null && r.method == 'PATCH') {
       if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
       final p = products.firstWhere((p) => p['id'] == int.parse(edit[1]!)), b = body();
+      if (b['name'] == null) return _invalid('name', 'Field required');
       if (products.any((o) => o != p && b['barcode'] != null && o['barcode'] == b['barcode'])) {
         return (409, {'detail': 'Barcode existiert bereits'});
       }
@@ -180,7 +208,8 @@ class FakeBackend {
       final id = int.parse(consume[1]!), b = body();
       if (!_applied.add(b['client_operation_id'] as String)) return (200, {'status': 'already_applied', 'stock': 0});
       var open = b['quantity'] as int;
-      for (final i in inventory.where((i) => i['product_id'] == id).toList()..sort(_byDate)) {
+      final batches = inventory.where((i) => i['product_id'] == id && i['status'] == 'active').toList();
+      for (final i in batches..sort(_byDate)) {
         final take = open < (i['quantity'] as int) ? open : i['quantity'] as int;
         i['quantity'] = (i['quantity'] as int) - take;
         open -= take;
@@ -188,6 +217,62 @@ class FakeBackend {
       return (200, {'status': 'consumed', 'stock': _stock(id)});
     }
     return (404, {'detail': 'Not Found'});
+  }
+
+  static (int, Object) _invalid(String field, String message) => (422, {
+        'detail': [
+          {'type': 'value_error', 'loc': ['body', field], 'msg': message},
+        ],
+      });
+
+  /// Verwaltung: Benutzer, Verlauf, Korrektur, Entfernen. null, wenn [path] nicht dazugehört.
+  (int, Object)? _manage(http.Request r, String path, Map<String, dynamic> Function(Map<String, dynamic>) withStock) {
+    final match = RegExp(r'^/(users|transactions|products)(?:/(\d+)(/correct)?)?$').firstMatch(path);
+    if (match == null) return null;
+    final area = match[1]!, id = int.tryParse(match[2] ?? ''), correct = match[3] != null;
+    if (area == 'products' && !correct && (id == null || r.method == 'PATCH')) return null;
+    final product = area == 'products' ? products.where((p) => p['id'] == id).firstOrNull : null;
+    if (area == 'products' && product == null) return (404, {'detail': 'Produkt nicht gefunden'});
+    if (area == 'products' && r.method == 'GET') return (200, withStock(product!));
+    if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
+
+    if (r.method == 'DELETE') {
+      product!['active'] = false;
+      return (200, {'status': 'deactivated', 'id': id!});
+    }
+    if (area == 'transactions') {
+      final limit = int.parse(r.url.queryParameters['limit'] ?? '100');
+      if (limit > 500) return _invalid('limit', 'Input should be less than or equal to 500');
+      return (200, transactions.reversed.take(limit).toList());
+    }
+    if (area == 'users' && r.method == 'GET') return (200, users);
+
+    final b = jsonDecode(r.body) as Map<String, dynamic>;
+    if (correct) {
+      final delta = b['quantity_delta'] as int;
+      if (delta.abs() > 1000) return _invalid('quantity_delta', 'Input should be less than or equal to 1000');
+      if ((b['reason'] as String).length < 3) return _invalid('reason', 'String should have at least 3 characters');
+      if (delta == 0) return (422, {'detail': 'Korrektur darf nicht 0 sein'});
+      if (!_applied.add(b['client_operation_id'] as String)) {
+        return (200, {'status': 'already_applied', 'stock': _stock(id!)});
+      }
+      stockUp(id!, delta.abs(), null);
+      if (delta < 0) inventory.last['status'] = 'missing';
+      log(id, 'corrected', delta, b['reason'] as String);
+      return (200, {'status': 'corrected', 'stock': _stock(id)});
+    }
+    if (b.containsKey('password') && (b['password'] as String).length < 12) {
+      return _invalid('password', 'String should have at least 12 characters');
+    }
+    if (r.method == 'POST') {
+      if (users.any((u) => u['username'] == b['username'])) return (409, {'detail': 'Benutzername existiert bereits'});
+      users.add({'id': users.length + 1, 'username': b['username'], 'role': b['role'], 'active': true, //
+        'created_at': '2026-01-01T00:00:00'});
+      return (201, users.last);
+    }
+    final user = users.firstWhere((u) => u['id'] == id);
+    if (id == 1 && b['active'] == false) return (422, {'detail': 'Der eigene Benutzer kann nicht deaktiviert werden'});
+    return (200, user..addAll({...b}..remove('password')));
   }
 
   static int _byDate(Map<String, dynamic> a, Map<String, dynamic> b) =>
