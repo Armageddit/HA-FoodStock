@@ -165,6 +165,9 @@ final _moreBehind = RegExp('[/&+|\\-–]\\s*(?:\$|\\d)|(?<!\\d)20\\d{2}(?!\\d)|(
 // „… EXP: 19.08.26“: Vielleicht folgen zwei.
 final _cutDate = RegExp('\\d{1,2}[./\\-]\\s*(?:\\d{1,2}[./\\-]\\s*)?$cutMark');
 final _cutPair = RegExp('$cutMark\\s*(?:[A-ZÄÖÜ.]*\\s*[/&+]|EXP)');
+// Ein Stück Datum hinter „MHD“ und eine Zeile darunter ganz ohne Buchstaben
+final _pieceBehind = RegExp('\\d\\s?[./\\-]|$cutMark');
+final _pieceBelow = RegExp('^(?=.*[\\d$cutMark])[^A-ZÄÖÜ]*\$');
 // „Verpackt am“ oder „PROD/EXP“, ohne dass gleich ein Datum folgt
 final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)\\s*:)[\\s.:]*'
     '(?:\$|$cutMark|[/&+\\-–]\\s*[^\\s\\d#])');
@@ -197,7 +200,7 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
   final columns = <_Candidate>[]; // Daten, deren Spalte noch nicht feststeht
   var unsure = false; // Am MHD steht etwas, das nicht sicher zu lesen ist.
   _Candidate? below; // zuletzt gelesenes Datum unter einem Schlüsselwort
-  var waiting = false, missed = false; // Hinter „MHD“ steht etwas, aber kein lesbares Datum.
+  var waiting = false, missed = false; // Hinter oder unter „MHD“ steht nur ein Stück Datum.
   var madeAlone = lines.any(_madeAlone.hasMatch); // „Verpackt am“ ohne Datum in der Zeile
   var count = 0; // ganz gelesene Daten, auch Herstelldaten
   var dateAtEnd = false; // Die Zeile davor endet mit einem ganzen Datum.
@@ -303,7 +306,8 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
     }
 
     waiting = found.isEmpty && (waiting || last != null);
-    missed |= waiting && RegExp('[\\d$cutMark]').hasMatch(line.substring(last?.at ?? 0));
+    missed |= waiting &&
+        (last != null ? _pieceBehind.hasMatch(line.substring(last.at)) : _pieceBelow.hasMatch(line));
 
     if (used > 0) open.removeRange(0, math.min(used, open.length));
     if (open.isEmpty) {

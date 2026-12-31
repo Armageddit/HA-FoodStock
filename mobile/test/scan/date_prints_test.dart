@@ -274,7 +274,7 @@ void main() {
   group('altes Datum: Könnte es das Herstelldatum sein?', () {
     for (final (maybeMade, texts) in const [
       (MaybeMade.likely, [
-        '12.10.26', '… 12.10.26\n… …', '12.10.26 …', '12.10.26\n… erpackt', '12.10.26\nL6231 04:17',
+        '12.10.26', '12.10.26\nMindestens haltbar bis\nNetto 400 g', '… 12.10.26\n… …', '12.10.26 …', '12.10.26\n… erpackt', '12.10.26\nL6231 04:17',
         // Zutaten, Nährwerte und Adresse passen selten ganz ins Bild.
         '… Zucker 28,5 %, Palmöl, Salz 1,2 …\n12.10.26\n… Brennwert 1840 kJ, 440 …',
         '… Musterstraße 12, 12345 Must…\n… 12.10.26\n… 400 g, Abtropf…',
@@ -311,6 +311,8 @@ void main() {
     'Backdatum:\n31.12.26': '-',
     '12.10.26\nMHD …': '-',
     '… 12.10.26 MHD: …': '-',
+    '12.10.26\nMHD 04.01. …': '-',
+    '12.10.26\nMHD\n… …': '-',
     'PROD/EXP: 19.08.26 …': '-',
     'PROD/EXP: 19.08.26': '-',
     'PROD/EXP: 19.08.26 /\n19. 08.\n27': '-',

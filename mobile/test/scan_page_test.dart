@@ -136,7 +136,7 @@ void main() {
     await run(t, 10);
     expect(find.text('Ruhig halten'), findsOneWidget);
     ocr.nextText = '… Zucker 28,5 % …';
-    await run(t, 1);
+    await run(t, 3);
     expect(find.text('Ruhig halten'), findsOneWidget, reason: 'Der Hinweis flackert nicht.');
     expect(find.text('Datum weiter in die Mitte halten'), findsNothing);
     expect(find.text('Erkanntes Datum'), findsNothing);
