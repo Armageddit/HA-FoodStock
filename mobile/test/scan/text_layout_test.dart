@@ -173,4 +173,48 @@ void main() {
       });
     }
   }
+
+  // Das Herstelldatum darf nicht zählen, solange das MHD noch nicht im Bild ist,
+  // auch nicht bei heute hergestellter Ware.
+  for (final (print, expected) in [
+    ('Abgefüllt 12.10.26\nMHD 12.10.27', DateTime(2027, 10, 12)),
+    ('Verpackt am 31.12.26\nMHD 04.01.27', DateTime(2027, 1, 4)),
+    ('PROD 12/2026\nEXP 12/2027', DateTime(2027, 12, 31)),
+    ('PROD/EXP: 19.08.26 / 19.08.27', DateTime(2027, 8, 19)),
+    ('Haltbar bis\n12.10.26\ntrocken lagern', DateTime(2026, 10, 12)),
+  ]) {
+    for (final (name, dx, dy) in [('von links', 3.0, 0.0), ('von rechts', -3.0, 0.0), ('von oben', 0.0, 3.0), ('von unten', 0.0, -3.0)]) {
+      test('Schwenk $name über ${print.replaceAll('\n', ' / ')}', () {
+        const w = 14.0, h = 24.0;
+        final rows = print.split('\n');
+        final width = rows.map((row) => row.length).reduce(math.max) * w;
+        final vote = DateVote();
+        DateReading? result;
+        var time = now;
+        for (var step = -200; step <= 200 && result == null; step++) {
+          final left = (image.width - width) / 2 + step * dx, top = (image.height - rows.length * h * 1.5) / 2 + step * dy;
+          final lines = <List<Word>>[];
+          for (final (r, row) in rows.indexed) {
+            final y = top + r * h * 1.5;
+            if (y + h / 2 < 0 || y + h / 2 > image.height) continue;
+            final words = <Word>[];
+            for (final m in RegExp(r'\S+').allMatches(row)) {
+              final seen = [
+                for (var i = m.start; i < m.end; i++)
+                  if (left + i * w + w / 2 > 0 && left + i * w + w / 2 < image.width) i,
+              ];
+              if (seen.isEmpty) continue;
+              words.add(word(row.substring(seen.first, seen.last + 1), math.max(0, left + seen.first * w),
+                  math.min(image.width, left + seen.last * w + w),
+                  top: math.max(0, y), bottom: math.min(image.height, y + h)));
+            }
+            if (words.isNotEmpty) lines.add(words);
+          }
+          time = time.add(const Duration(milliseconds: 45));
+          withClock(Clock.fixed(time), () => result = vote.add(parseBestBefore(joinWords(lines, image), now: now)));
+        }
+        expect(result?.date, expected);
+      });
+    }
+  }
 }

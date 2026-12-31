@@ -36,16 +36,20 @@ class ApiConfig {
     final ip = InternetAddress.tryParse(uri.host);
     if (ip != null) {
       final [a, b, ...] = ip.rawAddress;
-      if (ip.type == InternetAddressType.IPv6) return !ip.isLoopback && a != 0xfd;
+      if (ip.type == InternetAddressType.IPv6) return !(ip.isLoopback || a == 0xfd || a == 0xfe && b >> 6 == 2);
       return !(a == 10 ||
           a == 127 ||
+          a == 169 && b == 254 ||
           a == 172 && b >= 16 && b < 32 ||
           a == 192 && b == 168 ||
           a == 100 && b >= 64 && b < 128);
     }
-    // Einfache Rechnernamen und die üblichen Endungen gibt es nur im Heimnetz.
+    // Einfache Rechnernamen und die üblichen Endungen gibt es nur im Heimnetz,
+    // „ts.net“ nur in Tailscale. „3232235786“ und „0x5db8d822“ sind IP-Adressen.
     final host = uri.host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
-    return !RegExp(r'^(?!\d+$)[^.]+$|\.(?:local|home|lan)$|(?:^|\.)fritz\.box$').hasMatch(host);
+    return !RegExp(r'^(?!\d+$|0x)[^.]+$|\.(?:local|localdomain|home|home\.arpa|lan|internal|ts\.net)$|'
+            r'(?:^|\.)(?:fritz\.box|speedport\.ip)$')
+        .hasMatch(host);
   }
 
   /// Fehlermeldung für ein Eingabefeld, oder null wenn die Adresse brauchbar ist.

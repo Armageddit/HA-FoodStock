@@ -197,6 +197,14 @@ void main() {
     }
   });
 
+  test('auch sinnloser Text ist schnell gelesen', () {
+    for (final word in ['DATUM', 'KEITSDATUM', 'HEIDSDATUM', 'ENDEENDE', 'BISENDATE', 'ABLAUFDATUM', 'HALTBAR', '. ', '/ ', '1 ', '… ']) {
+      final watch = Stopwatch()..start();
+      parseBestBefore('MHD ${word * 40}! 08 2027', now: now);
+      expect(watch.elapsedMilliseconds, lessThan(1000), reason: word);
+    }
+  });
+
   test('DateVote verlangt übereinstimmende Lesungen', () {
     final vote = DateVote();
     final good = DateReading(DateTime(2027, 5, 12), confidence: 2);

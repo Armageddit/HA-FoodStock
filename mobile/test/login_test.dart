@@ -402,6 +402,8 @@ void main() {
       '10.0.0.5:8002', '172.16.0.1', '172.31.255.255', '192.168.1.10:8000', 'http://192.168.1.10', '100.64.0.1', //
       '100.127.1.1', '127.0.0.1', 'localhost:8002', 'homeassistant', 'http://[fd12:3456::1]:8002', '[::1]', //
       'homeassistant.local:8002', 'server.lan', 'ha.home', 'nas.fritz.box', 'fritz.box', 'HA.Local', 'ha.local.', //
+      '169.254.10.20', '[fe80::1]:8002', '[febf::1]', 'homeassistant.home.arpa', 'nas.internal', 'server.localdomain', //
+      'speedport.ip', 'ha.speedport.ip', 'server.tail1234.ts.net:8002', '0xyz.local', //
       'https://foodstock.example.com', 'https://8.8.8.8', '',
     ]) {
       expect(ApiConfig.isUnprotected(url), isFalse, reason: url);
@@ -409,7 +411,10 @@ void main() {
     for (final url in [
       'foodstock.example.com', 'http://foodstock.example.com:8002', '8.8.8.8:8002', '172.15.0.1', '172.32.0.1', //
       '192.169.1.1', '100.63.0.1', '100.128.0.1', '11.0.0.1', 'http://[2001:db8::1]:8002', '10.0.0.5.example.com', //
-      'local.example.com', 'meinlan.de', '3232235786',
+      'local.example.com', 'meinlan.de', '169.253.1.1', '[fec0::1]', 'meints.net', 'ts.net.example.com', //
+      'internal.example.com', 'xspeedport.ip', 'home.arpa.de', //
+      // Andere Schreibweisen einer IP-Adresse, zum Teil sogar einer privaten
+      '3232235786', '0x5db8d822', '0X5DB8D822', '0x5d.0xb8.0xd8.0x22', '93.12114978', '010.0.0.1', '192.168.266',
     ]) {
       expect(ApiConfig.isUnprotected(url), isTrue, reason: url);
     }
