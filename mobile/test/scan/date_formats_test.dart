@@ -95,6 +95,35 @@ void main() {
     });
   });
 
+  test('Herstelldatum und MHD nebeneinander', () {
+    const signs = [' / ', '/', ' - ', ' & '];
+    const keywords = ['PROD/EXP: ', 'MHD: ', 'Verpackt am / Haltbar bis\n', 'MHD / Packdatum:\n'];
+    final wrong = <String>[];
+    for (final made in [now, DateTime(2026, 12, 30), DateTime(2026, 8, 19), DateTime(2025, 10, 3)]) {
+      for (final name in ['TT.MM.JJJJ', 'TT.MM.JJ', 'TT/MM/JJJJ', 'TT/MM/JJ', 'T.M.JJJJ', 'MM/JJJJ', 'MM.JJJJ']) {
+        final format = (withDay[name] ?? withoutDay[name])!;
+        for (final day in days.where((d) => d.isAfter(DateTime(2027)) && d.isBefore(DateTime(2036)))) {
+          final right = withDay.containsKey(name) ? day : DateTime(day.year, day.month + 1, 0);
+          final prod = format(made), best = format(day);
+          for (final keyword in keywords) {
+            for (final sign in signs) {
+              for (final text in ['$keyword$prod$sign$best', '$keyword$best$sign$prod']) {
+                final found = parseBestBefore(text, now: now)?.date;
+                if (found != right) wrong.add('"${text.replaceAll('\n', ' | ')}" ergibt ${found == null ? 'nichts' : iso(found)}');
+              }
+            }
+            // Fehlt ein Teil des MHD, zählt das Herstelldatum trotzdem nicht.
+            for (var i = 0; i < best.length; i++) {
+              final found = parseBestBefore('$keyword$prod / ${best.substring(0, i)}?${best.substring(i + 1)}', now: now);
+              if (found != null && !found.date.isAfter(now)) wrong.add('"$keyword$prod / $best" mit Lesefehler: ${iso(found.date)}');
+            }
+          }
+        }
+      }
+    }
+    expectNoneWrong(wrong);
+  });
+
   test('Lesefehler: abgetrennte und verwechselte Zeichen, Zeilenumbruch im Datum', () {
     // Nicht dabei ist, was sich nicht erkennen lässt: eine ganz übersehene
     // Ziffer oder ein fehlender Punkt in „1.1.2027“.
