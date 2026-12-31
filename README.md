@@ -378,11 +378,9 @@ The mobile application must not duplicate server-side business rules in a way th
 
 The following features are planned for future development:
 
--   Complete FoodStock-Mobile Android application
--   Robust offline synchronization
 -   Optional storage of best-before-date photos
--   Home Assistant dashboard integration
--   Home Assistant notifications
+-   Home Assistant dashboard with the FoodStock sensors
+-   English user interface
 -   Meal planning
 -   Optional integration with external AI services
 -   Additional reporting and inventory insights

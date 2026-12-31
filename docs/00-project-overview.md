@@ -40,7 +40,7 @@ It provides:
 
 ### FoodStock-Mobile
 
-FoodStock-Mobile is the planned Android client.
+FoodStock-Mobile is the Android client.
 
 The mobile client is responsible for:
 

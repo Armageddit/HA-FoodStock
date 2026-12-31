@@ -125,6 +125,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// oben bei der Anzahl wartender Buchungen.
   String? _done, _queued;
   (PendingBooking, String)? _late; // die Buchung zu [_queued] und ihre Bestätigung
+
+  /// „Geöffnet“ ist erst zur Hälfte gebucht: die Buchung, ihre Bestätigung und
+  /// die Meldung dazu in [_error].
+  (PendingBooking, String, String)? _half;
   bool _busy = false;
   bool _shooting = false;
   bool _showDateHint = false;
@@ -195,6 +199,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   void _lateSent() {
+    if (_half case (final booking, final done, final message)? when !_outbox.waiting.contains(booking)) {
+      setState(() {
+        _half = null;
+        if (_error == message) _error = null;
+        if (booking.sent) _done = '${_confirmed(booking, done)}. Inzwischen gesendet.';
+      });
+    }
     final (booking, done) = _late ?? (null, '');
     if (booking == null || (_outbox.waiting.contains(booking) && !booking.rejected)) return;
     setState(() {
@@ -264,7 +275,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _packageId = null;
       _asOf = null;
       _error = null;
-      _done = _queued = _late = null;
+      _done = _queued = _late = _half = null;
       _busy = false;
       _shooting = false;
       // Der Lagerort bleibt stehen: beim Auspacken landet oft vieles am selben Ort.
@@ -638,8 +649,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           _done = _confirmed(booking, done);
         } else if (booking.taken && booking.error != null) {
           // Nur bei „Geöffnet“: Die Entnahme ist gebucht und lässt sich nicht zurücknehmen.
-          _error = '1 × ${booking.title} ist entnommen, aber noch nicht mit neuem MHD zurückgebucht: '
+          final message = '1 × ${booking.title} ist entnommen, aber noch nicht mit neuem MHD zurückgebucht: '
               '${booking.error} Du findest es bei den wartenden Buchungen.';
+          _error = message;
+          _half = (booking, done, message);
         } else {
           _late = (booking, done);
           final already = booking.alreadyTaken ?? 0;

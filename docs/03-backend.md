@@ -319,7 +319,7 @@ FoodStock-Home
             → do not execute twice
 ```
 
-This is particularly important for the planned offline-first mobile application, where requests may be retried after network interruptions.
+This is particularly important for the mobile application, which retries requests after network interruptions.
 
 ## Shopping List
 

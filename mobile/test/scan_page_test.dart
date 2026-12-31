@@ -948,6 +948,29 @@ void main() {
       expect(active.fold<int>(0, (s, i) => s + (i['quantity'] as int)), 3);
       expect(active.last['expiration_date'], until.toIso8601String().substring(0, 10));
       expect(active.last['storage_location_id'], 2);
+
+      // Auf der Scan-Seite steht danach nicht mehr, dass etwas fehlt.
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht'), findsNothing);
+      expect(find.textContaining('Inzwischen gesendet.'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('Geöffnet: nach einem Serverfehler verschwindet die Meldung, sobald alles gebucht ist', (t) async {
+      await scanOut(t);
+      await tap(t, 'Geöffnet');
+      backend.answers['/inventory'] = (500, {'detail': 'Interner Fehler'});
+      await tap(t, 'OK');
+      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht'), findsOneWidget);
+      await Outbox().flush();
+      await run(t, 5);
+      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht'), findsOneWidget, reason: 'es fehlt noch');
+      backend.answers.clear();
+      await Outbox().flush();
+      await run(t, 5);
+      expect(find.textContaining('noch nicht mit neuem MHD zurückgebucht'), findsNothing);
+      expect(find.textContaining('Inzwischen gesendet.'), findsOneWidget);
       await close(t);
     });
 
