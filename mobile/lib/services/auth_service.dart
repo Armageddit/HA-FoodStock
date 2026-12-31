@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../models/user.dart';
@@ -19,6 +20,10 @@ class AuthService {
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
 
+  /// Wer angemeldet ist, null solange unbekannt.
+  static final user = ValueNotifier<User?>(null);
+  static bool get isAdmin => user.value?.role == 'admin';
+
   final FoodStockApiClient _api = FoodStockApiClient();
 
   bool get hasToken => _api.hasToken;
@@ -30,12 +35,14 @@ class AuthService {
 
   Future<void> logout() async {
     _api.clearAccessToken();
+    user.value = null;
     await _secure.delete(key: _tokenKey);
   }
 
   /// Meldet an und speichert den Token. Wirft [FoodStockApiException].
   Future<void> login(String username, String password) async {
     _api.clearAccessToken();
+    user.value = null;
     final data = await _api.login(username, password);
     final token = data is Map ? data['access_token'] : null;
     if (token is! String || token.isEmpty) {
@@ -43,6 +50,27 @@ class AuthService {
     }
     await _secure.write(key: _tokenKey, value: token);
     _api.setAccessToken(token);
+    try {
+      await loadUser();
+    } on FoodStockApiException catch (_) {
+      // Die Anmeldung gilt trotzdem. „Optionen“ lädt den Benutzer später nach.
+    }
+  }
+
+  /// Fragt den Server, wer angemeldet ist und mit welcher Rolle.
+  Future<void> loadUser() async =>
+      user.value = User.fromJson(await _api.getJson('/auth/me') as Map<String, dynamic>);
+
+  /// Für alles, was nur Administratoren dürfen. Lehnt der Server es ab, stimmt
+  /// die gemerkte Rolle nicht mehr und wird neu geladen.
+  Future<T> asAdmin<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on FoodStockApiException catch (e) {
+      if (e.statusCode != 403) rethrow;
+      loadUser().ignore();
+      throw const FoodStockApiException(403, 'Das dürfen nur Administratoren.');
+    }
   }
 
   /// Prüft den gespeicherten Token. Er wird nur verworfen, wenn der Server ihn
@@ -51,7 +79,8 @@ class AuthService {
     if (!hasToken) return const SessionCheck(SessionState.none);
     try {
       final data = await _api.getJson('/auth/me') as Map<String, dynamic>;
-      return SessionCheck(SessionState.valid, user: User.fromJson(data));
+      user.value = User.fromJson(data);
+      return SessionCheck(SessionState.valid, user: user.value);
     } on FoodStockApiException catch (e) {
       if (e.isUnauthorized) {
         await logout();

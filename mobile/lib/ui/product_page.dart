@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/brand.dart';
 import '../models/product.dart';
 import '../models/storage_location.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/inventory_service.dart';
 import '../services/product_service.dart';
 import '../services/storage_location_service.dart';
+import 'widgets/admin_only.dart';
+import 'widgets/correct_stock_dialog.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 
-/// Produkt bearbeiten. Schließt sich nach dem Speichern mit `true`.
+/// Produkt bearbeiten. Schließt sich nach dem Speichern und nach dem Entfernen.
 class ProductPage extends StatefulWidget {
   final Product product;
   const ProductPage({super.key, required this.product});
@@ -27,9 +31,15 @@ class _ProductPageState extends State<ProductPage> {
   late int _minimum = widget.product.minimumStock;
   late int? _ideal = widget.product.idealStock;
 
+  late int _stock = widget.product.stock;
+
+  /// Summe der Packungen unter „Bestand“. Sie ist größer als [_stock], wenn nach
+  /// unten korrigiert wurde: Das Backend trägt dabei keine Packung aus.
+  int? _packages;
+
   List<StorageLocation>? _locations;
   String? _error, _info;
-  bool _saving = false, _searching = false;
+  bool _saving = false, _searching = false, _checking = false;
 
   TextEditingController _field(String? text) =>
       TextEditingController(text: text ?? '')..addListener(() => setState(() {}));
@@ -38,6 +48,7 @@ class _ProductPageState extends State<ProductPage> {
   void initState() {
     super.initState();
     _loadLocations();
+    _loadStock();
   }
 
   @override
@@ -57,6 +68,94 @@ class _ProductPageState extends State<ProductPage> {
     }
   }
 
+  /// Holt den Bestand neu. Die Produktliste kann schon älter sein.
+  /// Gibt die Fehlermeldung zurück, wenn das nicht klappt.
+  Future<String?> _loadStock() async {
+    try {
+      final product = await _products.getProduct(widget.product.id);
+      final packages = await InventoryService().getInventoryForProduct(widget.product.id);
+      if (mounted) {
+        setState(() {
+          _stock = product.stock;
+          _packages = packages.fold<int>(0, (sum, e) => sum + e.quantity);
+        });
+      }
+      return null;
+    } on FoodStockApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  /// Korrigieren und Entfernen brauchen den aktuellen Bestand. Ist er nicht zu
+  /// bekommen, erscheint der Fehler und es geht nicht weiter.
+  Future<bool> _readyToBook() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _checking = true;
+      _error = _info = null;
+    });
+    final error = await _loadStock();
+    if (!mounted) return false;
+    setState(() {
+      _checking = false;
+      _error = error;
+    });
+    return error == null;
+  }
+
+  Future<void> _correct() async {
+    if (!await _readyToBook() || !mounted) return;
+    final before = _stock;
+    final result = await showDialog<StockCorrection>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CorrectStockDialog(product: widget.product, stock: before),
+    );
+    if (!mounted) return;
+    if (result != null) {
+      final unit = widget.product.unit;
+      setState(() {
+        _stock = result.stock;
+        _info = result.stock == result.counted
+            ? 'Bestand korrigiert: von $before auf ${result.stock} $unit.'
+            : 'Bestand korrigiert. Inzwischen wurde noch etwas gebucht, jetzt sind es ${result.stock} $unit.';
+      });
+    }
+    // Auch nach einem Abbruch: Der letzte Versuch kann angekommen sein.
+    final error = await _loadStock();
+    if (mounted && error != null) setState(() => _error = 'Bestand nicht aktualisiert: $error');
+  }
+
+  Future<void> _remove() async {
+    if (!await _readyToBook() || !mounted) return;
+    final p = widget.product;
+    final left = [_stock, _packages ?? 0].reduce((a, b) => a > b ? a : b);
+    final sure = await confirm(
+      context,
+      '„${brandedName(p.name, p.manufacturer)}“ entfernen?',
+      [
+        if (left > 0)
+          'Achtung: Davon sind noch $left ${p.unit} eingelagert. '
+              'Sie bleiben unter „Bestand“ stehen, bis sie verbraucht sind.',
+        'Das Produkt verschwindet aus der Produktliste. Dort findest du es im Menü oben rechts unter '
+            '„Entfernte Produkte“ wieder und kannst es zurückholen.',
+      ].join('\n\n'),
+      'Entfernen',
+    );
+    if (!sure || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await _products.remove(p.id);
+      if (mounted) Navigator.pop(context);
+    } on FoodStockApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.message;
+      });
+    }
+  }
+
   bool get _changed {
     final p = widget.product;
     return _name.text.trim() != p.name ||
@@ -68,7 +167,7 @@ class _ProductPageState extends State<ProductPage> {
         _ideal != p.idealStock;
   }
 
-  bool get _busy => _saving || _searching;
+  bool get _busy => _saving || _searching || _checking;
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
@@ -88,7 +187,7 @@ class _ProductPageState extends State<ProductPage> {
         minimumStock: _minimum,
         idealStock: _ideal,
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context);
     } on FoodStockApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -171,7 +270,18 @@ class _ProductPageState extends State<ProductPage> {
         if (!didPop && !_saving) _confirmLeaving();
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Produkt bearbeiten')),
+        appBar: AppBar(
+          title: const Text('Produkt bearbeiten'),
+          actions: [
+            AdminOnly(
+              child: IconButton(
+                tooltip: 'Produkt entfernen',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: _busy ? null : _remove,
+              ),
+            ),
+          ],
+        ),
         body: Column(
           children: [
             Expanded(
@@ -182,7 +292,24 @@ class _ProductPageState extends State<ProductPage> {
                   children: [
                     if (_error != null) ...[MessageBox(_error!), gap],
                     if (_info != null) ...[MessageBox(_info!, ok: true), gap],
-                    Text('Aktuell ${widget.product.stock} ${widget.product.unit} im Bestand'),
+                    Row(
+                      children: [
+                        Expanded(child: Text('Aktuell $_stock ${widget.product.unit} im Bestand')),
+                        AdminOnly(
+                          child: TextButton.icon(
+                            onPressed: _busy ? null : _correct,
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Korrigieren'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_packages case final packages? when packages > 0 && packages > _stock)
+                      Text(
+                        'Unter „Bestand“ stehen noch $packages ${widget.product.unit}. '
+                        'FoodStock weiß nicht, welche Packungen davon fehlen.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     gap,
                     _text(_manufacturer, 'Marke', 255),
                     gap,

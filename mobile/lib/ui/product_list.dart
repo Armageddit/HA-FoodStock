@@ -5,6 +5,8 @@ import '../models/product.dart';
 import '../services/product_service.dart';
 import 'inventory_list.dart' show SearchField;
 import 'product_page.dart';
+import 'removed_products_page.dart';
+import 'widgets/admin_only.dart';
 import 'widgets/tab_loader.dart';
 
 /// Alle bekannten Produkte, auch solche ohne Bestand.
@@ -18,25 +20,44 @@ class ProductListPage extends StatefulWidget {
 class _ProductListPageState extends State<ProductListPage> {
   String _search = '';
 
+  /// Zählt hoch, wenn entfernte Produkte zurückgekommen sein können. Die Liste lädt dann neu.
+  int _version = 0;
+
   static String _title(Product p) => brandedName(p.name, p.manufacturer);
 
   Future<void> _edit(Product product, Future<void> Function() reload) async {
-    final saved = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => ProductPage(product: product)),
-    );
-    if (saved == true) await reload();
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProductPage(product: product)));
+    await reload(); // Auch ohne „Speichern“ kann der Bestand korrigiert sein.
+  }
+
+  Future<void> _showRemoved() async {
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const RemovedProductsPage()));
+    if (mounted) setState(() => _version++);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Produkte')),
+      appBar: AppBar(
+        title: const Text('Produkte'),
+        actions: [
+          AdminOnly(
+            child: PopupMenuButton<void>(
+              // Sonst schwarz auf schwarz im Dunkelmodus.
+              color: Theme.of(context).colorScheme.surfaceContainerHigh,
+              itemBuilder: (_) => [
+                PopupMenuItem(onTap: _showRemoved, child: const Text('Entfernte Produkte')),
+              ],
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           SearchField(onChanged: (v) => setState(() => _search = v)),
           Expanded(
             child: TabLoader(
+              key: ValueKey(_version),
               active: widget.active,
               load: ProductService().getProducts,
               builder: (context, all, reload) {

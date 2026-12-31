@@ -1,7 +1,9 @@
 import '../models/ai_prompt.dart';
 import '../models/brand.dart';
+import '../models/consume_result.dart';
 import '../models/product.dart';
 import '../models/scan_result.dart';
+import 'auth_service.dart';
 import 'foodstock_api_client.dart';
 
 /// Angaben aus Open Food Facts, passend gekürzt. Fehlendes ist null.
@@ -13,6 +15,34 @@ class ProductService {
   Future<List<Product>> getProducts() async {
     final list = await _api.getJson('/products') as List<dynamic>;
     return list.map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  /// Auch entfernte Produkte, erkennbar an [Product.active].
+  Future<List<Product>> getAllProducts() async {
+    final list = await _api.getJson('/products?include_inactive=true') as List<dynamic>;
+    return list.map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<Product> getProduct(int id) async =>
+      Product.fromJson(await _api.getJson('/products/$id') as Map<String, dynamic>);
+
+  /// Nur für Administratoren. Das Backend löscht nicht, sondern blendet das
+  /// Produkt aus. Eingelagertes und der Verlauf bleiben erhalten.
+  Future<void> remove(int id) => AuthService().asAdmin(() => _api.deleteJson('/products/$id'));
+
+  /// Nur für Administratoren. Den Namen verlangt das Backend bei jeder Änderung.
+  Future<void> restore(Product p) =>
+      AuthService().asAdmin(() => _api.patchJson('/products/${p.id}', {'name': p.name, 'active': true}));
+
+  /// Nur für Administratoren. Ändert den Bestand um [delta] und gibt den neuen
+  /// Bestand zurück. Mit derselben [operationId] bucht das Backend nur einmal.
+  Future<int> correctStock(int id, {required int delta, required String reason, required String operationId}) async {
+    final data = await AuthService().asAdmin(() => _api.postJson('/products/$id/correct', {
+          'quantity_delta': delta,
+          'reason': reason,
+          'client_operation_id': operationId,
+        }));
+    return CorrectResult.fromJson(data as Map<String, dynamic>).stock;
   }
 
   Future<Product> createProduct({
