@@ -585,6 +585,8 @@ def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
         entry = Inventory(product_id=p.id, quantity=data.quantity, expiration_date=data.expiration_date, storage_location_id=location_id, added_by=user.id)
         db.add(entry); db.flush(); add_audit(db, p.id, user.id, "added", data.quantity, data.client_operation_id, "eingelagert", entry.id)
+        # Bought too little: what is still missing has to be bought again. book() removes the item if nothing is missing.
+        if item := db.get(ShoppingListItem, p.id): item.status = ShoppingStatus.ON_LIST
         return {"status": "created", "inventory_id": entry.id}
     return book(db, data.product_id, user, data.client_operation_id, add)
 def chosen_entry(db: Session, p: Product, active: list[Inventory], data: ConsumeIn) -> Inventory:

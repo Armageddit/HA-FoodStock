@@ -585,6 +585,9 @@ The current implementation identifies a shopping-list entry by product ID.
 
 The status update is associated with the authenticated user.
 
+If new stock is added and the product is still below its minimum stock, a `purchased` item returns to
+`on_list` with the remaining quantity. If nothing is missing any more, the item is removed.
+
 ## Transactions
 
 Transaction history is restricted to administrators.

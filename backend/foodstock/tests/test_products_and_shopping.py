@@ -85,6 +85,22 @@ class ProductsAndShopping(unittest.TestCase):
         self.consume(pid, 1)
         self.assertEqual(self.shopping(pid), (1, "on_list"))
 
+    def test_a_partial_purchase_puts_the_rest_back_on_the_list(self):
+        for status in ("purchased", "stocked", "needed"):
+            pid = self.product("Teilkauf", minimum_stock=5)
+            self.http.patch(f"/shopping-list/{pid}", json={"status": status})
+            self.add(pid, 3)
+            self.assertEqual(self.shopping(pid), (2, "on_list"))
+            self.http.patch(f"/shopping-list/{pid}", json={"status": status})
+            self.add(pid, 2)
+            self.assertIsNone(self.shopping(pid))
+        # Only new stock proves that the purchase is over. Until then, the item stays bought.
+        pid = self.product("Unterwegs", minimum_stock=5)
+        self.add(pid, 1)
+        self.http.patch(f"/shopping-list/{pid}", json={"status": "purchased"})
+        self.consume(pid, 1)
+        self.assertEqual(self.shopping(pid), (5, "purchased"))
+
     def test_removed_products_leave_the_shopping_list(self):
         pid = self.product("Senf", minimum_stock=2)
         self.add(pid, 1)
