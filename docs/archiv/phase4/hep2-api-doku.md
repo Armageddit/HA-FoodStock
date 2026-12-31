@@ -1,0 +1,1 @@
+HEP-2 READ-ONLY ANALYSE (keine Änderungen) — APIs: /auth/token, /auth/me (Bearer), /scan/{barcode}, /inventory (GET/POST), /products/{id}/consume|correct, /expiring, /shopping-list — Fehlerfälle 401/404/422/Netzwerk — MHD/Bestand/Lagerort/docs/openapi.yaml — Read-only, hep1 worktree unberührt.

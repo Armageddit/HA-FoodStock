@@ -1,6 +1,24 @@
+# Python
 .venv/
-.env
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Lokale Konfiguration und Geheimnisse
+.env
+*.db
+*.jks
+*.keystore
+key.properties
+
+# Editor / System
 .vscode/
+.idea/
+.DS_Store
+*.swp
+*.log
+
+# Arbeitsordner von KI-Agenten (gehoeren nie ins Repo)
+.hermes/
+.worktrees/
+worktrees/

@@ -4,6 +4,20 @@ FoodStock is a private, self-hosted food inventory management system for househo
 
 It is designed to manage food products, stock units, expiration dates, storage locations, shopping lists, and recipe-assistance workflows while keeping the data under the user's control.
 
+## Repository Structure
+
+```text
+HA-FoodStock/
+├── backend/foodstock/   Home Assistant App (FastAPI + PostgreSQL)
+├── mobile/              Android application (Flutter)
+├── docs/                Technical documentation, requirements, archive
+├── openapi/             OpenAPI description of the REST API
+├── AGENTS.md            Working rules for AI agents
+└── repository.yaml      Home Assistant app repository metadata
+```
+
+See `docs/README.md` for a guide to the documentation and `mobile/README.md` for building the app.
+
 ## Goals
 
 FoodStock is designed around the following principles:
@@ -278,13 +292,13 @@ The current development focus is validation of the complete Home Assistant insta
 
 ### FoodStock-Mobile
 
-The Android application is the next major development phase.
+The Android application is in development. The current version is **0.0.41**.
 
-The current mobile specification is documented in:
+Login, dashboard, barcode scanning, expiration-date OCR, stock intake and consumption, and storage-location settings exist in code. The inventory, expiring, shopping-list and product pages are still placeholders.
 
-`KiPromptAndroidApp.md`
+The mobile specification is documented in `docs/anforderungen/`.
 
-The planned mobile workflows include:
+The mobile workflows include:
 
 -   Login
 -   Barcode scanning

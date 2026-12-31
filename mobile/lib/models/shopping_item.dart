@@ -1,0 +1,23 @@
+import 'package:json_annotation/json_annotation.dart';
+
+part 'shopping_item.g.dart';
+
+@JsonSerializable()
+class ShoppingItem {
+  final int productId;
+  final String name;
+  final String unit;
+  final int quantity;
+  final String status; // needed, on_list, purchased, stocked
+
+  ShoppingItem({
+    required this.productId,
+    required this.name,
+    required this.unit,
+    required this.quantity,
+    required this.status,
+  });
+
+  factory ShoppingItem.fromJson(Map<String, dynamic> json) => _$ShoppingItemFromJson(json);
+  Map<String, dynamic> toJson() => _$ShoppingItemToJson(this);
+}

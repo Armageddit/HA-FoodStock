@@ -1,0 +1,208 @@
+openapi: 3.0.3
+info:
+  title: FoodStock API
+  version: "1.0.2"
+  description: "Private FoodStock REST API — authoritative backend contract"
+servers:
+  - url: http://192.168.66.10:8000
+    description: FoodStock Home
+paths:
+  /auth/token:
+    post:
+      tags: [auth]
+      summary: Obtain JWT access token
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                username: {type: string}
+                password: {type: string}
+      responses:
+        "200":
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: {type: string}
+                  token_type: {type: string, example: bearer}
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Current authenticated user
+      security: [{BearerAuth: []}]
+      responses:
+        "200":
+          description: User info (id, username, role, active, created_at)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  username: {type: string}
+                  role: {type: string, enum: [user, admin]}
+                  active: {type: boolean}
+                  created_at: {type: string, format: date-time}
+  /dashboard:
+    get:
+      tags: [dashboard]
+      summary: Dashboard metrics
+      security: [{BearerAuth: []}]
+      responses:
+        "200":
+          description: Inventory, expiring, shopping counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  inventory_units: {type: integer}
+                  expiring: {type: object, properties: {expired: {}, urgent: {}, soon: {}, upcoming: {}}}
+                  shopping_items: {type: integer}
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      responses: {"200": {description: healthy}}; {"503": {description: DB unreachable}}
+  /scan/{barcode}:
+    get:
+      tags: [products]
+      summary: Barcode lookup
+      security: [{BearerAuth: []}]
+      parameters:
+        - name: barcode
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Local or OpenFoodFacts result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  found: {type: boolean}
+                  source: {type: string}
+                  product: {type: object}
+                  suggestion: {type: object}
+  /inventory:
+    get:
+      tags: [inventory]
+      security: [{BearerAuth: []}]
+      parameters:
+        - name: status_filter
+          in: query
+          schema: {type: string, default: active}
+      responses: {"200": {description: Inventory list}}
+    post:
+      tags: [inventory]
+      security: [{BearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                product_id: {type: integer}
+                quantity: {type: integer, default: 1}
+                expiration_date: {type: string, format: date}
+                storage_location_id: {type: integer}
+                client_operation_id: {type: string, format: uuid}
+      responses:
+        "201": {description: Created; content: {application/json: {schema: {type: object, properties: {status: {}, inventory_id: {}, stock: {}}}}}}
+  /products/{product_id}/consume:
+    post:
+      tags: [inventory]
+      security: [{BearerAuth: []}]
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: {type: integer}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity: {type: integer, default: 1, minimum: 1}
+                reason: {type: string}
+                client_operation_id: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Consumed; FEFO server-side
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {status: {}, stock: {}}
+  /products/{product_id}/correct:
+    post:
+      tags: [inventory]
+      security: [{BearerAuth: []}]
+      parameters: [{name: product_id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity_delta: {type: integer}
+                reason: {type: string, minLength: 3}
+                client_operation_id: {type: string, format: uuid}
+      responses: {"200": {description: Corrected; content: {application/json: {schema: {type: object, properties: {status: {}, stock: {}}}}}}}
+  /expiring:
+    get:
+      tags: [inventory]
+      security: [{BearerAuth: []}]
+      parameters: [{name: days, in: query, schema: {type: integer, default: 14, minimum: 0, maximum: 365}}]
+      responses: {"200": {description: Expiring inventory entries}}
+  /shopping-list:
+    get:
+      tags: [shopping]
+      security: [{BearerAuth: []}]
+      responses: {"200": {description: Shopping list entries}}
+    patch:
+      tags: [shopping]
+      parameters: [{name: product_id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {status: {type: string, enum: [needed, on_list, purchased, stocked]}}
+      responses: {"200": {description: Updated status}}
+  /ai/prompt:
+    get:
+      tags: [recipes]
+      security: [{BearerAuth: []}]
+      responses:
+        "200":
+          description: Recipe prompt text
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {prompt: {type: string}}
+  /users:
+    get:
+      tags: [users]
+      security: [{BearerAuth: []}]
+      responses: {"200": {description: User list (admin)}
+  /transactions:
+    get:
+      tags: [audit]
+      security: [{BearerAuth: []}]
+      parameters: [{name: limit, in: query, schema: {type: integer, default: 100, minimum: 1, maximum: 500}}]
+      responses: {"200": {description: Transaction history (admin)}}
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

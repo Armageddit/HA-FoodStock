@@ -72,6 +72,38 @@ Authorization: Bearer <token>
 
 Returns information about the authenticated user.
 
+```json
+{
+  "id": 1,
+  "username": "...",
+  "role": "user" | "admin",
+  "active": true,
+  "created_at": "..."
+}
+```
+
+## Dashboard
+
+```http
+GET /dashboard
+Authorization: Bearer <token>
+```
+
+Returns inventory metrics.
+
+```json
+{
+  "inventory_units": 42,
+  "expiring": {
+    "expired": 0,
+    "urgent": 2,
+    "soon": 3,
+    "upcoming": 8
+  },
+  "shopping_items": 5
+}
+```
+
 ## System Endpoints
 
 ### Root
