@@ -11,9 +11,10 @@ class CameraPane extends StatelessWidget {
   final ScanEngine engine;
   final String label;
 
-  /// Höhe des Zielrahmens.
-  final double windowHeight;
-  const CameraPane({super.key, required this.engine, required this.label, required this.windowHeight});
+  /// Höhe des Zielrahmens. Ohne Angabe zählt fast das ganze Bild, eine Linie
+  /// zeigt dann die Mitte.
+  final double? windowHeight;
+  const CameraPane({super.key, required this.engine, required this.label, this.windowHeight});
 
   @override
   Widget build(BuildContext context) {
@@ -44,11 +45,10 @@ class CameraPane extends StatelessWidget {
     final driver = camera.driver!;
     return LayoutBuilder(builder: (context, constraints) {
       final view = constraints.biggest;
-      final window = Rect.fromCenter(
-        center: Offset(view.width / 2, view.height / 2),
-        width: view.width * 0.86,
-        height: windowHeight,
-      );
+      final height = windowHeight;
+      final window = height == null
+          ? (Offset.zero & view).deflate(8)
+          : Rect.fromCenter(center: view.center(Offset.zero), width: view.width * 0.86, height: height);
       engine.area = frameAreaFor(window: window, view: view, image: driver.imageSize);
       return Stack(
         fit: StackFit.expand,
@@ -59,15 +59,23 @@ class CameraPane extends StatelessWidget {
               child: SizedBox.fromSize(size: driver.imageSize, child: driver.buildPreview()),
             ),
           ),
-          CustomPaint(painter: _WindowPainter(window)),
+          CustomPaint(painter: _WindowPainter(window, aim: height == null)),
           Positioned(
             top: 12,
-            left: 12,
-            right: 12,
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            left: 16,
+            right: 16,
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
             ),
           ),
           Positioned(
@@ -131,7 +139,8 @@ class _Notice extends StatelessWidget {
 
 class _WindowPainter extends CustomPainter {
   final Rect window;
-  const _WindowPainter(this.window);
+  final bool aim;
+  const _WindowPainter(this.window, {required this.aim});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -150,8 +159,18 @@ class _WindowPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3,
     );
+    if (aim) {
+      final half = Offset(window.width * 0.2, 0);
+      canvas.drawLine(
+        window.center - half,
+        window.center + half,
+        Paint()
+          ..color = Colors.greenAccent
+          ..strokeWidth = 2,
+      );
+    }
   }
 
   @override
-  bool shouldRepaint(_WindowPainter old) => old.window != window;
+  bool shouldRepaint(_WindowPainter old) => old.window != window || old.aim != aim;
 }

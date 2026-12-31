@@ -68,7 +68,25 @@ Future<CameraFrame> textFrame(String text, [PrintStyle style = const PrintStyle(
 
 /// Zeichnet einen EAN-13- oder EAN-8-Code. [module] ist die Breite des
 /// schmalsten Strichs in Pixeln.
-Future<CameraFrame> barcodeFrame(String code, {double module = 4, PrintStyle style = const PrintStyle()}) {
+Future<CameraFrame> barcodeFrame(String code, {double module = 4, PrintStyle style = const PrintStyle()}) =>
+    barcodesFrame({Offset.zero: code}, module: module, style: style);
+
+/// Wie [barcodeFrame], mit mehreren Codes. Der Schlüssel ist ihre Lage zur Bildmitte.
+Future<CameraFrame> barcodesFrame(Map<Offset, String> codes, {double module = 4, PrintStyle style = const PrintStyle()}) =>
+    syntheticFrame((canvas) {
+      codes.forEach((offset, code) {
+        final pattern = _pattern(code);
+        final start = offset.dx - pattern.length * module / 2;
+        for (var i = 0; i < pattern.length; i++) {
+          if (pattern[i] == '1') {
+            canvas.drawRect(
+                Rect.fromLTWH(start + i * module, offset.dy - 70, module, 140), Paint()..color = style.ink);
+          }
+        }
+      });
+    }, style);
+
+String _pattern(String code) {
   const l = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
   const parity = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
   String right(int d) => l[d].split('').map((c) => c == '0' ? '1' : '0').join();
@@ -93,13 +111,5 @@ Future<CameraFrame> barcodeFrame(String code, {double module = 4, PrintStyle sty
     }
   }
   bits.write('101');
-  final pattern = bits.toString();
-  return syntheticFrame((canvas) {
-    final start = -pattern.length * module / 2;
-    for (var i = 0; i < pattern.length; i++) {
-      if (pattern[i] == '1') {
-        canvas.drawRect(Rect.fromLTWH(start + i * module, -70, module, 140), Paint()..color = style.ink);
-      }
-    }
-  }, style);
+  return bits.toString();
 }

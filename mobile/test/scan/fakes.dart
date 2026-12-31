@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/frame_recognizer.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
@@ -65,7 +66,8 @@ class FakeDriver implements CameraDriver {
 }
 
 class FakeRecognizer implements FrameRecognizer {
-  String? nextBarcode;
+  String? nextBarcode; // liegt in der Bildmitte
+  List<BarcodeHit>? nextHits;
   String nextText = '';
   bool hang = false;
   int calls = 0;
@@ -76,7 +78,8 @@ class FakeRecognizer implements FrameRecognizer {
   }
 
   @override
-  Future<String?> barcode(CameraFrame frame) => _answer(nextBarcode);
+  Future<List<BarcodeHit>> barcodes(CameraFrame frame) => _answer(
+      nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
   @override
   Future<String> text(CameraFrame frame) => _answer(nextText);
   @override

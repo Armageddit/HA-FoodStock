@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
+import 'barcode_vote.dart';
 import 'camera_frame.dart';
 import 'date_parser.dart';
 import 'frame_recognizer.dart';
@@ -34,6 +35,9 @@ class ScanEngine {
   final FrameRecognizer _recognizer;
 
   void Function(String barcode)? onBarcode;
+
+  /// Mehrere Barcodes im Bild und keiner davon in der Mitte.
+  void Function(List<BarcodeHit> hits)? onBarcodeChoice;
   void Function(DateCapture capture)? onDate;
 
   /// Zuletzt erkannter Rohtext, für den Debug-Modus.
@@ -47,13 +51,13 @@ class ScanEngine {
   set target(ScanTarget value) {
     _target = value;
     _round++;
-    _lastBarcode = null;
+    _barcodeVote.reset();
     _vote.reset();
     rawText.value = '';
   }
 
   final _vote = DateVote();
-  String? _lastBarcode;
+  final _barcodeVote = BarcodeVote();
   bool _busy = false;
   int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
   Completer<CameraFrame>? _nextFrame;
@@ -74,15 +78,12 @@ class ScanEngine {
     final round = _round;
     final cut = frame.crop(area);
     if (_target == ScanTarget.barcode) {
-      final code = await _recognizer.barcode(cut).timeout(_recognitionTimeout);
-      if (round != _round || code == null) return;
-      // Erst zwei gleiche Lesungen hintereinander zählen.
-      if (code != _lastBarcode) {
-        _lastBarcode = code;
-        return;
-      }
+      final hits = await _recognizer.barcodes(cut).timeout(_recognitionTimeout);
+      if (round != _round) return;
+      final decided = _barcodeVote.add(hits);
+      if (decided == null) return;
       target = ScanTarget.none;
-      onBarcode?.call(code);
+      decided.length == 1 ? onBarcode?.call(decided.single.value) : onBarcodeChoice?.call(decided);
     } else {
       final text = await _recognizer.text(cut).timeout(_recognitionTimeout);
       if (round != _round) return;

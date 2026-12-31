@@ -3,12 +3,14 @@ import 'dart:ui';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
+import 'barcode_vote.dart';
 import 'camera_frame.dart';
 import 'ean.dart';
 
 /// Barcode- und Texterkennung. In Tests durch eine Attrappe ersetzt.
 abstract class FrameRecognizer {
-  Future<String?> barcode(CameraFrame frame);
+  /// Alle gültigen Barcodes im Bild, mit ihrer Lage im aufrechten Bild.
+  Future<List<BarcodeHit>> barcodes(CameraFrame frame);
   Future<String> text(CameraFrame frame);
   Future<String> textFromFile(String path);
   Future<void> close();
@@ -22,14 +24,20 @@ class MlKitRecognizer implements FrameRecognizer {
   final _text = TextRecognizer(script: TextRecognitionScript.latin);
 
   @override
-  Future<String?> barcode(CameraFrame frame) async {
-    for (final code in await _barcodes.processImage(_input(frame))) {
-      final value = code.rawValue;
-      if (value == null) continue;
-      // UPC-E hat eine eigene Prüfziffer, die ML Kit bereits kontrolliert.
-      if (code.format == BarcodeFormat.upce || hasValidEanChecksum(value)) return value;
-    }
-    return null;
+  Future<List<BarcodeHit>> barcodes(CameraFrame frame) async {
+    final sideways = frame.rotation % 180 != 0;
+    final width = sideways ? frame.height : frame.width, height = sideways ? frame.width : frame.height;
+    return [
+      for (final code in await _barcodes.processImage(_input(frame)))
+        // UPC-E hat eine eigene Prüfziffer, die ML Kit bereits kontrolliert.
+        if (code.rawValue case final value?
+            when code.format == BarcodeFormat.upce || hasValidEanChecksum(value))
+          BarcodeHit(
+            value,
+            Rect.fromLTRB(code.boundingBox.left / width, code.boundingBox.top / height,
+                code.boundingBox.right / width, code.boundingBox.bottom / height),
+          ),
+    ];
   }
 
   @override

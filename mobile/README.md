@@ -33,6 +33,9 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   bemerkt ausbleibende Bilder und startet die Kamera dann selbst neu.
 - `takePicture()` wird nicht benutzt, weil die Aufnahme auf Samsung-Geräten hängen blieb.
   Ein „Foto“ ist das aktuelle Bild aus dem laufenden Bildstrom.
+- Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
+- Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
+  (`BarcodeVote`), sie rät nie.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ## Test gegen ein echtes Backend

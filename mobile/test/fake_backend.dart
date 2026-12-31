@@ -4,7 +4,7 @@ import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-/// Kleines Backend im Speicher, mit den Antwortformaten von FoodStock 1.0.2.
+/// Kleines Backend im Speicher, mit den Antwortformaten von FoodStock 1.0.3.
 class FakeBackend {
   FakeBackend() {
     FoodStockApiClient()
@@ -20,6 +20,13 @@ class FakeBackend {
   final products = <Map<String, dynamic>>[];
   final inventory = <Map<String, dynamic>>[];
   final suggestions = <String, String>{};
+
+  /// Antwort von Open Food Facts für bekannte Produkte, nach Barcode.
+  final publicData = <String, Map<String, dynamic>>{};
+
+  /// Ein Server vor 1.0.3 kennt `/products/{id}/external` nicht.
+  bool oldServer = false;
+  bool admin = true;
   final _applied = <String>{};
 
   /// Server nicht erreichbar.
@@ -125,6 +132,21 @@ class FakeBackend {
       stockUp(b['product_id'] as int, b['quantity'] as int, b['expiration_date'] as String?,
           location: b['storage_location_id'] as int?);
       return (201, {'status': 'created'});
+    }
+    if (path == '/ai/prompt') return (200, {'prompt': 'Erstelle 3 Rezeptvorschläge'});
+    final external = RegExp(r'^/products/(\d+)/external$').firstMatch(path);
+    if (external != null && !oldServer) {
+      final data = publicData[products.firstWhere((p) => p['id'] == int.parse(external[1]!))['barcode']];
+      return (200, {'found': data != null, 'source': data == null ? null : 'openfoodfacts', 'suggestion': data});
+    }
+    final edit = RegExp(r'^/products/(\d+)$').firstMatch(path);
+    if (edit != null && r.method == 'PATCH') {
+      if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
+      final p = products.firstWhere((p) => p['id'] == int.parse(edit[1]!)), b = body();
+      if (products.any((o) => o != p && b['barcode'] != null && o['barcode'] == b['barcode'])) {
+        return (409, {'detail': 'Barcode existiert bereits'});
+      }
+      return (200, withStock(p..addAll(b)));
     }
     final consume = RegExp(r'^/products/(\d+)/consume$').firstMatch(path);
     if (consume != null) {

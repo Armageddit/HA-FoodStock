@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import '../models/inventory_entry.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
+import '../scan/barcode_vote.dart';
 import '../scan/fefo.dart';
 import '../scan/scan_engine.dart';
 import '../services/foodstock_api_client.dart';
@@ -25,7 +26,8 @@ import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate;
 enum _Mode { stockIn, stockOut }
 
 /// Barcode → MHD → Datum bestätigen → Formular. Auslagern überspringt das MHD.
-enum _Step { barcode, date, confirmDate, form }
+/// Bei mehreren Barcodes im Bild kommt vorher die Auswahl.
+enum _Step { barcode, choose, date, confirmDate, form }
 
 enum _Lookup { none, loading, known, suggestion, unknown, failed }
 
@@ -65,6 +67,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   DateTime? _date;
   bool _noDate = false;
   DateCapture? _capture;
+
+  /// Barcodes zur Auswahl und die Namen dazu, sobald sie geladen sind.
+  List<(String, BarcodeHit)> _choices = [];
+  final _choiceNames = <String, String>{};
+
+  /// Barcodes brauchen Überblick, das kleine MHD braucht Vergrößerung. Eine
+  /// Änderung am Zoomknopf bleibt je Schritt erhalten.
+  final _zoom = {_Step.barcode: 1.0, _Step.date: 2.0};
   int? _locationId;
   List<StorageLocation> _locations = [];
   List<InventoryEntry> _entries = [];
@@ -97,7 +107,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _engine
       ..onBarcode = _barcodeFound
+      ..onBarcodeChoice = _severalBarcodes
       ..onDate = _dateFound;
+    _engine.camera.setZoom(_zoom[_step]!);
     if (widget.active) _activated();
   }
 
@@ -152,6 +164,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   void _goTo(_Step step) {
     _hintTimer?.cancel();
+    final camera = _engine.camera;
+    if (_zoom.containsKey(_step)) _zoom[_step] = camera.zoom;
+    final zoom = _zoom[step];
+    if (zoom != null && zoom != camera.zoom) camera.setZoom(zoom);
     setState(() {
       _step = step;
       _showDateHint = false;
@@ -177,6 +193,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _date = null;
       _noDate = false;
       _capture = null;
+      _choices = [];
       _entries = [];
       _error = null;
       _done = null;
@@ -198,6 +215,25 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _ean.text = code;
     _goTo(_mode == _Mode.stockIn ? _Step.date : _Step.form);
     _lookUp();
+  }
+
+  /// Zwei Packungen nebeneinander: nicht raten, sondern fragen.
+  void _severalBarcodes(List<BarcodeHit> hits) {
+    if (!mounted) return;
+    HapticFeedback.mediumImpact();
+    _reset();
+    _choices = nameByPosition(hits);
+    _choiceNames.clear();
+    _goTo(_Step.choose);
+    final run = _run;
+    for (final hit in hits) {
+      _scan.lookup(hit.value).then((r) {
+        final name = (r.product ?? r.suggestion)?.name ?? '';
+        return name.isEmpty ? 'Unbekanntes Produkt' : name;
+      }).catchError((Object _) => 'Name nicht abrufbar').then((name) {
+        if (mounted && run == _run) setState(() => _choiceNames[hit.value] = name);
+      });
+    }
   }
 
   void _submitEan() {
@@ -493,21 +529,55 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   ),
                   if (_step == _Step.barcode)
                     SizedBox(
-                      height: height * 0.36,
-                      child: CameraPane(engine: _engine, label: 'Barcode in den Rahmen halten', windowHeight: 150),
+                      height: height * 0.46,
+                      child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten. Bei mehreren zählt die Mitte.'),
                     ),
+                  if (_step == _Step.choose) _chooseBarcode(),
                   if (_step == _Step.date) ..._dateCamera(height),
                   if (_step == _Step.confirmDate) _confirmDate(),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _form()),
-                  ),
+                  if (_step != _Step.choose)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _form()),
+                    ),
                 ],
               ),
             ),
           ),
           if (_step == _Step.form) _actions(),
         ],
+      ),
+    );
+  }
+
+  Widget _chooseBarcode() {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('${_choices.length} Barcodes im Bild', style: theme.textTheme.titleMedium),
+            const Text('Welchen Artikel meinst du?'),
+            const SizedBox(height: 8),
+            for (final (position, hit) in _choices)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(_choiceNames[hit.value] ?? 'Name wird gesucht …'),
+                subtitle: Text('$position, ${hit.value}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _barcodeFound(hit.value),
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _reset,
+              icon: const Icon(Icons.replay),
+              label: const Text('Neu scannen'),
+            ),
+          ],
+        ),
       ),
     );
   }

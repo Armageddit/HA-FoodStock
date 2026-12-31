@@ -32,6 +32,12 @@ android {
         applicationIdSuffix = project.findProperty("appIdSuffix") as String?
     }
 
+    // Bibliotheken in der APK komprimieren: halb so großer Download, passt so in
+    // Messenger und Mail. Auf dem Handy belegt die App dafür etwas mehr Platz.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

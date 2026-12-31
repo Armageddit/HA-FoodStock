@@ -68,7 +68,29 @@ void main() {
 
     expect((await ProductService().getProducts()).firstWhere((p) => p.id == product.id).stock, 1);
     expect((await DashboardService().loadMetrics()).inventoryUnits, greaterThanOrEqualTo(1));
-    await ShoppingService().getItems();
+
+    // Soll- und Idealbestand wirken sofort auf die Einkaufsliste.
+    Future<int?> needed() async =>
+        (await ShoppingService().getItems()).where((i) => i.productId == product.id).firstOrNull?.quantity;
+    Future<void> edit({int minimum = 0, int? ideal}) => ProductService().updateProduct(product.id,
+        name: 'Hafermilch', manufacturer: 'Hof', category: '', barcode: barcode, unit: 'Stück',
+        defaultStorageLocationId: null, minimumStock: minimum, idealStock: ideal); //
+    expect(await needed(), isNull);
+    await edit(minimum: 2, ideal: 5);
+    final changed = (await ProductService().getProducts()).firstWhere((p) => p.id == product.id);
+    expect((changed.name, changed.manufacturer, changed.category, changed.minimumStock, changed.idealStock),
+        ('Hafermilch', 'Hof', null, 2, 5));
+    expect(changed.defaultStorageLocationId, isNull);
+    expect(await needed(), 4);
+    await edit();
+    expect(await needed(), isNull);
+    expect(await ProductService().recipePrompt(), contains('Hafermilch'));
+    // Der Barcode ist erfunden. Ohne Internet meldet der Server 502.
+    try {
+      expect(await ProductService().publicData(product.id), isNull);
+    } on FoodStockApiException catch (e) {
+      expect(e.statusCode, 502);
+    }
 
     await expectLater(
       ProductService().createProduct(barcode: barcode, name: 'Doppelt'),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../models/product.dart';
 import '../services/product_service.dart';
 import 'inventory_list.dart' show SearchField;
+import 'product_page.dart';
 import 'widgets/tab_loader.dart';
 
 /// Alle bekannten Produkte, auch solche ohne Bestand.
@@ -15,6 +17,14 @@ class ProductListPage extends StatefulWidget {
 class _ProductListPageState extends State<ProductListPage> {
   String _search = '';
 
+  Future<void> _edit(Product product, Future<void> Function() reload) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ProductPage(product: product)),
+    );
+    if (saved == true) await reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -26,7 +36,7 @@ class _ProductListPageState extends State<ProductListPage> {
             child: TabLoader(
               active: widget.active,
               load: ProductService().getProducts,
-              builder: (context, all, _) {
+              builder: (context, all, reload) {
                 final products = all
                     .where((p) => '${p.name} ${p.manufacturer ?? ''} ${p.barcode ?? ''}'.toLowerCase().contains(_search))
                     .toList();
@@ -41,6 +51,7 @@ class _ProductListPageState extends State<ProductListPage> {
                       title: Text(p.name),
                       subtitle: details.isEmpty ? null : Text(details),
                       trailing: Text('${p.stock} ${p.unit}'),
+                      onTap: () => _edit(p, reload),
                     );
                   },
                 );

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
@@ -107,6 +108,40 @@ void main() {
     expect(hw.maxOpen, 1);
     await close(t);
     expect(hw.openNow, 0);
+  });
+
+  testWidgets('zwei Barcodes im Bild: die Mitte zählt, sonst wird gefragt', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 1)
+      ..addProduct(rice, 'Reis', location: 1);
+    await open(t);
+    expect(hw.current!.zoom, 1, reason: 'Barcodes brauchen Überblick');
+    const left = Rect.fromLTRB(0.05, 0.4, 0.4, 0.6), right = Rect.fromLTRB(0.6, 0.4, 0.95, 0.6);
+    ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
+    await run(t);
+    ocr.nextHits = const [];
+    expect(find.text('2 Barcodes im Bild'), findsOneWidget);
+    expect(find.text('Milch'), findsOneWidget);
+    expect(find.text('links, $milk'), findsOneWidget);
+    expect(find.text('rechts, $rice'), findsOneWidget);
+    await tap(t, 'Neu scannen');
+    expect(find.text('EAN von Hand eingeben'), findsOneWidget);
+
+    ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
+    await run(t);
+    ocr.nextHits = const [];
+    await tap(t, 'Reis');
+    expect(find.text('Foto auswerten'), findsOneWidget);
+    expect(find.text(rice), findsOneWidget);
+    expect(hw.current!.zoom, 2, reason: 'Das MHD ist klein');
+    await tap(t, 'Neu beginnen');
+    expect(hw.current!.zoom, 1);
+
+    ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, Rect.fromLTRB(0.2, 0.4, 0.55, 0.6))];
+    await run(t);
+    expect(find.text('2 Barcodes im Bild'), findsNothing);
+    expect(find.text('Milch'), findsOneWidget);
+    await close(t);
   });
 
   testWidgets('MHD beliebig oft neu aufnehmen', (t) async {

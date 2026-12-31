@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/main.dart';
+import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
 import 'package:foodstockmobile/scan/frame_recognizer.dart';
@@ -58,6 +59,7 @@ void main() {
     await t.runAsync(() async {
       final kit = MlKitRecognizer();
       const area = Rect.fromLTRB(0.07, 0.42, 0.93, 0.58);
+      const barcodeArea = Rect.fromLTRB(0.02, 0.2, 0.98, 0.8); // fast das ganze sichtbare Bild
       final missed = <String>[];
       final times = <int>[];
 
@@ -69,12 +71,25 @@ void main() {
         ('EAN-13 dunkel', '4006381333931', 4.0, const PrintStyle(ink: Color(0xFF202020), paper: Color(0xFF606060), noise: 12)),
         ('EAN-8', '96385074', 4.0, const PrintStyle()),
       ]) {
-        final cut = (await barcodeFrame(code, module: module, style: style)).crop(area);
+        final cut = (await barcodeFrame(code, module: module, style: style)).crop(barcodeArea);
         final watch = Stopwatch()..start();
-        final read = await kit.barcode(cut);
+        final hits = await kit.barcodes(cut);
+        final read = hits.map((h) => h.value).firstOrNull;
         times.add(watch.elapsedMilliseconds);
         _log('Barcode $name: ${read ?? '-'} ${read == code ? 'OK' : 'FEHLT'} (${watch.elapsedMilliseconds} ms)');
         if (read != code) missed.add(name);
+      }
+
+      // Zwei Artikel im Bild: beide lesen und ihre Lage richtig herum melden.
+      const left = '4006381333931', right = '96385074';
+      for (final (name, codes, expected) in [
+        ('nebeneinander', {const Offset(-170, 0): left, const Offset(190, 0): right}, ['links', 'rechts']),
+        ('übereinander', {const Offset(0, -200): left, const Offset(0, 200): right}, ['oben', 'unten']),
+      ]) {
+        final hits = await kit.barcodes((await barcodesFrame(codes, module: 2.5)).crop(barcodeArea));
+        final named = nameByPosition(hits);
+        _log('Zwei Barcodes $name: ${[for (final (p, h) in named) '$p ${h.value} ${h.box}']}');
+        expect([for (final (p, h) in named) (p, h.value)], [(expected[0], left), (expected[1], right)]);
       }
 
       final day = DateTime(2027, 5, 12), month = DateTime(2027, 5, 31);
@@ -283,6 +298,15 @@ void main() {
       final entry = (await inventory.getInventoryForProduct(id)).single;
       expect((entry.quantity, entry.expirationDate, entry.storageLocationId), (1, DateTime(2031, 5, 10 + i), place.id));
     }
+
+    // Zwei Packungen nebeneinander: nachfragen statt raten
+    _SceneDriver.scene =
+        await t.runAsync(() => barcodesFrame({const Offset(-170, 0): codes[2], const Offset(190, 0): codes[3]}, module: 2.5));
+    await wait(t, () => sees('2 Barcodes im Bild') && sees('Testartikel 3') && sees('Testartikel 4'), 'Auswahl');
+    _SceneDriver.scene = empty;
+    await tap('Testartikel 4');
+    await wait(t, () => sees('Foto auswerten') && sees('Testartikel 4'), 'gewählter Artikel');
+    await tap('Neu beginnen');
 
     // Auslöser, wenn nichts zu lesen ist
     _SceneDriver.scene = barcodeScenes[0];

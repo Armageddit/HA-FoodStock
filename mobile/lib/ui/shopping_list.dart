@@ -30,7 +30,8 @@ class ShoppingListPage extends StatelessWidget {
         active: active,
         load: ShoppingService().getItems,
         builder: (context, items, reload) => items.isEmpty
-            ? const EmptyHint('Nichts einzukaufen. Produkte erscheinen hier, sobald ihr Mindestbestand unterschritten ist.')
+            ? const EmptyHint('Nichts einzukaufen. Produkte erscheinen hier, sobald ihr Sollbestand unterschritten ist. '
+                'Den Sollbestand stellst du unter „Produkte“ ein.')
             : ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 itemCount: items.length,
