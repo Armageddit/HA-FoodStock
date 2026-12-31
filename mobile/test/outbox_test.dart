@@ -302,6 +302,20 @@ void main() {
       expect(Outbox().elsewhere, isEmpty);
     });
 
+    test('was der alte Server nach dem Wechsel bestätigt, gilt nicht als Bestand des neuen', () async {
+      await OfflineCache.refresh();
+      await bookOffline([add(milk, product: 1, quantity: 3)]);
+      backend.hold = Completer();
+      final run = Outbox().flush();
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl('http://woanders:8002');
+      backend.hold!.complete();
+      await run;
+      expect(await OfflineCache.readInventory(), isNull);
+      await ApiConfig.setBaseUrl(home);
+      expect((await OfflineCache.readInventory())!.$1.single.quantity, 3);
+    });
+
     test('eine späte Antwort des alten Servers überschreibt nichts vom neuen', () async {
       const other = 'http://woanders:8002';
       final late = Completer<http.Response>(), real = FoodStockApiClient().httpClient;
