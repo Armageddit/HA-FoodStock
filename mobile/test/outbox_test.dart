@@ -583,6 +583,23 @@ void main() {
     });
   }
 
+  for (final path in ['/inventory', '/products/1/consume']) {
+    test('gerade beschäftigt ($path): wartet und geht mit derselben Kennung noch einmal', () async {
+      backend.stockUp(1, 1, '2031-05-01');
+      backend.answers[path] = (503, {'detail': 'Das Produkt wird gerade an anderer Stelle geändert.'});
+      final b = path == '/inventory' ? add(milk, product: 1) : take(milk, product: 1);
+      expect(await Outbox().book(b), BookingResult.queued);
+      expect((b.rejected, b.error), (false, 'Das Produkt wird gerade an anderer Stelle geändert.'));
+      expect(await stored(), hasLength(1));
+      backend.answers.clear();
+      await Outbox().flush();
+      expect(Outbox().waiting, isEmpty);
+      expect(stock(1), path == '/inventory' ? 2 : 0);
+      final ids = [for (final r in backend.sent('POST', path)) (jsonDecode(r.body) as Map)['client_operation_id']];
+      expect(ids, [b.addId ?? b.takeId, b.addId ?? b.takeId]);
+    });
+  }
+
   test('nur was gespeichert ist, gilt als eingereiht', () async {
     SharedPreferencesStorePlatform.instance = FullStorage();
     await restart();

@@ -9,14 +9,15 @@ import '../../models/inventory_entry.dart';
 import '../../models/product.dart';
 import '../../scan/fefo.dart';
 import '../../services/foodstock_api_client.dart';
+import '../../services/inventory_service.dart';
 import '../../services/product_service.dart';
 import '../../services/server_version.dart';
 import 'dialogs.dart';
 import 'server_address.dart' show MessageBox, SmallSpinner;
 import 'tab_loader.dart' show formatDate, packageText;
 
-/// Gezählter Bestand und der, den das Backend nach der Korrektur meldet.
-typedef StockCorrection = ({int counted, int stock});
+/// Bestand vor der Korrektur, der gezählte und der, den das Backend danach meldet.
+typedef StockCorrection = ({int before, int counted, int stock});
 
 /// Fragt den gezählten Bestand und den Grund ab und bucht die Differenz zu [stock].
 /// Stehen mehr Packungen in der Liste als gezählt, muss klar sein, welche fehlen.
@@ -41,7 +42,9 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
   /// Gilt für alle Versuche in diesem Dialog, damit das Backend nur einmal bucht.
   final _operationId = const Uuid().v4();
   late final _reason = TextEditingController()..addListener(() => setState(() {}));
-  late int _counted = widget.stock < 0 ? 0 : widget.stock;
+  late int _stock = widget.stock;
+  late List<InventoryEntry> _packages = widget.packages;
+  late int _counted = max(0, _stock);
   bool _saving = false;
 
   /// Der letzte Versuch ist vielleicht angekommen. Dann darf sich nichts mehr
@@ -49,25 +52,25 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
   bool _unclear = false;
   String? _error;
 
-  int get _delta => _counted - widget.stock;
-  late final _listed = _sum(widget.packages);
+  int get _delta => _counted - _stock;
+  int get _listed => _sum(_packages);
 
   /// So viel steht zu viel in der Liste. Ältere Server können es nicht austragen.
   int get _surplus => ServerVersion.isRecent ? max(0, _listed - _counted) : 0;
 
   /// Packungen mit demselben MHD und Lagerort sehen gleich aus und stehen in einer Zeile.
-  late final List<List<InventoryEntry>> _rows = () {
+  List<List<InventoryEntry>> get _rows {
     final rows = <(DateTime?, int?), List<InventoryEntry>>{};
-    for (final e in widget.packages) {
+    for (final e in _packages) {
       (rows[(e.expirationDate, e.storageLocationId)] ??= []).add(e);
     }
     return rows.values.toList();
-  }();
+  }
 
   /// Wie viel je Zeile fehlt. Vorgeschlagen ist das früheste MHD.
   late List<int> _gone = _proposal();
   List<int> _proposal() {
-    final plan = fefoPlan(widget.packages, _surplus);
+    final plan = fefoPlan(_packages, _surplus);
     return [for (final row in _rows) plan.where((p) => row.contains(p.$1)).fold(0, (sum, p) => sum + p.$2)];
   }
 
@@ -78,7 +81,7 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
   bool get _complete =>
       (_delta != 0 || _surplus > 0) && _chosen == _surplus && _reason.text.trim().length >= 3;
 
-  List<(InventoryEntry, int)> get _packages =>
+  List<(InventoryEntry, int)> get _missing =>
       [for (final (i, row) in _rows.indexed) ...fefoPlan(row, _gone[i])];
 
   @override
@@ -95,25 +98,47 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
     });
     try {
       final stock = await ProductService().correctStock(widget.product.id,
-          delta: _delta, reason: _reason.text.trim(), operationId: _operationId, packages: _packages);
-      if (mounted) Navigator.pop(context, (counted: _counted, stock: stock));
+          delta: _delta, reason: _reason.text.trim(), operationId: _operationId, packages: _missing);
+      if (mounted) Navigator.pop(context, (before: _stock, counted: _counted, stock: stock));
     } on FoodStockApiException catch (e) {
+      // Dann ist sicher nichts gebucht. Meist hat inzwischen jemand anders etwas entnommen.
+      final refused = const {404, 409, 422}.contains(e.statusCode);
+      final reloaded = refused && await _reload();
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _unclear = _unclear || e.isOffline || e.statusCode >= 500;
-        _error = _unclear
-            ? '${e.message}\nOb die Korrektur angekommen ist, ist offen. „Erneut versuchen“ bucht sie nicht doppelt.'
-            : e.message;
+        _unclear = !refused && (_unclear || e.isOffline || e.statusCode >= 500);
+        _error = [
+          e.message,
+          if (reloaded) 'Der Bestand ist neu geladen. Bitte prüfe deine Angaben noch einmal.',
+          if (_unclear)
+            'Ob die Korrektur angekommen ist, ist offen. „Erneut versuchen“ bucht sie nicht doppelt.',
+        ].join('\n');
       });
+    }
+  }
+
+  Future<bool> _reload() async {
+    try {
+      final product = await ProductService().getProduct(widget.product.id);
+      final packages = await InventoryService().getInventoryForProduct(widget.product.id);
+      if (!mounted) return false;
+      setState(() {
+        _stock = product.stock;
+        _packages = packages;
+        _gone = _proposal();
+      });
+      return true;
+    } on FoodStockApiException catch (_) {
+      return false; // Der Grund der Ablehnung sagt schon genug.
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.product;
-    final change = 'Von ${widget.stock} auf $_counted ${p.unit}, also ${_delta.abs()}';
-    final canReduce = ServerVersion.isRecent || widget.stock <= 0;
+    final change = 'Von $_stock auf $_counted ${p.unit}, also ${_delta.abs()}';
+    final canReduce = ServerVersion.isRecent || _stock <= 0;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -132,8 +157,8 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
                 child: Center(
                   child: QuantityStepper(
                     value: _counted,
-                    min: !canReduce ? widget.stock : max(0, widget.stock - _maxDelta),
-                    max: widget.stock + _maxDelta,
+                    min: !canReduce ? _stock : max(0, _stock - _maxDelta),
+                    max: _stock + _maxDelta,
                     onChanged: (v) => setState(() {
                       _counted = v;
                       _gone = _proposal();
@@ -196,7 +221,7 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
     if (_unclear) {
       return [
         const SizedBox(height: 8),
-        for (final (e, quantity) in _packages)
+        for (final (e, quantity) in _missing)
           Text('$quantity × ${packageText(e, widget.places[e.storageLocationId])}', textAlign: TextAlign.center),
       ];
     }

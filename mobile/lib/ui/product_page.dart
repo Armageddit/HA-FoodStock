@@ -42,10 +42,15 @@ class _ProductPageState extends State<ProductPage> {
 
   late int _stock = widget.product.stock;
 
-  /// Packungen unter „Bestand“. Zusammen sind es mehr als [_stock], wenn nach
-  /// unten korrigiert wurde: Bis 1.0.3 trägt das Backend dabei keine Packung aus.
+  /// Packungen unter „Bestand“ und wie viel davon zu viel dort steht. Das kommt
+  /// vor, wenn ein Server bis 1.0.3 beim Verringern keine Packung ausgetragen
+  /// hat. Er nennt es auch nicht, dann zählt die Summe der Packungen.
   List<InventoryEntry>? _packages;
-  int get _listed => _packages?.fold<int>(0, (sum, e) => sum + e.quantity) ?? 0;
+  late int? _surplus = widget.product.surplus;
+  int get _listed => switch (_surplus) {
+        final surplus? => max(0, _stock) + surplus,
+        null => _packages?.fold<int>(0, (sum, e) => sum + e.quantity) ?? 0,
+      };
 
   List<StorageLocation>? _locations;
   String? _error, _info;
@@ -87,6 +92,7 @@ class _ProductPageState extends State<ProductPage> {
       if (mounted) {
         setState(() {
           _stock = product.stock;
+          _surplus = product.surplus;
           _packages = packages;
         });
       }
@@ -131,13 +137,12 @@ class _ProductPageState extends State<ProductPage> {
 
   Future<void> _correct() async {
     if (!await _readyToBook() || !mounted) return;
-    final before = _stock;
     final result = await showDialog<StockCorrection>(
       context: context,
       barrierDismissible: false,
       builder: (_) => CorrectStockDialog(
         product: widget.product,
-        stock: before,
+        stock: _stock,
         packages: _packages!,
         places: {for (final l in _locations ?? const <StorageLocation>[]) l.id: l.name},
       ),
@@ -147,11 +152,12 @@ class _ProductPageState extends State<ProductPage> {
       final unit = widget.product.unit;
       setState(() {
         _stock = result.stock;
+        if (_surplus != null) _surplus = 0;
         _info = result.stock != result.counted
             ? 'Bestand korrigiert. Inzwischen wurde noch etwas gebucht, jetzt sind es ${result.stock} $unit.'
-            : result.stock == before
-                ? 'Die fehlenden Packungen sind ausgetragen. Es bleiben $before $unit.'
-                : 'Bestand korrigiert: von $before auf ${result.stock} $unit.';
+            : result.stock == result.before
+                ? 'Die fehlenden Packungen sind ausgetragen. Es bleiben ${result.stock} $unit.'
+                : 'Bestand korrigiert: von ${result.before} auf ${result.stock} $unit.';
       });
     }
     // Auch nach einem Abbruch: Der letzte Versuch kann angekommen sein.

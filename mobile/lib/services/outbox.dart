@@ -96,7 +96,8 @@ class Outbox extends ChangeNotifier {
 
   // ─── Buchen ──────────────────────────────────────────────────────────
 
-  /// Speichert die Buchung und sendet sie. Ohne Verbindung wartet sie.
+  /// Speichert die Buchung und sendet sie. Ohne Verbindung wartet sie, auch
+  /// wenn der Server gerade keine Zeit hat (502 bis 504).
   ///
   /// Lehnt der Server sie sofort ab, wird sie nicht aufbewahrt und die
   /// Ausnahme geht an den Aufrufer, der die Eingaben noch hat.
@@ -116,7 +117,8 @@ class Outbox extends ChangeNotifier {
       _direct.remove(b);
       final failure = _failures.remove(b);
       if (!_all.contains(b)) return BookingResult.sent;
-      final refused = failure != null && failure.statusCode >= 400 && !failure.isUnauthorized;
+      final refused =
+          failure != null && failure.statusCode >= 400 && failure.statusCode <= 500 && !failure.isUnauthorized;
       if (refused && !b.taken) {
         await discard(b);
         throw failure;

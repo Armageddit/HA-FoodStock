@@ -190,14 +190,36 @@ void main() {
         });
       }
 
-      testWidgets('eine Packung ist inzwischen weg: Grund anzeigen, nichts gebucht', (t) async {
+      testWidgets('eine Packung ist inzwischen weg: neu laden und noch einmal fragen', (t) async {
         await openProduct(t, 'Hof Butter');
         await less(t, 1);
         backend.inventory.first['quantity'] = 0;
         await tap(t, correct);
-        expect(find.text('Diese Packung ist nicht mehr im Bestand'), findsOneWidget);
-        await tap(t, find.text('Abbrechen'));
-        expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
+        expect(find.textContaining('Diese Packung ist nicht mehr im Bestand\nDer Bestand ist neu geladen.'),
+            findsOneWidget);
+        expect(find.text('Von 3 auf 4 Stück, also 1 mehr, ohne MHD.'), findsOneWidget);
+        expect(find.text('Welche fehlt?'), findsNothing);
+        for (var i = 0; i < 2; i++) {
+          await tap(t, inDialog(find.byTooltip('Weniger')).first);
+        }
+        await tap(t, correct);
+        expect(find.text('Bestand korrigiert: von 3 auf 2 Stück.'), findsOneWidget);
+        expect(quantities(), [0, 2]);
+      });
+
+      testWidgets('gerade beschäftigt: dieselbe Korrektur noch einmal', (t) async {
+        backend.stockUp(1, 3, '2031-08-01');
+        await openProduct(t, 'Hof Butter');
+        await less(t, 2);
+        backend.answers[path] = (503, {'detail': 'Das Produkt wird gerade an anderer Stelle geändert.'});
+        await tap(t, correct);
+        expect(find.textContaining('an anderer Stelle geändert.\nOb die Korrektur'), findsOneWidget);
+        expect(find.text('2 × MHD 01.05.2031'), findsOneWidget);
+        backend.answers.clear();
+        await tap(t, find.text('Erneut versuchen'));
+        final [first, second] = [for (final r in backend.sent('POST', path)) r.body];
+        expect(second, first);
+        expect(find.text('Bestand korrigiert: von 8 auf 6 Stück.'), findsOneWidget);
       });
 
       testWidgets('Server 1.0.3: verringern geht nicht, erhöhen schon', (t) async {
@@ -231,6 +253,8 @@ void main() {
       });
 
       testWidgets('lässt es sich mit derselben Menge richtigstellen', (t) async {
+        await show(t, const ProductListPage(active: true));
+        expect(find.textContaining('Unter „Bestand“ stehen 2 Stück zu viel. Bitte korrigieren.'), findsOneWidget);
         await openProduct(t, 'Hof Butter');
         expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);
         await tap(t, find.text('Korrigieren'));
@@ -268,6 +292,8 @@ void main() {
         await tap(t, find.text('Abbrechen'));
         expect(find.textContaining('stehen noch 5 Stück.'), findsOneWidget);
         expect(find.textContaining('austragen'), findsNothing);
+        await tap(t, find.byType(BackButton));
+        expect(find.textContaining('zu viel'), findsNothing);
       });
     });
 
@@ -477,22 +503,26 @@ void main() {
       String utc(DateTime local) => local.toUtc().toIso8601String().replaceFirst('Z', '');
       final now = DateTime.now();
       backend
+        ..version = '1.0.4'
         ..addProduct(code, 'Butter', brand: 'Hof')
         ..addProduct('96385074', 'Reis')
-        ..log(1, 'added', 3, 'eingelagert', at: utc(DateTime(2026, 7, 1, 9, 5)))
+        ..log(1, 'added', 3, 'eingelagert', at: utc(DateTime(2026, 7, 1, 9, 5)), until: '2031-08-05')
         ..log(2, 'consumed', -1, 'geöffnet', at: utc(DateTime(now.year, now.month, now.day, 0, 1)), user: 'kind')
         ..log(1, 'consumed', -2, 'verbraucht', at: utc(DateTime(now.year, now.month, now.day, 0, 2)))
-        ..log(1, 'corrected', -4, 'Schimmel', at: utc(DateTime(now.year, now.month, now.day, 0, 2)))
+        ..log(1, 'corrected', -4, 'Schimmel',
+            at: utc(DateTime(now.year, now.month, now.day, 0, 2)), until: '2031-05-01')
         ..log(1, 'umgelagert', 0, null, at: utc(DateTime(2026, 7, 1, 9, 4)));
       await show(t, const HistoryPage());
+      t.view.physicalSize = const Size(1080, 2600); // Damit alle Zeilen aufgebaut sind.
+      await t.pumpAndSettle();
       double y(String text) => t.getTopLeft(find.text(text, skipOffstage: false)).dy;
       final order = [
         'Heute',
-        'Korrigiert von test, 00:02\nGrund: Schimmel',
+        'Korrigiert von test, 00:02\nMHD 01.05.2031\nGrund: Schimmel',
         'Verbraucht von test, 00:02',
         'Verbraucht von kind, 00:01\nGrund: geöffnet',
         '01.07.2026',
-        'Eingelagert von test, 09:05',
+        'Eingelagert von test, 09:05\nMHD 05.08.2031',
         'umgelagert von test, 09:04',
       ].map(y).toList();
       expect(order, [...order]..sort());

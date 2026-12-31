@@ -18,6 +18,9 @@ class Product {
   final bool active;
   final int stock; // derived from backend
 
+  /// So viel steht mehr unter „Bestand“, als [stock] sagt. null bei Servern bis 1.0.3.
+  final int? surplus;
+
   Product({
     required this.id,
     this.barcode,
@@ -32,6 +35,7 @@ class Product {
     this.idealStock,
     required this.active,
     required this.stock,
+    this.surplus,
   });
 
   /// Ändert sich mit dem Bild. null heißt, dass es keins gibt.

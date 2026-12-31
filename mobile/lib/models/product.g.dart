@@ -21,6 +21,7 @@ Product _$ProductFromJson(Map<String, dynamic> json) => Product(
   idealStock: (json['ideal_stock'] as num?)?.toInt(),
   active: json['active'] as bool,
   stock: (json['stock'] as num).toInt(),
+  surplus: (json['surplus'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
@@ -37,4 +38,5 @@ Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
   'ideal_stock': instance.idealStock,
   'active': instance.active,
   'stock': instance.stock,
+  'surplus': instance.surplus,
 };

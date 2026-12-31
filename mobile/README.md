@@ -61,7 +61,8 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
 | andere 4xx | bleibt mit Grund stehen, bis der Nutzer sie erneut sendet oder verwirft |
 
 - Bei 4xx und 5xx warten nur spätere Buchungen desselben Artikels. Bekommt der Nutzer den Fehler
-  sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt.
+  sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt. Bei 502 bis 504
+  wartet sie wie ohne Verbindung: Der Server ist nur gerade beschäftigt oder nicht zu erreichen.
 - „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
 - Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
   vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
@@ -101,7 +102,9 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   nennt dem Server immer die Packungen, auch wenn es nichts zu wählen gab. So fällt auf, wenn
   inzwischen jemand anders etwas entnommen hat.
 - Ein älterer Server ließ beim Verringern alle Packungen stehen. Zeigt „Bestand“ deshalb mehr, als da
-  ist, lässt es sich ab 1.0.4 mit „Korrigieren“ richtigstellen, auch ohne die Menge zu ändern.
+  ist (`surplus`), lässt es sich ab 1.0.4 mit „Korrigieren“ richtigstellen, auch ohne die Menge zu
+  ändern. „Welche fehlen?“ richtet sich deshalb nach den Packungen in der Liste, nicht nach der
+  Differenz zum Gesamtbestand.
 - Ab 1.0.4 beendet ein neues Passwort alle Anmeldungen. Die App kündigt das an.
 
 ### Produktbilder

@@ -87,7 +87,11 @@ class _HistoryPageState extends State<HistoryPage> {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      subtitle: Text('$label von ${t.username}, ${_time(t.createdAt)}${ownReason ? '\nGrund: $reason' : ''}'),
+      subtitle: Text([
+        '$label von ${t.username}, ${_time(t.createdAt)}',
+        if (t.expirationDate case final date?) 'MHD ${formatDate(date)}',
+        if (ownReason) 'Grund: $reason',
+      ].join('\n')),
       trailing: t.quantityDelta == 0
           ? null
           : Text('${t.quantityDelta > 0 ? '+' : '−'}${t.quantityDelta.abs()} $unit'),

@@ -115,7 +115,8 @@ class FakeBackend {
       });
 
   /// [at] ist UTC ohne Zeitzone, so antwortet das Backend mit SQLite.
-  void log(int productId, String event, int delta, String? reason, {String at = '2026-01-01T12:00:00', String? user}) =>
+  void log(int productId, String event, int delta, String? reason,
+          {String at = '2026-01-01T12:00:00', String? user, String? until}) =>
       transactions.add({
         'Transaction': {
           'id': transactions.length + 1, 'product_id': productId, 'inventory_id': null, 'user_id': 1, //
@@ -123,6 +124,7 @@ class FakeBackend {
         },
         'name': products.firstWhere((p) => p['id'] == productId)['name'],
         'username': user ?? 'test',
+        if (_recent) 'expiration_date': until,
       });
 
   /// Wie im Backend: Fehlmengen zählen gegen den Bestand, die Packungen bleiben.
@@ -174,7 +176,13 @@ class FakeBackend {
 
   (int, Object) _answer(http.Request r, String path) {
     Map<String, dynamic> body() => jsonDecode(r.body) as Map<String, dynamic>;
-    Map<String, dynamic> withStock(Map<String, dynamic> p) => {...p, 'stock': _stock(p['id'] as int)};
+    Map<String, dynamic> withStock(Map<String, dynamic> p) {
+      final stock = _stock(p['id'] as int);
+      final there = inventory.where((i) => i['product_id'] == p['id'] && i['status'] == 'active');
+      final listed = there.fold<int>(0, (sum, i) => sum + (i['quantity'] as int));
+      return {...p, 'stock': stock, if (_recent) 'surplus': listed - max(0, stock)};
+    }
+
 
     if (path == '/' && !answers.containsKey('/')) {
       return (200, {'application': 'FoodStock', 'status': 'ok', 'version': version});

@@ -8,6 +8,7 @@ class Transaction {
   final int quantityDelta;
   final String? reason;
   final DateTime createdAt; // Ortszeit
+  final DateTime? expirationDate; // der Packung, ab 1.0.4
 
   const Transaction({
     required this.id,
@@ -18,6 +19,7 @@ class Transaction {
     required this.quantityDelta,
     this.reason,
     required this.createdAt,
+    this.expirationDate,
   });
 
   /// Das Backend verschachtelt: `{"Transaction": {…}, "name": …, "username": …}`.
@@ -32,6 +34,7 @@ class Transaction {
       quantityDelta: booking['quantity_delta'] as int,
       reason: booking['reason'] as String?,
       createdAt: localTime(booking['created_at'] as String),
+      expirationDate: DateTime.tryParse(json['expiration_date'] as String? ?? ''),
     );
   }
 }

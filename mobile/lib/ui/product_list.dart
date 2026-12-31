@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/brand.dart';
 import '../models/product.dart';
+import '../services/auth_service.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
 import 'inventory_list.dart' show SearchField;
@@ -74,11 +75,15 @@ class _ProductListPageState extends State<ProductListPage> {
                   itemCount: products.length,
                   itemBuilder: (context, i) {
                     final p = products[i];
-                    final barcode = p.barcode ?? '';
+                    final surplus = AuthService.isAdmin ? p.surplus ?? 0 : 0;
+                    final details = [
+                      if (p.barcode case final code? when code.isNotEmpty) code,
+                      if (surplus > 0) 'Unter „Bestand“ stehen $surplus ${p.unit} zu viel. Bitte korrigieren.',
+                    ];
                     return ListTile(
                       leading: ProductImage(p.id, p.imageVersion),
                       title: Text(_title(p)),
-                      subtitle: barcode.isEmpty ? null : Text(barcode),
+                      subtitle: details.isEmpty ? null : Text(details.join('\n')),
                       trailing: Text('${p.stock} ${p.unit}'),
                       onTap: () => _edit(p, reload),
                     );

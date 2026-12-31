@@ -214,10 +214,16 @@ void main() {
     await expectLater(correct(-4, [(late, 4)]), failsWith(409, 'nicht genug'));
     await expectLater(correct(0, []), failsWith(422, 'darf nicht 0 sein'));
     expect(await quantities(), [3, 3], reason: 'bei Ablehnung wird nichts gebucht');
+    expect((await products.getProduct(product.id)).surplus, 0);
     expect(await correct(-2, [(soon, 1), (late, 1)]), 4);
     expect(await quantities(), [2, 2]);
     expect(await correct(-4, [(soon, 2), (late, 2)]), 0);
     expect(await quantities(), isEmpty);
+    final dates = {
+      for (final t in await TransactionService().getTransactions())
+        if (t.productId == product.id && t.quantityDelta < 0) t.expirationDate,
+    };
+    expect(dates, {DateTime(2031, 5), DateTime(2031, 8)}, reason: 'der Verlauf nennt das MHD');
   }, skip: skip);
 
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
