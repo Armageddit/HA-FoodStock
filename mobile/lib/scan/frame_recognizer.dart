@@ -50,11 +50,7 @@ class MlKitRecognizer implements FrameRecognizer {
       (sideways ? frame.width : frame.height).toDouble(),
     );
     final read = await _text.processImage(_input(frame));
-    return joinWords([
-      for (final block in read.blocks)
-        for (final line in block.lines)
-          if (line.elements.isNotEmpty) [for (final e in line.elements) (text: e.text, box: e.boundingBox)],
-    ], size);
+    return joinLines([for (final block in read.blocks) ...block.lines], size);
   }
 
   @override
@@ -65,6 +61,28 @@ class MlKitRecognizer implements FrameRecognizer {
   Future<void> close() async {
     await _barcodes.close();
     await _text.close();
+  }
+
+  /// Text und Lage der erkannten Zeilen, wie [joinWords] sie braucht.
+  static String joinLines(List<TextLine> lines, Size image) {
+    final filled = [for (final line in lines) if (line.elements.isNotEmpty) line];
+    return joinWords(
+      [
+        for (final line in filled) [for (final e in line.elements) (text: e.text, box: e.boundingBox)],
+      ],
+      image,
+      turns: [for (final line in filled) quarterTurns(_direction(line))],
+    );
+  }
+
+  /// Vom ersten zum letzten Zeichen der Zeile. [TextLine.angle] taugt dafür
+  /// nicht: ML Kit rechnet nur die Rahmen und Ecken ins aufrechte Bild um.
+  static Offset _direction(TextLine line) {
+    final symbols = [for (final e in line.elements) ...e.symbols];
+    if (symbols.length > 1) return symbols.last.boundingBox.center - symbols.first.boundingBox.center;
+    if (line.cornerPoints.length < 2) return Offset.zero;
+    final [start, end, ...] = line.cornerPoints;
+    return Offset((end.x - start.x).toDouble(), (end.y - start.y).toDouble());
   }
 
   static InputImage _input(CameraFrame frame) => InputImage.fromBytes(

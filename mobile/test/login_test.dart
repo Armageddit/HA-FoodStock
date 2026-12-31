@@ -1,11 +1,17 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/core/app_theme.dart';
 import 'package:foodstockmobile/main.dart';
 import 'package:foodstockmobile/services/api_config.dart';
+import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
@@ -18,10 +24,20 @@ void main() {
     backend = FakeBackend();
   });
 
-  void saved({String? token, String url = 'http://zuhause:8002'}) => FlutterSecureStorage.setMockInitialValues({
-        'foodstock_home_url': url,
+  void saved({String? token, String? url = 'http://zuhause:8002', String? server}) =>
+      FlutterSecureStorage.setMockInitialValues({
+        'foodstock_home_url': ?url,
         'foodstock_access_token': ?token,
+        'foodstock_token_server': ?server,
       });
+
+  Future<String?> stored(String key) => const FlutterSecureStorage().read(key: key);
+
+  /// An welche Rechner ein Token ging.
+  Set<String> tokenSentTo() => {
+        for (final r in backend.requests)
+          if (r.headers.keys.any((k) => k.toLowerCase() == 'authorization')) r.url.host,
+      };
 
   Future<void> start(WidgetTester t) async {
     await t.pumpWidget(const FoodStockApp());
@@ -93,6 +109,94 @@ void main() {
     expect(await const FlutterSecureStorage().read(key: 'foodstock_access_token'), isNull);
   });
 
+  group('die Anmeldung gilt nur bei dem Server, der sie ausgestellt hat', () {
+    testWidgets('nach dem Update bleibt man angemeldet, der Token gehört zur gespeicherten Adresse', (t) async {
+      saved(token: 'alt');
+      await start(t);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(await stored('foodstock_token_server'), 'http://zuhause:8002');
+    });
+
+    testWidgets('neue Adresse in den Einstellungen führt zur Anmeldung', (t) async {
+      saved(token: 'alt');
+      await start(t);
+      await tap(t, find.text('Optionen'));
+      await tap(t, find.text('Adresse speichern'));
+      expect(find.byType(NavigationBar), findsOneWidget, reason: 'dieselbe Adresse ändert nichts');
+      // Die Meldung am unteren Rand läge sonst über dem Anmelde-Knopf.
+      for (var i = 0; i < 7; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+
+      await t.ensureVisible(find.widgetWithText(TextFormField, 'FoodStock-Adresse', skipOffstage: false));
+      await t.pump();
+      await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse'), 'fremd:8002');
+      await tap(t, find.text('Adresse speichern'));
+      expect(find.text('Anmelden'), findsOneWidget);
+      expect(find.text(AuthService.otherServer), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'http://fremd:8002'), findsOneWidget);
+      expect(tokenSentTo(), {'zuhause'});
+      expect(await stored('foodstock_access_token'), isNull);
+
+      await t.enterText(find.widgetWithText(TextFormField, 'Benutzername'), 'test');
+      await t.enterText(find.widgetWithText(TextFormField, 'Passwort'), 'geheim');
+      await tap(t, find.text('Anmelden'));
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(await stored('foodstock_token_server'), 'http://fremd:8002');
+    });
+
+    testWidgets('andere Adresse beim Wiederverbinden: anmelden statt den Token hinzuschicken', (t) async {
+      saved(token: 'alt');
+      backend.offline = true;
+      await start(t);
+      backend.offline = false;
+      await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse'), 'fremd:8002');
+      await tap(t, find.text('Wiederverbinden'));
+      expect(find.text(AuthService.otherServer), findsOneWidget);
+      expect(find.text('Passwort'), findsOneWidget);
+      expect(tokenSentTo(), {'zuhause'});
+
+      // Auch nach einem Neustart der App nicht.
+      await t.pumpWidget(const SizedBox());
+      FoodStockApiClient().clearAccessToken();
+      await start(t);
+      expect(find.text('Anmelden'), findsOneWidget);
+      expect(tokenSentTo(), {'zuhause'});
+    });
+
+    testWidgets('ist keine Adresse gespeichert, bekommt auch die Vorgabe den Token nicht', (t) async {
+      saved(token: 'alt', url: null);
+      await start(t);
+      expect(find.text('Anmelden'), findsOneWidget);
+      expect(tokenSentTo(), isEmpty);
+    });
+  });
+
+  test('Adresse und Token liegen im selben, verschlüsselten Speicher', () {
+    // Liest nur einer der beiden unverschlüsselt, verschiebt das Plugin beim
+    // nächsten Token-Zugriff auch die Adresse, und sie ist dort nicht mehr zu finden.
+    expect(secureStorage.aOptions.params['encryptedSharedPreferences'], 'true');
+    final own = [
+      for (final file in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (file.path.endsWith('.dart') && file.readAsStringSync().contains('FlutterSecureStorage(')) file.path,
+    ];
+    expect(own, ['lib/services/secure_storage.dart']);
+  });
+
+  test('Android sichert weder Adresse noch Anmeldung', () {
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('android:allowBackup="false"'));
+    expect(manifest, contains('android:dataExtractionRules="@xml/data_extraction_rules"'));
+    final rules = File('android/app/src/main/res/xml/data_extraction_rules.xml').readAsStringSync();
+    for (final part in ['cloud-backup', 'device-transfer']) {
+      final body = rules.split('<$part>')[1].split('</$part>')[0];
+      for (final domain in ['root', 'file', 'database', 'sharedpref', 'external']) {
+        expect(body, contains('<exclude domain="$domain" path="."/>'), reason: part);
+      }
+      expect(body, isNot(contains('<include')));
+    }
+  });
+
   testWidgets('alle Tabs lassen sich öffnen', (t) async {
     saved(token: 'alt');
     backend
@@ -133,5 +237,27 @@ void main() {
     expect(report.ok, isTrue);
     expect(backend.requests, hasLength(1));
     expect(backend.requests.single.headers.keys.map((k) => k.toLowerCase()), isNot(contains('authorization')));
+  });
+
+  test('eine wiederholte Anfrage an den alten Server bekommt den neuen Token nicht', () async {
+    saved();
+    await ApiConfig.setBaseUrl('http://zuhause:8002');
+    var loggedOut = false;
+    final sent = <(String, String?)>[];
+    final api = FoodStockApiClient()
+      ..setAccessToken('alt')
+      ..onUnauthorized = () => loggedOut = true;
+    addTearDown(() => api.onUnauthorized = null);
+    api.httpClient = MockClient((request) async {
+      sent.add((request.url.host, request.headers['Authorization']));
+      if (sent.length > 1) return http.Response('{}', 401);
+      // Währenddessen meldet sich der Nutzer bei einem anderen Server an.
+      await ApiConfig.setBaseUrl('http://fremd:8002');
+      api.setAccessToken('neu');
+      throw http.ClientException('Verbindung verloren');
+    });
+    await expectLater(api.getJson('/products'), throwsA(isA<FoodStockApiException>()));
+    expect(sent, [('zuhause', 'Bearer alt'), ('zuhause', null)]);
+    expect(loggedOut, isFalse, reason: 'das 401 gilt nicht der neuen Anmeldung');
   });
 }

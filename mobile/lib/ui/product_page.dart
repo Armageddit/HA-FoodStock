@@ -164,7 +164,7 @@ class _ProductPageState extends State<ProductPage> {
   Widget build(BuildContext context) {
     const gap = SizedBox(height: 16);
     final locations = _locations ?? const <StorageLocation>[];
-    final hasBarcode = (widget.product.barcode ?? '').isNotEmpty;
+    final savedBarcode = widget.product.barcode ?? '', barcode = _barcode.text.trim();
     return PopScope(
       canPop: !_changed && !_saving,
       onPopInvokedWithResult: (didPop, _) {
@@ -191,15 +191,18 @@ class _ProductPageState extends State<ProductPage> {
                     _text(_category, 'Kategorie', 120),
                     gap,
                     _text(_barcode, 'Barcode', 14, digits: true),
-                    if (hasBarcode)
+                    if (savedBarcode.isNotEmpty || barcode.isNotEmpty)
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
-                          onPressed: _busy ? null : _refresh,
+                          // Der Server sucht mit dem gespeicherten Barcode.
+                          onPressed: _busy || barcode != savedBarcode ? null : _refresh,
                           icon: _searching ? const SmallSpinner() : const Icon(Icons.sync),
                           label: const Text('Daten aktualisieren'),
                         ),
                       ),
+                    if (barcode != savedBarcode)
+                      const Text('Der Barcode ist geändert. Bitte erst speichern, dann aktualisieren.'),
                     gap,
                     InputDecorator(
                       decoration: const InputDecoration(
@@ -276,7 +279,7 @@ class _ProductPageState extends State<ProductPage> {
 
   Widget _text(TextEditingController controller, String label, int max, {bool digits = false, String? hint}) => TextField(
         controller: controller,
-        readOnly: _saving,
+        readOnly: _busy,
         keyboardType: digits ? TextInputType.number : null,
         inputFormatters: [
           if (digits) FilteringTextInputFormatter.digitsOnly,

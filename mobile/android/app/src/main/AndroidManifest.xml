@@ -3,8 +3,12 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- Keine Sicherung: Adresse und Anmeldung bleiben auf dem Gerät. Ab Android 12
+         gilt für die Übertragung auf ein neues Handy nur dataExtractionRules. -->
     <application
         android:label="foodstockmobile"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

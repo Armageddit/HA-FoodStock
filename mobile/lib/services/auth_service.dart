@@ -1,7 +1,8 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
 import '../models/user.dart';
+import 'api_config.dart';
+import 'app_config_storage.dart';
 import 'foodstock_api_client.dart';
+import 'secure_storage.dart';
 
 enum SessionState { none, valid, expired, unreachable }
 
@@ -12,25 +13,36 @@ class SessionCheck {
   const SessionCheck(this.state, {this.user, this.message});
 }
 
-/// Anmeldung am Backend. Gespeichert wird nur der Token, nie das Passwort.
+/// Anmeldung am Backend. Gespeichert werden der Token und die Adresse, bei der
+/// er ausgestellt wurde, nie das Passwort.
 class AuthService {
   static const _tokenKey = 'foodstock_access_token';
-  static const _secure = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  static const _serverKey = 'foodstock_token_server';
+  static const otherServer = 'Unter dieser Adresse bist du noch nicht angemeldet. Bitte neu anmelden.';
 
   final FoodStockApiClient _api = FoodStockApiClient();
 
   bool get hasToken => _api.hasToken;
 
+  /// Lädt die gespeicherte Anmeldung. Vorher muss [ApiConfig.load] gelaufen sein.
   Future<void> loadToken() async {
-    final token = await _secure.read(key: _tokenKey);
-    if (token != null && token.isNotEmpty) _api.setAccessToken(token);
+    final token = await secureStorage.read(key: _tokenKey);
+    if (token == null || token.isEmpty) return;
+    var server = await secureStorage.read(key: _serverKey);
+    if (server == null) {
+      // Bis Version 0.2.3 fehlte diese Angabe. Der Token gehört dann zur
+      // gespeicherten Adresse, auf keinen Fall zur Vorgabe.
+      if (await AppConfigStorage.readUrl() == null) return;
+      server = ApiConfig.baseUrl;
+      await secureStorage.write(key: _serverKey, value: server);
+    }
+    _api.setAccessToken(token, server: server);
   }
 
   Future<void> logout() async {
     _api.clearAccessToken();
-    await _secure.delete(key: _tokenKey);
+    await secureStorage.delete(key: _tokenKey);
+    await secureStorage.delete(key: _serverKey);
   }
 
   /// Meldet an und speichert den Token. Wirft [FoodStockApiException].
@@ -41,14 +53,21 @@ class AuthService {
     if (token is! String || token.isEmpty) {
       throw const FoodStockApiException(200, 'Der Server hat keinen Anmelde-Token geliefert.');
     }
-    await _secure.write(key: _tokenKey, value: token);
+    // In dieser Reihenfolge gehört auch nach einem Abbruch nie ein Token zur falschen Adresse.
+    await secureStorage.delete(key: _tokenKey);
+    await secureStorage.write(key: _serverKey, value: ApiConfig.baseUrl);
+    await secureStorage.write(key: _tokenKey, value: token);
     _api.setAccessToken(token);
   }
 
   /// Prüft den gespeicherten Token. Er wird nur verworfen, wenn der Server ihn
   /// ausdrücklich ablehnt (401), nicht bei Netz- oder Serverfehlern.
   Future<SessionCheck> checkSession() async {
-    if (!hasToken) return const SessionCheck(SessionState.none);
+    if (!hasToken) {
+      return _api.accessToken == null
+          ? const SessionCheck(SessionState.none)
+          : const SessionCheck(SessionState.expired, message: otherServer);
+    }
     try {
       final data = await _api.getJson('/auth/me') as Map<String, dynamic>;
       return SessionCheck(SessionState.valid, user: User.fromJson(data));

@@ -101,8 +101,10 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _logout() async {
+    // Ohne gültigen Token kommt das vom Wechsel der Adresse in den Einstellungen.
+    final message = _auth.hasToken ? null : AuthService.otherServer;
     await _auth.logout();
-    if (mounted) setState(() => _session = const SessionCheck(SessionState.none));
+    if (mounted) setState(() => _session = SessionCheck(SessionState.none, message: message));
   }
 
   @override
