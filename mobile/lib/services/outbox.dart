@@ -10,6 +10,7 @@ import 'api_config.dart';
 import 'auth_service.dart';
 import 'foodstock_api_client.dart';
 import 'inventory_service.dart';
+import 'new_product_images.dart';
 import 'offline_cache.dart';
 import 'product_service.dart';
 import 'scan_service.dart';
@@ -43,6 +44,7 @@ class Outbox extends ChangeNotifier {
   final _products = ProductService();
   final _inventory = InventoryService();
   final _scan = ScanService();
+  final _images = ImageQueue();
 
   final _all = <PendingBooking>[];
 
@@ -109,6 +111,7 @@ class Outbox extends ChangeNotifier {
     } catch (_) {
       throw const FoodStockApiException(0, 'Die wartenden Buchungen auf dem Handy sind nicht lesbar.');
     }
+    if (b.photoBytes case final bytes?) b.photo ??= await ImageQueue.keepPhoto(bytes);
     b.user ??= AuthService.user.value?.username;
     _all.add(b);
     // Was an einem Fehler hängt, hält nur denselben Artikel auf.
@@ -124,12 +127,14 @@ class Outbox extends ChangeNotifier {
       if (failure != null && b.rejected && !b.taken) {
         _all.remove(b);
         await _save();
+        await ImageQueue.dropPhoto(b.photo);
         notifyListeners();
         throw failure;
       }
     }
     if (!saved) {
       _all.remove(b);
+      await ImageQueue.dropPhoto(b.photo);
       throw const FoodStockApiException(0, 'Die Buchung ließ sich auf dem Handy nicht speichern.');
     }
     notifyListeners();
@@ -151,6 +156,7 @@ class Outbox extends ChangeNotifier {
   Future<void> discard(PendingBooking b) async {
     _all.remove(b);
     await _save();
+    await ImageQueue.dropPhoto(b.photo);
     notifyListeners();
     changed.value++;
   }
@@ -173,6 +179,11 @@ class Outbox extends ChangeNotifier {
         notifyListeners();
         try {
           await _send(b);
+          if (b.publicImage || b.photo != null) {
+            // Erst merken, dann die Buchung entfernen, sonst ginge es dazwischen verloren.
+            await _images.add(ImageJob(
+                id: b.addId!, server: b.server, productId: b.productId!, title: b.title, photo: b.photo));
+          }
           b.sent = true;
           _all.remove(b);
           late |= !_direct.contains(b);

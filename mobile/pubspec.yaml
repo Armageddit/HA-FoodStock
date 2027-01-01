@@ -44,6 +44,9 @@ dependencies:
   # Foto über die Kamera-App des Handys (Ausweichweg für das MHD)
   image_picker: ^1.1.2
 
+  # Ordner der App für Fotos, die noch auf den Server warten
+  path_provider: ^2.1.6
+
   # Einzige Kamera der App: Vorschau und Bildstrom (CameraX)
   camera: ^0.12.1
 

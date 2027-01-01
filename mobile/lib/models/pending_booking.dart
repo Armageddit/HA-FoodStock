@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'brand.dart';
 
@@ -36,6 +37,13 @@ class PendingBooking {
   final int? locationId;
   final String? locationName; // für die Anzeige
 
+  /// Bild zum neuen Produkt: entweder holt es der Server bei Open Food Facts,
+  /// oder es ist ein eigenes Foto. [photo] nennt dessen Datei, [photoBytes] gibt
+  /// es nur, bis die Buchung gespeichert ist. Siehe `ImageQueue`.
+  final bool publicImage;
+  final Uint8List? photoBytes;
+  String? photo;
+
   /// Wer gebucht hat, null wenn die App ohne Verbindung gestartet wurde.
   String? user;
 
@@ -71,6 +79,9 @@ class PendingBooking {
     this.alreadyTaken,
     this.locationId,
     this.locationName,
+    this.publicImage = false,
+    this.photoBytes,
+    this.photo,
     this.user,
     this.taken = false,
     this.rejected = false,
@@ -115,6 +126,8 @@ class PendingBooking {
     alreadyTaken: json['already_taken'] as int?,
     locationId: json['location_id'] as int?,
     locationName: json['location_name'] as String?,
+    publicImage: json['public_image'] as bool? ?? false,
+    photo: json['photo'] as String?,
     user: json['user'] as String?,
     taken: json['taken'] as bool? ?? false,
     rejected: json['rejected'] as bool? ?? false,
@@ -139,6 +152,8 @@ class PendingBooking {
     'already_taken': alreadyTaken,
     'location_id': locationId,
     'location_name': locationName,
+    'public_image': publicImage,
+    'photo': photo,
     'user': user,
     'taken': taken,
     'rejected': rejected,

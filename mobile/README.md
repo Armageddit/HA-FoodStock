@@ -131,7 +131,10 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   `Image.network` oder in voller Größe anzeigen.
 - Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
   Die Kamera der App bleibt dabei aus.
-- Beim Anlegen eines Produkts wird kein Bild geladen oder verschickt.
+- Ein neues Produkt bekommt sein Bild beim Einlagern (nur Administratoren, ab Server 1.0.4): ein eigenes
+  Foto, oder der Server holt es bei Open Food Facts. Die App selbst lädt dort nichts. `ImageQueue` setzt es
+  erst nach der bestätigten Buchung, im Hintergrund. Die Buchung kann daran nicht scheitern, und ein
+  vorhandenes Bild wird nicht ersetzt. Fotos, die noch warten, liegen im Ordner `fotos` der App.
 
 ## Test gegen ein echtes Backend
 

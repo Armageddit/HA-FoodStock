@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/server_version.dart';
@@ -25,6 +26,7 @@ class FakeBackend {
       ..httpClient = MockClient(_handle)
       ..reachable = true
       ..clearAccessToken();
+    ImageQueue.restart();
     Outbox.restart();
     ServerVersion.restart();
     ProductImages.restart();
@@ -265,6 +267,7 @@ class FakeBackend {
         if (name != null)
           'suggestion': {
             'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null, //
+            if (publicImages.containsKey(code)) 'remote_image_url': 'https://images.openfoodfacts.org/$code.jpg',
             if (_since('1.0.6')) 'package_size': packages[code],
           },
       });

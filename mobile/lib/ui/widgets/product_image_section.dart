@@ -13,6 +13,23 @@ import 'dialogs.dart';
 import 'product_image.dart';
 import 'server_address.dart' show MessageBox;
 
+/// Öffnet die Kamera-App des Handys. null, wenn abgebrochen wurde.
+Future<Uint8List?> takeProductPhoto() async {
+  final shot = await ImagePicker()
+      .pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 85);
+  if (shot == null) return null;
+  final file = File(shot.path), bytes = await file.readAsBytes();
+  await file.delete();
+  return bytes;
+}
+
+/// Warum [takeProductPhoto] gescheitert ist, null bei einem anderen Fehler.
+String? photoProblem(Object error) => switch (error) {
+      PlatformException e => 'Die Kamera lässt sich nicht öffnen: ${e.message ?? e.code}',
+      FileSystemException e => 'Das Foto lässt sich nicht lesen: ${e.message}',
+      _ => null,
+    };
+
 /// Das Bild auf der Produktseite. Administratoren können es ändern, das gilt
 /// sofort und nicht erst mit „Speichern“.
 class ProductImageSection extends StatefulWidget {
@@ -52,10 +69,9 @@ class _ProductImageSectionState extends State<ProductImageSection> {
       result = await action();
     } on FoodStockApiException catch (e) {
       error = e.message;
-    } on PlatformException catch (e) {
-      error = 'Die Kamera lässt sich nicht öffnen: ${e.message ?? e.code}';
-    } on FileSystemException catch (e) {
-      error = 'Das Foto lässt sich nicht lesen: ${e.message}';
+    } catch (e) {
+      error = photoProblem(e);
+      if (error == null) rethrow;
     }
     if (!mounted) return null;
     setState(() {
@@ -91,12 +107,7 @@ class _ProductImageSectionState extends State<ProductImageSection> {
   Future<void> _takePhoto() async {
     final photo = await _run('Die Kamera wird geöffnet …', () async {
       await ServerVersion.require(); // Nicht erst nach dem Fotografieren merken, dass es nicht geht.
-      final shot = await ImagePicker()
-          .pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 85);
-      if (shot == null) return null;
-      final file = File(shot.path), bytes = await file.readAsBytes();
-      await file.delete();
-      return bytes;
+      return takeProductPhoto();
     });
     if (photo == null || !mounted) return;
     _photo = photo;

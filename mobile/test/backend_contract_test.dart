@@ -16,6 +16,7 @@ import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/dashboard_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
+import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
@@ -293,6 +294,38 @@ void main() {
     expect((await save(6)).packageSize, 6);
     expect((await save(null)).packageSize, 6);
     await expectLater(save(0), failsWith(422, 'Stück pro Packung muss mindestens 1 sein'));
+  }, skip: skip);
+
+  test('ab 1.0.4 bekommt ein neues Produkt beim Einlagern gleich sein Foto', () async {
+    await AuthService().login(user!, password!);
+    await ServerVersion.refresh();
+    if (!ServerVersion.isRecent) return markTestSkipped('braucht FoodStock 1.0.4');
+    final folder = ImageQueue.folder = Directory.systemTemp.createTempSync('foodstock-fotos');
+    addTearDown(() {
+      ImageQueue.folder = null;
+      folder.deleteSync(recursive: true);
+    });
+    final barcode = (DateTime.now().millisecondsSinceEpoch + 7).toString().substring(0, 13);
+    PendingBooking add(int color) => PendingBooking(
+        server: url!, createdAt: DateTime.now(), addId: id(), barcode: barcode, name: 'Foto $barcode', quantity: 1, //
+        photoBytes: img.encodeJpg(img.fill(img.Image(width: 60, height: 40), color: img.ColorRgb8(color, 0, 0))));
+    final products = ProductService();
+
+    Future<String?> imageAfter(PendingBooking b) async {
+      expect(await Outbox().book(b), BookingResult.sent);
+      await ImageQueue().flush();
+      expect([...ImageQueue().waiting, ...ImageQueue().failed], isEmpty);
+      expect(folder.listSync(), isEmpty);
+      return (await products.getProduct(b.productId!)).imageVersion;
+    }
+
+    final first = add(200), version = await imageAfter(first);
+    expect(version, isNotNull);
+    // Ein zweites Handy hielt das Produkt noch für neu: Das Bild bleibt, eingelagert wird trotzdem.
+    final second = add(20);
+    expect(await imageAfter(second), version);
+    expect(second.productId, first.productId);
+    expect((await products.getProduct(first.productId!)).stock, 2);
   }, skip: skip);
 
   test('ab 1.0.6 kommt die Packungsgröße mit dem Einlagern zum Produkt', () async {

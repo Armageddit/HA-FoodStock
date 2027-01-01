@@ -84,6 +84,11 @@ The user sets the package size while storing: for a new product with FoodStock 1
 the product page as well. Changing it keeps the number of packages, a quantity of loose pieces entered by hand
 stays. A size read from the product name or from Open Food Facts is only offered: chewing gum says 15 pieces, too.
 
+An administrator can give a new product its image right away: a photo taken with the phone, or the one from
+Open Food Facts, which the server fetches. The image is set in the background after the booking is confirmed, so
+the next item can be scanned at once. If it fails, the package stays stored and the app offers to send it again.
+Without a connection, the image waits together with the booking.
+
 ## Finding Stock
 
 The stock page can be filtered by storage location, by expiration date and by the day of storing, each with
@@ -130,7 +135,7 @@ The app works without a connection for storing and consuming items. There is no 
 -   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
 -   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
 -   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
--   Administration, such as users, stock corrections and product images, needs a connection.
+-   Administration, such as users, stock corrections and changing a product image, needs a connection.
 
 ## Navigation
 

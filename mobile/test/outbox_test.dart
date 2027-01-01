@@ -583,7 +583,9 @@ void main() {
       final old = take(milk, product: 1).toJson()
         ..remove('inventory_id')
         ..remove('package_text')
-        ..remove('package_size');
+        ..remove('package_size')
+        ..remove('public_image')
+        ..remove('photo');
       SharedPreferences.setMockInitialValues({'outbox': jsonEncode([old])});
       Outbox.restart();
       await Outbox().flush();

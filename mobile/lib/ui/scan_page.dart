@@ -19,6 +19,7 @@ import '../scan/date_parser.dart' show MaybeMade;
 import '../scan/fefo.dart';
 import '../scan/scan_engine.dart';
 import '../services/api_config.dart';
+import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
 import '../services/offline_cache.dart';
@@ -31,15 +32,20 @@ import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/product_image.dart';
+import 'widgets/product_image_section.dart' show photoProblem, takeProductPhoto;
 import 'widgets/server_address.dart';
 import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate, packageText;
 import 'widgets/waiting_bookings.dart';
+import 'widgets/waiting_images.dart';
 
 enum _Mode { stockIn, stockOut }
 
 /// Barcode → MHD → Datum bestätigen → Formular. Auslagern überspringt das MHD.
 /// Bei mehreren Barcodes im Bild kommt vorher die Auswahl.
 enum _Step { barcode, choose, date, confirmDate, form }
+
+/// Woher das Bild zu einem neuen Produkt kommt.
+enum _Picture { public, photo, none }
 
 enum _Lookup { none, loading, known, suggestion, unknown, failed }
 
@@ -100,6 +106,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int get _size => (_canSetSize ? _chosenSize : null) ?? _savedSize;
   bool get _canSetSize =>
       _lookup == _Lookup.known ? ServerVersion.canChangePackageSize : ServerVersion.hasPackageSize;
+
+  /// Bild zu einem neuen Produkt: eigenes Foto und was gewählt ist.
+  Uint8List? _photo;
+  _Picture? _chosenPicture;
+  bool get _hasPublicPicture => _lookup != _Lookup.known && (_product?.remoteImageUrl ?? '').isNotEmpty;
+  _Picture get _picture => !_asksForPicture
+      ? _Picture.none
+      : _chosenPicture ?? (_hasPublicPicture ? _Picture.public : _Picture.none);
+
+  /// Bilder nimmt der Server erst ab 1.0.4 und nur von Administratoren. Ist das
+  /// Produkt inzwischen doch bekannt, soll ein schon gemachtes Foto nicht verfallen.
+  bool get _asksForPicture =>
+      AuthService.isAdmin &&
+      ServerVersion.isRecent &&
+      (_lookup != _Lookup.known || _photo != null && _product?.imageVersion == null);
+
   DateTime? _date;
   bool _noDate = false;
   DateCapture? _capture;
@@ -283,6 +305,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _byHand = false;
       _savedSize = 1;
       _chosenSize = _sizeHint = null;
+      _photo = _chosenPicture = null;
       _stock = 0;
       _date = null;
       _noDate = false;
@@ -586,6 +609,33 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
   }
 
+  /// Foto vom neuen Produkt, mit der Kamera-App wie auf der Produktseite.
+  Future<void> _takePicture() async {
+    final run = _run;
+    // Im Formular ist die Kamera der App schon aus, und so bleibt sie es auch.
+    setState(() {
+      _phoneCamera = true;
+      _error = null;
+    });
+    Uint8List? photo;
+    String? error;
+    try {
+      photo = await takeProductPhoto();
+    } catch (e) {
+      error = photoProblem(e) ?? 'Das Foto hat nicht geklappt: $e';
+    }
+    _phoneCamera = false;
+    if (!mounted) return;
+    setState(() {
+      if (run != _run) return;
+      _error = error ?? _error;
+      if (photo == null) return;
+      _photo = photo;
+      _chosenPicture = _Picture.photo;
+    });
+    _syncCamera();
+  }
+
   Future<void> _pickDate() async {
     final now = DateTime.now();
     final first = DateTime(now.year - 5), last = DateTime(now.year + 15, 12, 31);
@@ -725,6 +775,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       packageText: package == null ? null : packageText(package, _places[package.storageLocationId]),
       expirationDate: until,
       alreadyTaken: alreadyTaken,
+      publicImage: takeId == null && _picture == _Picture.public,
+      photoBytes: takeId == null && _picture == _Picture.photo ? _photo : null,
       locationId: locationId,
       locationName: _locations?.where((l) => l.id == locationId).firstOrNull?.name,
     );
@@ -826,6 +878,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     ),
                   ),
                   WaitingBookings(note: _queued),
+                  const WaitingImages(),
                   if (_removed) _removedNote(),
                   if (_step == _Step.barcode)
                     SizedBox(
@@ -1193,7 +1246,60 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               ),
           ],
         ),
+        if (_step == _Step.form)
+          ValueListenableBuilder(
+            valueListenable: AuthService.user,
+            builder: (_, _, _) => _asksForPicture ? _pictureField() : const SizedBox.shrink(),
+          ),
       ];
+
+  Widget _pictureField() {
+    final enabled = !_busy && !_phoneCamera;
+    Widget option(_Picture picture, String label, IconData icon, {VoidCallback? action}) => ChoiceChip(
+          avatar: Icon(icon),
+          showCheckmark: false,
+          label: Text(label),
+          selected: _picture == picture,
+          onSelected: enabled ? (_) => action == null ? setState(() => _chosenPicture = picture) : action() : null,
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: InputDecorator(
+        decoration: const InputDecoration(labelText: 'Produktbild', border: OutlineInputBorder()),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              children: [
+                if (_hasPublicPicture) option(_Picture.public, 'Bild von Open Food Facts', Icons.image_search),
+                _photo == null
+                    ? option(_Picture.photo, 'Foto aufnehmen', Icons.photo_camera_outlined, action: _takePicture)
+                    : option(_Picture.photo, 'Eigenes Foto', Icons.photo_outlined),
+                option(_Picture.none, 'Kein Bild', Icons.hide_image_outlined),
+              ],
+            ),
+            if (_picture == _Picture.photo)
+              Wrap(
+                spacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(_photo!, height: 96, fit: BoxFit.contain, cacheHeight: 288),
+                  ),
+                  TextButton.icon(
+                    onPressed: enabled ? _takePicture : null,
+                    icon: const Icon(Icons.replay),
+                    label: const Text('Neu aufnehmen'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   List<Widget> _stockOutFields(Widget gap) {
     if (_lookup == _Lookup.failed) {

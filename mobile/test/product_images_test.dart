@@ -12,13 +12,16 @@ import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
+import 'package:foodstockmobile/ui/widgets/waiting_images.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
@@ -46,6 +49,8 @@ void main() {
       ..addProduct(code, 'Tee');
     folder = Directory.systemTemp.createTempSync('foodstock-test');
     ProductImages.root = Directory('${folder.path}/bilder');
+    ImageQueue.folder = Directory('${folder.path}/fotos');
+    addTearDown(() => ImageQueue.folder = null);
     ProductImages.maxBytes = normalSize;
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
@@ -434,7 +439,6 @@ void main() {
       await tap(t, 'Ohne MHD');
       expect(find.text('Reis'), findsOneWidget);
       expect(find.byType(ProductImage), findsNothing);
-      await tap(t, '1 Stück einlagern');
       expect(backend.requests.where((r) => r.url.path.contains('/image')), hasLength(1));
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 12));
@@ -535,6 +539,253 @@ void main() {
       for (final action in ['Foto aufnehmen', 'Bild aus Open Food Facts holen', 'Bild entfernen']) {
         expect(find.text(action), findsNothing);
       }
+    });
+
+    group('Bild zu einem neuen Produkt beim Einlagern', () {
+      const fresh = '96385074', next = '4006381333931';
+      late FakeHardware hw;
+      late FakeRecognizer ocr;
+      setUp(() {
+        hw = FakeHardware();
+        ocr = FakeRecognizer();
+        backend.suggestions.addAll({fresh: 'Reis', next: 'Nudeln'});
+      });
+
+      List<FileSystemEntity> kept() => ImageQueue.folder!.existsSync() ? ImageQueue.folder!.listSync() : [];
+      List<String> changes(int id) => [
+            for (final r in backend.requests)
+              if (r.method == 'POST' && r.url.path.startsWith('/products/$id/image')) r.url.path.split('/$id/').last,
+          ];
+
+      Future<void> scan(WidgetTester t, [String code = fresh]) async {
+        await t.enterText(find.widgetWithText(TextField, 'EAN von Hand eingeben'), code);
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await settle(t);
+        await tap(t, 'Ohne MHD');
+        if (find.text('Bitte wählen').evaluate().isEmpty) return;
+        await t.ensureVisible(find.byType(DropdownButton<int>));
+        await t.tap(find.byType(DropdownButton<int>));
+        await settle(t);
+        await tap(t, 'Keller');
+      }
+
+      Future<void> open(WidgetTester t) async {
+        await show(t, ScanPage(active: true, onNavigateToHome: () {},
+            engine: ScanEngine(camera: ScanCamera(hw.create), recognizer: ocr)));
+      }
+
+      Future<void> close(WidgetTester t) async {
+        await t.pumpWidget(const SizedBox());
+        await t.pump(const Duration(seconds: 12));
+      }
+
+      bool selected(WidgetTester t, String label) =>
+          t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).selected;
+
+      testWidgets('das von Open Food Facts ist vorgewählt, der nächste Artikel wartet nicht darauf', (t) async {
+        backend.publicImages[fresh] = jpeg(20);
+        final slow = backend.slowReads['/products/2'] = Completer();
+        await open(t);
+        await scan(t);
+        expect(selected(t, 'Bild von Open Food Facts'), isTrue);
+        await tap(t, '1 Stück einlagern');
+        expect(find.text('1 × Reis eingelagert'), findsOneWidget);
+        await scan(t, next);
+        expect(find.text('Bild von Open Food Facts'), findsNothing, reason: 'dort gibt es keins');
+        expect(selected(t, 'Kein Bild'), isTrue);
+        await tap(t, '1 Stück einlagern');
+        expect(backend.inventory, hasLength(2));
+        expect(backend.images, isEmpty);
+        slow.complete();
+        await settle(t);
+        expect(backend.images, {2: backend.publicImages[fresh]});
+        expect([changes(2), changes(3)], [['image/external'], isEmpty]);
+        expect(find.byType(WaitingImages).evaluate().single.size!.height, 0);
+        await close(t);
+      });
+
+      testWidgets('eigenes Foto: die Kamera ist dafür frei, die Eingaben bleiben stehen', (t) async {
+        backend.publicImages[fresh] = jpeg(20);
+        var color = 120, openDuringShot = -1;
+        photograph(t, () {
+          if (shots.length == 1) return null; // abgebrochen
+          openDuringShot = hw.openNow;
+          for (final s in [
+            AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
+            AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+          ]) {
+            t.binding.handleAppLifecycleStateChanged(s);
+          }
+          return (File('${folder.path}/foto.jpg')..writeAsBytesSync(jpeg(color += 10))).path;
+        });
+        await open(t);
+        await scan(t);
+        await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Duftreis');
+        await tap(t, 'Foto aufnehmen');
+        expect(selected(t, 'Bild von Open Food Facts'), isTrue, reason: 'abgebrochen');
+        await tap(t, 'Foto aufnehmen');
+        await tap(t, 'Neu aufnehmen');
+        expect([shots.length, openDuringShot], [3, 0]);
+        expect(selected(t, 'Eigenes Foto'), isTrue);
+        expect(File('${folder.path}/foto.jpg').existsSync(), isFalse);
+        expect(find.text('Duftreis'), findsOneWidget);
+        await tap(t, '1 Stück einlagern');
+        expect(find.text('1 × Duftreis eingelagert'), findsOneWidget);
+        expect(backend.images[2], jpeg(140), reason: 'das zweite Foto');
+        expect(changes(2), ['image']);
+        expect(kept(), isEmpty);
+        expect(hw.openNow, 1, reason: 'bereit für den nächsten Artikel');
+        await close(t);
+      });
+
+      testWidgets('ohne Bild, ohne Rechte oder mit altem Server geht keins an den Server', (t) async {
+        backend.publicImages[fresh] = jpeg(20);
+        await open(t);
+        await scan(t);
+        await tap(t, 'Kein Bild');
+        await tap(t, '1 Stück einlagern');
+        expect(backend.products, hasLength(2));
+        for (final (version, admin) in [('1.0.4', false), ('1.0.3', true)]) {
+          backend
+            ..products.removeWhere((p) => p['barcode'] == fresh)
+            ..version = version
+            ..admin = admin;
+          await AuthService().loadUser();
+          await scan(t);
+          expect(find.text('Produktbild'), findsNothing, reason: '$version, Administrator: $admin');
+          await tap(t, '1 Stück einlagern');
+        }
+        expect(backend.inventory, hasLength(3));
+        expect([...changes(1), ...changes(2)], isEmpty);
+        await close(t);
+      });
+
+      testWidgets('scheitert das Bild, bleibt es eingelagert und lässt sich nachholen', (t) async {
+        photograph(t, photoFile);
+        await open(t);
+        for (final again in [true, false]) {
+          final code = again ? fresh : next, name = again ? 'Reis' : 'Nudeln', id = again ? 2 : 3;
+          backend.answers['/products/$id/image'] = (500, {'detail': 'Die Platte ist voll.'});
+          await scan(t, code);
+          await tap(t, 'Foto aufnehmen');
+          await tap(t, '1 Stück einlagern');
+          expect(find.text('1 × $name eingelagert'), findsOneWidget);
+          final note = find.textContaining('„$name“ ist eingelagert, aber das Bild fehlt: Die Platte ist voll.');
+          expect(note, findsOneWidget);
+          expect(find.textContaining('Optionen → Produkte'), findsOneWidget);
+          expect(kept(), hasLength(1));
+          backend.answers.clear();
+          await tap(t, again ? 'Bild noch einmal senden' : 'Ohne Bild weiter');
+          expect(note, findsNothing);
+          expect([backend.images.containsKey(id), kept()], [again, isEmpty]);
+        }
+        expect(backend.sent('POST', '/inventory'), hasLength(2));
+        expect(backend.inventory, hasLength(2));
+        await close(t);
+      });
+
+      testWidgets('passt auch bei großer Schrift auf ein schmales Handy', (t) async {
+        t.view
+          ..physicalSize = const Size(320, 640)
+          ..devicePixelRatio = 1;
+        t.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(t.view.reset);
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        photograph(t, photoFile);
+        backend
+          ..publicImages[fresh] = jpeg(20)
+          ..answers['/products/2/image'] = (500, {'detail': 'Die Platte ist voll.'});
+        await open(t);
+        await scan(t);
+        await tap(t, 'Foto aufnehmen');
+        expect(find.text('Neu aufnehmen'), findsOneWidget);
+        await tap(t, '1 Stück einlagern');
+        expect(find.textContaining('aber das Bild fehlt'), findsOneWidget);
+        await close(t);
+      });
+
+      testWidgets('gibt es das Produkt inzwischen mit Bild, bleibt dieses', (t) async {
+        photograph(t, photoFile);
+        await open(t);
+        await scan(t);
+        await tap(t, 'Foto aufnehmen');
+        backend
+          ..addProduct(fresh, 'Basmatireis')
+          ..setImage(2, jpeg(200));
+        await tap(t, '1 Stück einlagern');
+        expect(backend.inventory, hasLength(1));
+        expect([backend.images[2], changes(2), kept()], [jpeg(200), isEmpty, isEmpty]);
+        await close(t);
+      });
+
+      testWidgets('ohne Verbindung wartet das Foto mit, auch über einen Neustart', (t) async {
+        photograph(t, photoFile);
+        backend.publicImages[next] = jpeg(20);
+        await open(t);
+        await scan(t, next);
+        backend.offline = true;
+        await tap(t, '1 Stück einlagern');
+        await scan(t);
+        await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Reis');
+        await tap(t, 'Foto aufnehmen');
+        await tap(t, '1 Stück einlagern');
+        expect(Outbox().waiting, hasLength(2));
+        expect(kept(), hasLength(1));
+        await close(t);
+
+        ImageQueue.restart();
+        Outbox.restart();
+        backend.offline = false;
+        // Die Buchungen kommen an, beim Bild ist die Verbindung wieder weg.
+        backend.failFor = '/products/2/image/external';
+        await t.runAsync(Outbox().flush);
+        await settle(t);
+        expect(Outbox().waiting, isEmpty);
+        expect(backend.inventory, hasLength(2));
+        await t.runAsync(() => FoodStockApiClient().getJson('/dashboard'));
+        await settle(t);
+        expect(backend.images, {2: jpeg(20), 3: jpeg(120)});
+        expect(kept(), isEmpty);
+      });
+
+      testWidgets('mit der verworfenen oder abgelehnten Buchung verschwindet auch die Datei', (t) async {
+        photograph(t, photoFile);
+        await open(t);
+        await scan(t);
+        await tap(t, 'Foto aufnehmen');
+        backend.answers['/products'] = (422, {'detail': 'Name ist ungültig'});
+        await tap(t, '1 Stück einlagern');
+        expect(find.text('Name ist ungültig'), findsOneWidget);
+        expect(kept(), isEmpty);
+        expect(selected(t, 'Eigenes Foto'), isTrue, reason: 'für den nächsten Versuch noch da');
+        backend
+          ..answers.clear()
+          ..offline = true;
+        await tap(t, '1 Stück einlagern');
+        expect(kept(), hasLength(1));
+        await t.runAsync(() => Outbox().discard(Outbox().waiting.single));
+        expect(kept(), isEmpty);
+        await close(t);
+      });
+
+      testWidgets('ein anderer Server bekommt das Foto nicht', (t) async {
+        photograph(t, photoFile);
+        final slow = backend.slowReads['/products/2'] = Completer();
+        await open(t);
+        await scan(t);
+        await tap(t, 'Foto aufnehmen');
+        await tap(t, '1 Stück einlagern');
+        await t.runAsync(() => ApiConfig.setBaseUrl('http://woanders:8002'));
+        slow.complete();
+        await settle(t);
+        expect(changes(2), isEmpty);
+        expect([...ImageQueue().waiting, ...ImageQueue().failed], isEmpty, reason: 'hier nicht zu sehen');
+        await t.runAsync(() => ApiConfig.setBaseUrl(home));
+        unawaited(ImageQueue().flush());
+        await settle(t);
+        expect(changes(2), ['image']);
+        await close(t);
+      });
     });
   });
 }
