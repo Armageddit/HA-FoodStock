@@ -935,6 +935,10 @@ void main() {
         await tapOn(t, find.text('Foto aufnehmen'));
         await wait(t, () => sees('Eigenes Foto'), 'Vorschau', 20);
       }
+      await tapOn(t, find.byType(DropdownButton<int>)); // Ein neues Produkt hat noch keinen Lagerort.
+      await t.pump(const Duration(milliseconds: 700));
+      await tapOn(t, find.text('Fach $run').last);
+      await t.pump(const Duration(milliseconds: 700));
       await tapOn(t, find.text('1 Stück einlagern'));
       await wait(t, () => seesPart('$name eingelagert'), 'eingelagert');
       Product? product;
