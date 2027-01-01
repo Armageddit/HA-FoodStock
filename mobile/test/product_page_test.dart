@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,6 +104,27 @@ void main() {
       await tap(t, find.text('Speichern'));
       expect(backend.products.single['package_size'], saved);
     }
+  });
+
+  testWidgets('während des Speicherns geht kein Zahlenfenster auf, die Seite schließt sich', (t) async {
+    backend.addProduct(code, 'Tee');
+    await openProduct(t, 'Tee');
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'Apfeltee');
+    await t.pump();
+    final number = find.byTooltip('Zahl eingeben');
+    await t.ensureVisible(number);
+    await t.pumpAndSettle();
+    final hold = backend.hold = Completer();
+    await t.tap(find.text('Speichern'));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(number, warnIfMissed: false);
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.byType(AlertDialog), findsNothing);
+    hold.complete();
+    backend.hold = null;
+    await t.pumpAndSettle();
+    expect(find.text('Produkt bearbeiten'), findsNothing);
+    expect(find.text('Apfeltee'), findsOneWidget);
   });
 
   testWidgets('öffentliche Daten ersetzen eigene nur auf Wunsch', (t) async {

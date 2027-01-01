@@ -491,7 +491,8 @@ class _ProductPageState extends State<ProductPage> {
             ),
           ),
           const SizedBox(width: 8),
-          stepper,
+          // Ein Zahlenfenster über der Seite würde sonst nach dem Speichern an ihrer Stelle geschlossen.
+          IgnorePointer(ignoring: _busy, child: stepper),
         ],
       );
 }
