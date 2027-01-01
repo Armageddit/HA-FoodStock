@@ -55,7 +55,7 @@ def create_tables():
     try: Base.metadata.create_all(engine)
     except DBAPIError as error:
         if getattr(error.orig, "sqlstate", None) != "42501": raise
-        problem = f"Der Benutzer aus database_user darf in der Datenbank {engine.url.database} keine Tabellen anlegen. Bitte ihn in pgAdmin bei dieser Datenbank unter Properties als Owner eintragen und das Add-on neu starten."
+        problem = f"Der Benutzer aus database_user darf in der Datenbank {engine.url.database} keine Tabellen anlegen. Ihm müssen die Datenbank und alle Tabellen darin gehören. Bitte ihn in pgAdmin unter Properties als Owner eintragen und das Add-on neu starten."
     else: return
     raise RuntimeError(problem)
 

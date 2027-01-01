@@ -88,7 +88,9 @@ async def unstorable_input(_: Request, error: DataError):
 
 def storable(text: str) -> str:
     """PostgreSQL stores neither the character NUL nor one half of a pair of characters, which JSON can contain."""
-    if "\0" in text or any("\ud800" <= character <= "\udfff" for character in text): raise ValueError("enthält ein ungültiges Zeichen")
+    try: text.encode()
+    except UnicodeEncodeError: text = "\0"
+    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")
     return text
 Text = Annotated[str, AfterValidator(storable)]
 def not_reserved(operation_id: UUID) -> UUID:

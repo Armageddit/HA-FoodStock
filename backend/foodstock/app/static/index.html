@@ -55,8 +55,9 @@ $('#logout').onclick=logout;$$('[data-page]').forEach(b=>b.onclick=()=>{$$('.pag
 let typed=false;$('#quick-quantity').oninput=()=>typed=true;
 function suggest(){const box=$('#quick-quantity');if(typed&&box.value)return;box.value=$('#quick-size').value||1;typed=false}
 $('#quick-size').oninput=suggest;$('#quick-product').onchange=e=>{$('#quick-size').value=e.target.selectedOptions[0].dataset.size||1;suggest()};
-$('#inventory-form').onsubmit=async e=>{e.preventDefault();const button=e.submitter||e.target.querySelector('button');button.disabled=true;try{const entry={product_id:+$('#quick-product').value,quantity:+$('#quick-quantity').value,expiration_date:$('#quick-expiry').value||null,client_operation_id:uuid()};const p=await api('/products/'+entry.product_id);
+$('#inventory-form').onsubmit=async e=>{e.preventDefault();const button=e.submitter||e.target.querySelector('button');button.disabled=true;try{const entry={product_id:+$('#quick-product').value,quantity:+$('#quick-quantity').value,expiration_date:$('#quick-expiry').value||null,client_operation_id:uuid()};
   const size=+$('#quick-size').value;if(size!==+$('#quick-product').selectedOptions[0].dataset.size)entry.package_size=size; // Nur was hier geändert wurde, in der App kann inzwischen etwas anderes stehen.
+  const p=await api('/products/'+entry.product_id);
   // surplus über 0: Es stehen noch Packungen in der Liste, dann hilft nur eine Korrektur.
   if(p.stock<0&&!p.surplus){entry.settle_missing=await askMissing(p,entry.quantity);if(entry.settle_missing===null)return say('Abgebrochen, nichts eingelagert.')}
   await api('/inventory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entry)});$('#quick-quantity').value=$('#quick-size').value=1;typed=false;await refresh()}catch(e){say(e.message)}finally{button.disabled=false}};
