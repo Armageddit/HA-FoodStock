@@ -5,7 +5,7 @@ Die Testversion läuft neben dem normalen FoodStock. Sie hat einen eigenen Namen
 ## Einmalig einrichten
 
 1. **Datenbank anlegen:** Öffne die Konfiguration des TimescaleDB-Add-ons und trage unter `databases` zusätzlich `foodstock_test` ein. Den Eintrag `foodstock` lässt du stehen. Starte TimescaleDB danach neu. Das normale FoodStock verbindet sich von selbst wieder.
-2. **Besitzer setzen:** Öffne in pgAdmin die Datenbank `foodstock_test`, dann **Properties**, und wähle als **Owner** `foodstock_app`.
+2. **Besitzer setzen:** Öffne in pgAdmin die Datenbank `foodstock_test`, dann **Properties**, und wähle als **Owner** `foodstock_app`. Das darf nur der Benutzer `postgres`. Meldet pgAdmin „must be owner of database“, ist die Verbindung mit `foodstock_app` angemeldet: Trenne sie mit **Disconnect from server**, trage unter **Properties**, **Connection** als **Username** `postgres` ein und verbinde dich mit dessen Passwort neu.
 3. **Testversion einstellen:** Öffne hier den Reiter **Konfiguration** und trage ein:
    - `database_password`: dasselbe Passwort wie beim normalen FoodStock
    - `jwt_secret`: ein neuer, zufälliger Wert mit mindestens 32 Zeichen, nicht derselbe wie beim normalen FoodStock
