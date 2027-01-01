@@ -1,7 +1,7 @@
 # Only on the branch "test": a second add-on beside the normal one, with its own name, port and database.
 # This branch is never merged into main.
 name: FoodStock Test
-version: "1.0.5-test1"
+version: "1.0.6-test1"
 slug: foodstock_test
 description: Testversion von FoodStock mit eigener Datenbank
 url: "https://github.com/Armageddit/HA-FoodStock"
@@ -10,7 +10,9 @@ arch:
 startup: application
 boot: auto
 init: false
-homeassistant_api: false  # The sensors belong to the normal add-on. Both would write the same ones.
+homeassistant_api: true
+environment:
+  FOODSTOCK_NAME: "FoodStock Test"  # Otherwise both add-ons would write the same sensors.
 watchdog: "http://[HOST]:[PORT:8000]/"
 ingress: true
 ingress_port: 8000

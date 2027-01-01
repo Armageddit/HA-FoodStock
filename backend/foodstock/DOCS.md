@@ -17,6 +17,7 @@ In der App trägst du als Server dieselbe Adresse wie sonst ein, aber mit `:8003
 ## Gut zu wissen
 
 - Am Anfang ist die Testversion leer. Produkte und Bestand des normalen FoodStock werden nicht übernommen.
-- Sensoren und Tagesmeldung gibt es nur beim normalen FoodStock. Im Protokoll der Testversion steht deshalb einmal „Zugriff verweigert“, das ist in Ordnung.
+- Die Sensoren der Testversion heißen `sensor.foodstock_test_…`, ihre Tagesmeldung beginnt mit „FoodStock Test“. Die Tagesmeldung lässt sich in der Konfiguration mit `notification_enabled` ausschalten.
+- Auf dem Handy gibt es dazu die App „FoodStock Test“. Sie läuft neben der normalen App und hat eigene Einstellungen.
 - Der Name der Datenbank muss auf `_test` enden. So kann die Testversion nicht versehentlich mit den echten Daten arbeiten.
 - Läuft etwas schief, kannst du die Testversion stoppen oder entfernen. Das normale FoodStock läuft weiter.
