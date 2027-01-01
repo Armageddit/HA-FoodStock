@@ -81,10 +81,9 @@ class StockFilter {
       List<InventoryEntry> entries, Map<int, String> names, String search) {
     final products = <int, ({List<InventoryEntry> shown, List<InventoryEntry> all})>{};
     for (final e in entries) {
-      if (!_title(e).contains(search)) continue;
       final product = products.putIfAbsent(e.productId, () => (shown: [], all: []));
       product.all.add(e);
-      if (matches(e, names)) product.shown.add(e);
+      if (_title(e).contains(search) && matches(e, names)) product.shown.add(e);
     }
     final list = products.values.where((p) => p.shown.isNotEmpty).toList();
     final latest = {

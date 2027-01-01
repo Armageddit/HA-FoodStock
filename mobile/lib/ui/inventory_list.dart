@@ -44,6 +44,13 @@ class _InventoryListPageState extends State<InventoryListPage> {
   /// Gilt, solange die App läuft. Gespeichert könnte er später Packungen verstecken.
   StockFilter _filter = const StockFilter();
   _Stock _stock = const ([], [], {}, {}); // was gerade zu sehen ist
+  final _stockChanges = ValueNotifier(0); // für die offene Filterauswahl
+
+  @override
+  void dispose() {
+    _stockChanges.dispose();
+    super.dispose();
+  }
   final _booking = <int>{};
 
   Future<_Stock> _load() async {
@@ -124,7 +131,14 @@ class _InventoryListPageState extends State<InventoryListPage> {
               load: _load,
               offline: _offline,
               reloadOn: _outbox.changed,
-              builder: (context, data, reload) => _list(_stock = data, reload),
+              builder: (context, data, reload) {
+                if (!identical(data.$1, _stock.$1)) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _stockChanges.value++;
+                  });
+                }
+                return _list(_stock = data, reload);
+              },
             ),
           ),
         ],
@@ -140,17 +154,20 @@ class _InventoryListPageState extends State<InventoryListPage> {
     return showStockFilter(
       context,
       filter: _filter.known(_names(_stock)),
-      places: _names(_stock),
-      hasAdded: _stock.$1.any((e) => e.isStored && e.added != null),
-      count: (filter) => filter.apply(_stock.$1, _names(_stock), _search).length,
+      changes: _stockChanges,
+      places: () => _names(_stock),
+      hasAdded: () => _stock.$1.any((e) => e.isStored && e.added != null),
+      count: (filter) => filter.known(_names(_stock)).apply(_stock.$1, _names(_stock), _search).length,
       onChanged: (filter) => setState(() => _filter = filter),
     );
   }
 
-  /// Was gerade gefiltert ist. So fällt auf, dass etwas fehlt, und es lässt sich einzeln aufheben.
-  Widget _activeFilters(StockFilter filter, Map<int, String> names) => Padding(
+  /// Was gerade gefiltert ist. So fällt auf, dass etwas fehlt, und es lässt sich
+  /// einzeln aufheben. Nur eine Zeile, damit Platz für die Liste bleibt.
+  Widget _activeFilters(StockFilter filter, Map<int, String> names) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-        child: Wrap(
+        child: Row(
           spacing: 8,
           children: [
             for (final (text, without) in [

@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/models/inventory_entry.dart';
+import 'package:foodstockmobile/models/pending_booking.dart';
+import 'package:foodstockmobile/services/api_config.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/stock_filter.dart';
 import 'package:foodstockmobile/ui/widgets/tab_loader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'fake_backend.dart';
 
@@ -155,6 +162,69 @@ void main() {
       expect(find.textContaining('2 von 4 Stück'), findsOneWidget);
     });
 
+    Future<void> only(WidgetTester t, String choice) async {
+      await tap(t, open);
+      await tap(t, find.text(choice));
+      await tap(t, find.textContaining('anzeigen'));
+    }
+
+    testWidgets('ein alter Server nähme die ausgeblendete Packung, deshalb fehlt der Knopf', (t) async {
+      backend.version = '1.0.3';
+      await show(t);
+      await only(t, 'Kühlschrank');
+      await tap(t, find.text('Milch'));
+      expect(find.textContaining('3 von 5 Stück'), findsOneWidget);
+      expect(find.text('1 verbraucht'), findsNothing);
+      await tap(t, find.byTooltip('Filter aufheben'));
+      await only(t, 'Keller');
+      expect(find.text('1 verbraucht'), findsOneWidget, reason: 'hier ist es die zuerst ablaufende');
+    });
+
+    testWidgets('eine wartende Packung nur verbrauchen, wenn sie wirklich zuerst abläuft', (t) async {
+      await OfflineCache.refresh();
+      backend.offline = true;
+      Future<void> add(int until, int place) => Outbox().book(PendingBooking(
+          server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: const Uuid().v4(), productId: 1, barcode: '1',
+          name: 'Milch', quantity: 2, expirationDate: day(until), locationId: place));
+      await add(1, 1);
+      await add(70, 2);
+      await show(t, size: const Size(1500, 2400));
+      await only(t, 'Kühlschrank');
+      await tap(t, find.text('Milch'));
+      expect(find.text('1 verbraucht'), findsOneWidget);
+      expect(find.text('wartet noch'), findsOneWidget);
+      await tap(t, find.text('1 verbraucht'));
+      await tap(t, find.byTooltip('Filter aufheben'));
+      await only(t, 'Keller');
+      await t.pump(const Duration(seconds: 5));
+      expect(find.text('wartet noch'), findsNothing);
+      await tap(t, find.text('1 verbraucht').first);
+      backend.offline = false;
+      await Outbox().flush();
+      await t.pumpAndSettle();
+      expect([for (final i in backend.inventory) i['quantity']], [2, 2, 1, 1, 2]);
+      await t.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('die offene Auswahl bekommt den neuen Bestand mit', (t) async {
+      final slow = backend.slowReads['/inventory'] = Completer();
+      t.view
+        ..physicalSize = const Size(1080, 2094)
+        ..devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(const MaterialApp(home: InventoryListPage(active: true)));
+      await t.pump(const Duration(milliseconds: 100));
+      await t.tap(open);
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text('0 Produkte anzeigen'), findsOneWidget);
+      expect(find.text('Keller'), findsNothing);
+      slow.complete();
+      await t.pumpAndSettle();
+      expect(find.text('2 Produkte anzeigen'), findsOneWidget);
+      expect(find.text('Keller'), findsOneWidget);
+      expect(find.text('Eingelagert'), findsOneWidget);
+    });
+
     testWidgets('kein Treffer, zurücksetzen und nach Ablaufdatum sortieren', (t) async {
       await show(t);
       await tap(t, open);
@@ -206,6 +276,15 @@ void main() {
       await tap(t, find.textContaining('anzeigen'));
       expect(find.byTooltip('Filter aufheben'), findsNWidgets(3));
       expect(find.text('Milch'), findsOneWidget);
+      // Ohne Verbindung steht noch ein Hinweis darüber, mit Tastatur bleibt trotzdem Platz.
+      backend.offline = true;
+      t.platformDispatcher.textScaleFactorTestValue = 1.15;
+      t.view
+        ..physicalSize = const Size(1080, 2220)
+        ..viewInsets = const FakeViewPadding(bottom: 900);
+      await t.drag(find.byType(ListView), const Offset(0, 300));
+      await t.pumpAndSettle();
+      expect(t.getSize(find.byType(ListView)).height, greaterThan(60));
     });
   });
 }
