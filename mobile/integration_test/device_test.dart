@@ -745,5 +745,30 @@ void main() {
     await t.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('8 Stück pro Packung: die Menge steht schon da', (t) async {
+    await startApp(t, _url);
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, code = _ean(run, 8), name = 'Eier $run';
+    final place = await StorageLocationService().create('Tür $run');
+    final product = await ProductService()
+        .createProduct(barcode: code, name: name, defaultStorageLocationId: place.id, packageSize: 10);
+    if (product.packageSize == null) {
+      _log('Test 8 übersprungen, das Backend ist älter als 1.0.5');
+      return markTestSkipped('braucht Backend 1.0.5');
+    }
+
+    await openTab(t, 'Scannen');
+    await typeEan(t, code, mode: 'Einlagern');
+    await wait(t, () => sees('Ohne MHD'), 'Datum-Schritt');
+    await tapOn(t, find.text('Ohne MHD'));
+    await wait(t, () => sees('Eine Packung hat 10 Stück'), 'Packungsgröße');
+    await tapOn(t, find.text('Packung'));
+    await tapOn(t, find.text('Einlagern').last);
+    await wait(t, () => sees('20 × $name eingelagert'), 'zwei Packungen eingelagert');
+    expect([for (final e in await InventoryService().getInventoryForProduct(product.id)) e.quantity], [20]);
+    _log('Zwei Packungen zu 10 Stück eingelagert');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
   tearDownAll(() => _log('FERTIG'));
 }

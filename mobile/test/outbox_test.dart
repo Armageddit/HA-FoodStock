@@ -582,7 +582,8 @@ void main() {
     test('Buchungen einer älteren App-Version bleiben lesbar', () async {
       final old = take(milk, product: 1).toJson()
         ..remove('inventory_id')
-        ..remove('package_text');
+        ..remove('package_text')
+        ..remove('package_size');
       SharedPreferences.setMockInitialValues({'outbox': jsonEncode([old])});
       Outbox.restart();
       await Outbox().flush();

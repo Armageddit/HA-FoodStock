@@ -671,6 +671,100 @@ void main() {
     await close(t);
   });
 
+  group('Stück pro Packung', () {
+    const eggs = milk;
+    setUp(() => backend.version = '1.0.5');
+
+    Future<void> scan(WidgetTester t) async {
+      ocr.nextBarcode = eggs;
+      await run(t);
+      ocr.nextBarcode = null;
+    }
+
+    Future<void> press(WidgetTester t, Finder what, [int times = 1]) async {
+      for (var i = 0; i < times; i++) {
+        await t.ensureVisible(what);
+        await t.tap(what);
+        await t.pump();
+      }
+    }
+
+    testWidgets('wird beim Einlagern vorgeschlagen, beim Auslagern bleibt es bei 1', (t) async {
+      backend.addProduct(eggs, 'Eier', location: 2, packageSize: 10);
+      await open(t);
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      expect(find.text('Eine Packung hat 10 Stück'), findsOneWidget);
+      await press(t, find.text('Packung'));
+      await press(t, find.byTooltip('Weniger'));
+      await tap(t, 'Einlagern');
+      expect(find.text('19 × Eier eingelagert'), findsOneWidget);
+      expect(backend.inventory.single['quantity'], 19);
+
+      await tap(t, 'Auslagern');
+      await scan(t);
+      await run(t, 5);
+      await tap(t, 'Auslagern');
+      expect(find.text('1 × Eier ausgelagert'), findsOneWidget);
+      expect(backend.inventory.single['quantity'], 18);
+      await close(t);
+    });
+
+    testWidgets('mehr als 1000 Stück auf einmal gehen nicht', (t) async {
+      backend.addProduct(eggs, 'Nägel', location: 2, packageSize: 600);
+      await open(t);
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      expect(find.text('600'), findsOneWidget);
+      expect(t.widget<TextButton>(find.widgetWithText(TextButton, 'Packung')).onPressed, isNull);
+      await close(t);
+    });
+
+    testWidgets('lässt sich bei einem neuen Produkt gleich merken, auch ohne Verbindung', (t) async {
+      backend.suggestions[eggs] = 'Eier';
+      await open(t);
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      expect(find.byType(CheckboxListTile), findsNothing, reason: 'bei 1 Stück gibt es nichts zu merken');
+      await press(t, find.byTooltip('Mehr'), 5);
+      await tap(t, 'Eine Packung hat 6 Stück');
+      await press(t, find.byType(DropdownButton<int>));
+      await run(t, 5);
+      await tap(t, 'Kühlschrank');
+      backend.offline = true;
+      await tap(t, 'Einlagern');
+      await run(t, 20);
+      expect(backend.products, isEmpty);
+
+      await scan(t);
+      await run(t, 20);
+      await tap(t, 'Ohne MHD');
+      expect(find.text('6'), findsOneWidget, reason: 'Das wartende Produkt kennt die Packung schon');
+      backend.offline = false;
+      await Outbox().flush();
+      await run(t, 5);
+      expect(backend.products.single, containsPair('package_size', 6));
+      expect(backend.inventory.single, containsPair('quantity', 6));
+      await close(t);
+    });
+
+    testWidgets('ohne Haken oder mit einem älteren Server bleibt es bei 1', (t) async {
+      for (final (version, code, boxes) in [('1.0.5', eggs, 1), ('1.0.4', rice, 0)]) {
+        backend
+          ..version = version
+          ..suggestions[code] = 'Neu $version';
+        await open(t);
+        ocr.nextBarcode = code;
+        await run(t);
+        ocr.nextBarcode = null;
+        await tap(t, 'Ohne MHD');
+        await press(t, find.byTooltip('Mehr'));
+        expect(find.byType(CheckboxListTile), findsNWidgets(boxes));
+        await close(t);
+      }
+    });
+  });
+
   group('Einlagern bei einem Bestand im Minus', () {
     const question = 'Schon etwas entnommen?';
     void missing(int quantity) {

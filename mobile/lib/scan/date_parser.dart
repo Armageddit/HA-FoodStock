@@ -243,7 +243,8 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
 // ein Trennzeichen und liest eine durchgestrichene Null als 8 oder 9.
 final _looseDate = RegExp(r'(?<![A-ZÄÖÜ\d.,:/\-])(?:(\d{2})([./\-]?))?(\d{2})([./\-]?)(2[089]\d{2})(?!\d|[.,:/\-]\d)');
 
-final _codeJustBefore = RegExp('(?:^|[\\s#])$_noDigit[A-Z\\d]\\s+\$');
+/// Kürzel wie „P2“, aber nicht „NR“ oder eine Füllmenge.
+final _codeJustBefore = RegExp('(?:^|[\\s#])(?!NR|KG|ML|CL)$_noDigit[A-Z\\d]\\s+\$');
 
 /// Der Text mit ergänzten Trennzeichen und Nullen oder null, wenn nichts zu
 /// ergänzen ist. Was sich auf zwei Arten lesen lässt, bleibt stehen.

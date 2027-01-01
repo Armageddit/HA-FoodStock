@@ -39,6 +39,7 @@ class _ProductPageState extends State<ProductPage> {
   late int? _locationId = widget.product.defaultStorageLocationId;
   late int _minimum = widget.product.minimumStock;
   late int? _ideal = widget.product.idealStock;
+  late final _packageSize = _field('${widget.product.packageSize ?? 1}');
 
   late int _stock = widget.product.stock;
 
@@ -203,8 +204,12 @@ class _ProductPageState extends State<ProductPage> {
         _barcode.text.trim() != (p.barcode ?? '') ||
         _locationId != p.defaultStorageLocationId ||
         _minimum != p.minimumStock ||
-        _ideal != p.idealStock;
+        _ideal != p.idealStock ||
+        p.packageSize != null && _pieces != p.packageSize;
   }
+
+  /// Leer heißt wie überall 1.
+  int get _pieces => int.tryParse(_packageSize.text) ?? 1;
 
   bool get _busy => _saving || _searching || _checking || _changingImage;
 
@@ -225,6 +230,7 @@ class _ProductPageState extends State<ProductPage> {
         defaultStorageLocationId: _locationId,
         minimumStock: _minimum,
         idealStock: _ideal,
+        packageSize: widget.product.packageSize == null ? null : _pieces,
       );
       if (mounted) Navigator.pop(context);
     } on FoodStockApiException catch (e) {
@@ -397,6 +403,11 @@ class _ProductPageState extends State<ProductPage> {
                         ),
                       ),
                     ),
+                    if (widget.product.packageSize != null) ...[
+                      gap,
+                      _text(_packageSize, 'Stück pro Packung', 4,
+                          digits: true, hint: 'Diese Menge wird beim Einlagern vorgeschlagen, z. B. 10 bei Eiern.'),
+                    ],
                     const SizedBox(height: 24),
                     Text('Einkaufsliste', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),
@@ -459,7 +470,7 @@ class _ProductPageState extends State<ProductPage> {
           if (digits) FilteringTextInputFormatter.digitsOnly,
           LengthLimitingTextInputFormatter(max),
         ],
-        decoration: InputDecoration(labelText: label, helperText: hint, border: const OutlineInputBorder()),
+        decoration: InputDecoration(labelText: label, helperText: hint, helperMaxLines: 3, border: const OutlineInputBorder()),
       );
 
   Widget _amount(String label, String hint, Widget stepper) => Row(

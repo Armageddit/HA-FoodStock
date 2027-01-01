@@ -89,6 +89,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   int _stock = 0; // im Bestand, samt wartender Buchungen
   int _quantity = 1;
+  bool _isPackage = false; // Neues Produkt: Die Menge ist eine ganze Packung.
   DateTime? _date;
   bool _noDate = false;
   DateCapture? _capture;
@@ -268,6 +269,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _lookup = _Lookup.none;
       _product = null;
       _quantity = 1;
+      _isPackage = false;
       _date = null;
       _noDate = false;
       _capture = null;
@@ -359,8 +361,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       final version = _mode == _Mode.stockOut ? ServerVersion.refresh() : null;
       final result = await _scan.lookup(code);
       final id = result.product?.id;
-      // Vor der Rückfrage zum Minus muss klar sein, ob der Server die Antwort beachtet.
-      if (_mode == _Mode.stockIn && (result.product?.stock ?? 0) < 0) await ServerVersion.refresh();
+      // Vor der Rückfrage zum Minus und der nach der Packungsgröße muss klar sein,
+      // ob der Server die Antwort beachtet.
+      if (_mode == _Mode.stockIn && (result.product?.stock ?? -1) < 0) await ServerVersion.refresh();
       final entries =
           _mode == _Mode.stockOut && id != null ? await _inventory.getInventoryForProduct(id) : <InventoryEntry>[];
       await version;
@@ -404,7 +407,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final own = _waitingFor(code).firstOrNull;
     if (own == null) return null;
     final product = ProductSuggestion(
-        id: own.productId, name: own.name, manufacturer: own.brand, defaultStorageLocationId: own.locationId);
+        id: own.productId,
+        name: own.name,
+        manufacturer: own.brand,
+        defaultStorageLocationId: own.locationId,
+        packageSize: own.packageSize);
     return (product, const <InventoryEntry>[], own.createdAt);
   }
 
@@ -418,7 +425,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _entries = stockAfter(entries, waiting);
     final lost = _packageId != null && (_package == null || !ServerVersion.isRecent);
     if (lost) _packageId = null;
-    if (_quantity > _available && _entries.isNotEmpty) _quantity = _available;
+    if (_mode == _Mode.stockOut && _quantity > _available && _entries.isNotEmpty) _quantity = _available;
     _asOf = asOf;
     _error = lost ? 'Die gewählte Packung steht nicht mehr zur Wahl. $_firstAgain' : null;
     final stock = product?.stock ?? 0;
@@ -442,7 +449,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (_name.text.trim().isEmpty) _name.text = name;
       if (_brand.text.trim().isEmpty) _brand.text = firstEntry(product?.manufacturer) ?? '';
     }
-    if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
+    if (again) return; // Lagerort und Menge können inzwischen von Hand gewählt sein.
+    if (_mode == _Mode.stockIn && known && _quantity == 1) _quantity = product?.packageSize ?? 1;
     final standard = product?.defaultStorageLocationId;
     if (_hasLocation(standard)) _locationId = standard;
   }
@@ -693,6 +701,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       brand: known ? _product?.manufacturer : _brand.text.trim(),
       category: known ? null : _product?.category,
       quantity: quantity ?? _quantity,
+      packageSize: !known && _isPackage && _quantity > 1 ? _quantity : null,
       inventoryId: package?.id,
       packageText: package == null ? null : packageText(package, _places[package.storageLocationId]),
       expirationDate: until,
@@ -1115,6 +1124,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           gap,
         ],
         _quantityRow(1000),
+        ..._packageFields(),
         gap,
         Row(
           children: [
@@ -1209,6 +1219,38 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             icon: const Icon(Icons.swap_horiz),
             label: const Text('Andere Packung wählen'),
           ),
+        ),
+    ];
+  }
+
+  /// Bekanntes Produkt: weitere ganze Packungen dazu. Neues: die Menge für das
+  /// nächste Mal merken.
+  List<Widget> _packageFields() {
+    final size = _product?.packageSize ?? 1;
+    if (_lookup == _Lookup.known) {
+      return [
+        if (size > 1)
+          Row(
+            children: [
+              Expanded(child: Text('Eine Packung hat $size Stück')),
+              TextButton.icon(
+                onPressed: _busy || _quantity + size > 1000 ? null : () => setState(() => _quantity += size),
+                icon: const Icon(Icons.add),
+                label: const Text('Packung'),
+              ),
+            ],
+          ),
+      ];
+    }
+    return [
+      if (_quantity > 1 && ServerVersion.hasPackageSize)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _isPackage,
+          onChanged: _busy ? null : (v) => setState(() => _isPackage = v!),
+          title: Text('Eine Packung hat $_quantity Stück'),
+          subtitle: Text('Beim nächsten Scannen steht die Menge gleich auf $_quantity.'),
         ),
     ];
   }

@@ -21,6 +21,9 @@ class Product {
   /// So viel steht mehr unter „Bestand“, als [stock] sagt. null bei Servern bis 1.0.3.
   final int? surplus;
 
+  /// Stück in einer Packung, bei Eiern z. B. 10. null bei Servern bis 1.0.4.
+  final int? packageSize;
+
   Product({
     required this.id,
     this.barcode,
@@ -36,6 +39,7 @@ class Product {
     required this.active,
     required this.stock,
     this.surplus,
+    this.packageSize,
   });
 
   /// Ändert sich mit dem Bild. null heißt, dass es keins gibt.

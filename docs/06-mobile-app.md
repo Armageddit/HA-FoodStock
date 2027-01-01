@@ -75,6 +75,11 @@ User confirms
 POST /inventory
 ```
 
+With FoodStock 1.0.5, a product can have a package size, for example 10 for a carton of eggs. The app then
+suggests 10 as the quantity and offers a button for each further package. Consumption still starts at 1. For
+a new product, the user can have the entered quantity remembered as its package size. Administrators can change it
+on the product page.
+
 ## Consumption
 
 The mobile client sends the product and the quantity. Without a package, the backend takes the packages that expire first (FEFO).

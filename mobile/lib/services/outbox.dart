@@ -261,6 +261,7 @@ class Outbox extends ChangeNotifier {
           manufacturer: b.brand,
           category: b.category,
           defaultStorageLocationId: b.locationId,
+          packageSize: b.packageSize,
         );
         product = ProductSuggestion.fromJson(created.toJson());
       } on FoodStockApiException catch (e) {

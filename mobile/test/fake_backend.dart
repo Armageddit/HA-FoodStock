@@ -96,11 +96,11 @@ class FakeBackend {
   final slowReads = <String, Completer<void>>{};
   int _writing = 0, maxWriting = 0;
 
-  Map<String, dynamic> addProduct(String barcode, String name, {int? location, String? brand}) {
+  Map<String, dynamic> addProduct(String barcode, String name, {int? location, String? brand, int packageSize = 1}) {
     final p = {
       'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
       'unit': 'Stück', 'image_path': null, 'default_storage_location_id': location, 'minimum_stock': 0,
-      'ideal_stock': null, 'active': true, 'updated_at': '2026-01-01T00:00:00',
+      'ideal_stock': null, if (version == '1.0.5') 'package_size': packageSize, 'active': true, 'updated_at': '2026-01-01T00:00:00',
     };
     products.add(p);
     return p;
@@ -266,7 +266,8 @@ class FakeBackend {
       final b = body();
       if (products.any((p) => p['barcode'] == b['barcode'])) return (409, {'detail': 'Barcode existiert bereits'});
       return (201, withStock(addProduct(b['barcode'] as String, b['name'] as String,
-          location: b['default_storage_location_id'] as int?, brand: b['manufacturer'] as String?)));
+          location: b['default_storage_location_id'] as int?, brand: b['manufacturer'] as String?,
+          packageSize: b['package_size'] as int? ?? 1)));
     }
     if (path == '/inventory') {
       if (r.method == 'GET') {

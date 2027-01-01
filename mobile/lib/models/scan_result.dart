@@ -44,6 +44,9 @@ class ProductSuggestion {
   /// Wie bei `Product`: so viel steht mehr unter „Bestand“, als [stock] sagt.
   final int? surplus;
 
+  /// Wie bei `Product`: Stück in einer Packung.
+  final int? packageSize;
+
   /// false, wenn das Produkt aus der Produktliste entfernt wurde.
   final bool active;
 
@@ -59,6 +62,7 @@ class ProductSuggestion {
     this.defaultStorageLocationId,
     this.stock = 0,
     this.surplus,
+    this.packageSize,
     this.active = true,
   });
 
@@ -77,6 +81,7 @@ class ProductSuggestion {
     defaultStorageLocationId: json['default_storage_location_id'] as int?,
     stock: json['stock'] as int? ?? 0,
     surplus: json['surplus'] as int?,
+    packageSize: json['package_size'] as int?,
     active: json['active'] as bool? ?? true,
   );
 
@@ -92,6 +97,7 @@ class ProductSuggestion {
     'default_storage_location_id': defaultStorageLocationId,
     'stock': stock,
     'surplus': surplus,
+    'package_size': packageSize,
     'active': active,
   };
 }

@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/models/inventory_entry.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
+import 'package:foodstockmobile/models/product.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
@@ -274,6 +275,22 @@ void main() {
     expect(await packages(), before);
     expect((await history.getTransactions()).where((t) => t.productId == product.id).map((t) => t.undone),
         [null, null, true, true, null, null]);
+  }, skip: skip);
+
+  test('ab 1.0.5 merkt sich ein Produkt die Stück pro Packung', () async {
+    final products = ProductService();
+    await AuthService().login(user!, password!);
+    final barcode = (DateTime.now().millisecondsSinceEpoch + 3).toString().substring(0, 13);
+    final product = await products.createProduct(barcode: barcode, name: 'Eier $barcode', packageSize: 10);
+    if (product.packageSize == null) return; // Ein älterer Server überliest die Angabe, dann fehlt das Feld.
+    expect(product.packageSize, 10);
+    expect((await ScanService().lookup(barcode)).product?.packageSize, 10);
+    Future<Product> save(int? size) => products.updateProduct(product.id,
+        name: product.name, manufacturer: '', category: '', barcode: barcode, unit: product.unit,
+        defaultStorageLocationId: null, minimumStock: 0, idealStock: null, packageSize: size);
+    expect((await save(6)).packageSize, 6);
+    expect((await save(null)).packageSize, 6);
+    await expectLater(save(0), failsWith(422, 'Stück pro Packung muss mindestens 1 sein'));
   }, skip: skip);
 
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung

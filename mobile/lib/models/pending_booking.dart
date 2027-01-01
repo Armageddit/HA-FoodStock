@@ -21,6 +21,9 @@ class PendingBooking {
   final String? brand, category;
   final int quantity;
 
+  /// Nur bei einem neuen Produkt: so viele Stück sind in einer Packung.
+  final int? packageSize;
+
   /// Aus genau dieser Packung entnehmen, sonst aus der zuerst ablaufenden.
   final int? inventoryId;
   final String? packageText; // für die Anzeige
@@ -60,6 +63,7 @@ class PendingBooking {
     this.brand,
     this.category,
     required this.quantity,
+    this.packageSize,
     this.inventoryId,
     this.packageText,
     this.expirationDate,
@@ -102,6 +106,7 @@ class PendingBooking {
     brand: json['brand'] as String?,
     category: json['category'] as String?,
     quantity: json['quantity'] as int,
+    packageSize: json['package_size'] as int?,
     inventoryId: json['inventory_id'] as int?,
     packageText: json['package_text'] as String?,
     expirationDate: json['expiration_date'] == null ? null : DateTime.parse(json['expiration_date'] as String),
@@ -125,6 +130,7 @@ class PendingBooking {
     'brand': brand,
     'category': category,
     'quantity': quantity,
+    'package_size': packageSize,
     'inventory_id': inventoryId,
     'package_text': packageText,
     'expiration_date': expirationDate?.toIso8601String(),

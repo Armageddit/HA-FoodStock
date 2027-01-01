@@ -73,6 +73,28 @@ void main() {
     expect(backend.products.single, containsPair('barcode', code));
   });
 
+  testWidgets('Stück pro Packung: erst ab Server 1.0.5, leer heißt 1', (t) async {
+    final size = find.widgetWithText(TextField, 'Stück pro Packung');
+    backend.addProduct(code, 'Eier');
+    await openProduct(t, 'Eier');
+    expect(size, findsNothing);
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'Bio-Eier');
+    await tap(t, find.text('Speichern'));
+    expect(backend.products.single.containsKey('package_size'), isFalse);
+
+    backend.version = '1.0.5';
+    backend.products.single['package_size'] = 1;
+    for (final (text, saved) in [('10', 10), ('', 1)]) {
+      await t.pumpWidget(const SizedBox()); // Liste neu laden
+      await openProduct(t, 'Bio-Eier');
+      expect(t.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull, reason: 'nichts geändert');
+      await t.ensureVisible(size);
+      await t.enterText(size, text);
+      await tap(t, find.text('Speichern'));
+      expect(backend.products.single['package_size'], saved);
+    }
+  });
+
   testWidgets('öffentliche Daten ersetzen eigene nur auf Wunsch', (t) async {
     backend
       ..addProduct(code, 'Mein Tee')

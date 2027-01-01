@@ -67,6 +67,7 @@ class ProductService {
     String? manufacturer,
     String? category,
     int? defaultStorageLocationId,
+    int? packageSize,
   }) async {
     final data = await _api.postJson('/products', {
       'barcode': barcode,
@@ -74,6 +75,7 @@ class ProductService {
       'manufacturer': _limit(manufacturer, 255),
       'category': _firstCategory(category),
       'default_storage_location_id': defaultStorageLocationId,
+      'package_size': ?packageSize,
     });
     return Product.fromJson(data as Map<String, dynamic>);
   }
@@ -89,6 +91,7 @@ class ProductService {
     required int? defaultStorageLocationId,
     required int minimumStock,
     required int? idealStock,
+    int? packageSize,
   }) async {
     final data = await _api.patchJson('/products/$id', {
       'name': _limit(name, 255),
@@ -99,6 +102,7 @@ class ProductService {
       'default_storage_location_id': defaultStorageLocationId,
       'minimum_stock': minimumStock,
       'ideal_stock': idealStock,
+      'package_size': ?packageSize,
     });
     return Product.fromJson(data as Map<String, dynamic>);
   }

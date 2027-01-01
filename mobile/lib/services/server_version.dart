@@ -19,6 +19,9 @@ abstract final class ServerVersion {
   /// Ob der Server nach dem zuletzt bekannten Stand neu genug ist.
   static bool get isRecent => _server == ApiConfig.baseUrl && isAtLeast(_version, needed);
 
+  /// Ob der Server sich „Stück pro Packung“ merkt.
+  static bool get hasPackageSize => _server == ApiConfig.baseUrl && isAtLeast(_version, '1.0.5');
+
   /// Liest, was für die Zeit ohne Verbindung gemerkt ist.
   static Future<void> load() async {
     if (_server == ApiConfig.baseUrl) return;
