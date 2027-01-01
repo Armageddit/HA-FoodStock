@@ -542,6 +542,68 @@ void main() {
       expect(find.text('Kein Treffer.'), findsOneWidget);
     });
 
+    group('Rückgängig', () {
+      final button = find.widgetWithText(TextButton, 'Rückgängig');
+      setUp(() => backend
+        ..version = '1.0.5'
+        ..addProduct(code, 'Butter', brand: 'Hof')
+        ..log(1, 'added', 5, 'eingelagert', at: '2026-01-01T10:00:00')
+        ..log(1, 'consumed', -1, 'verbraucht', at: '2026-01-01T11:00:00', until: '2031-01-01')
+        ..log(1, 'consumed', -2, 'verbraucht', at: '2026-01-01T12:00:00', until: '2031-01-01')
+        ..log(1, 'consumed', -1, 'verbraucht', at: '2026-01-01T12:00:00', until: '2031-02-02'));
+
+      testWidgets('ein Knopf je Auslagerung, nimmt sie als Ganzes zurück', (t) async {
+        await show(t, const HistoryPage());
+        t.view.physicalSize = const Size(1080, 3600); // Damit alle Zeilen aufgebaut sind.
+        await t.pumpAndSettle();
+        expect(button, findsNWidgets(2));
+        await t.tap(button.first);
+        await t.pumpAndSettle();
+        expect(find.textContaining('Hof Butter: 3 Stück kommen zurück'), findsOneWidget);
+        await tap(t, find.text('Abbrechen'));
+        expect(backend.sent('POST', '/transactions/4/undo'), isEmpty);
+
+        await t.tap(button.first);
+        await t.pumpAndSettle();
+        await tap(t, find.text('Zurücklegen'));
+        expect(backend.sent('POST', '/transactions/4/undo'), hasLength(1));
+        expect(find.text('Hof Butter zurückgelegt. Bestand: 3 Stück'), findsOneWidget);
+        expect(button, findsOneWidget, reason: 'Nur die andere Auslagerung ist noch offen.');
+        expect(find.textContaining('Rückgängig gemacht'), findsNWidgets(2));
+      });
+
+      testWidgets('verlorene Antwort und Ablehnung', (t) async {
+        await show(t, const HistoryPage());
+        t.view.physicalSize = const Size(1080, 3600);
+        await t.pumpAndSettle();
+        backend.loseAnswerFor = '/transactions/4/undo';
+        await t.tap(button.first);
+        await t.pumpAndSettle();
+        await tap(t, find.text('Zurücklegen'));
+        expect(find.textContaining('bucht nicht doppelt'), findsOneWidget);
+        expect(button, findsOneWidget, reason: 'Der neu geladene Verlauf zeigt, dass es angekommen ist.');
+
+        await t.pump(const Duration(seconds: 5)); // Die Meldung verdeckt sonst den Knopf.
+        await t.pumpAndSettle();
+        const refused = 'Die Fehlmenge aus dieser Auslagerung ist inzwischen ausgeglichen.';
+        backend.answers['/transactions/2/undo'] = (409, {'detail': refused});
+        await tap(t, button);
+        await tap(t, find.text('Zurücklegen'));
+        expect(find.text(refused), findsOneWidget);
+        expect(t.widget<TextButton>(button).onPressed, isNotNull);
+      });
+
+      testWidgets('ein älterer Server kann es nicht', (t) async {
+        backend
+          ..version = '1.0.4'
+          ..transactions.clear()
+          ..log(1, 'consumed', -1, 'verbraucht');
+        await show(t, const HistoryPage());
+        expect(find.textContaining('Verbraucht'), findsOneWidget);
+        expect(button, findsNothing);
+      });
+    });
+
     testWidgets('sagt, wenn ältere Buchungen fehlen', (t) async {
       backend.addProduct(code, 'Tee');
       for (var i = 0; i < 501; i++) {

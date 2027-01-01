@@ -31,7 +31,7 @@ class FakeBackend {
   }
 
   String version = '1.0.3';
-  bool get _recent => version == '1.0.4';
+  bool get _recent => version != '1.0.3';
 
   /// Bilder nach Produktnummer, und was Open Food Facts zu einem Barcode hätte.
   final images = <int, Uint8List>{};
@@ -130,7 +130,7 @@ class FakeBackend {
 
   /// [at] ist UTC ohne Zeitzone, so antwortet das Backend mit SQLite.
   void log(int productId, String event, int delta, String? reason,
-          {String at = '2026-01-01T12:00:00', String? user, String? until}) =>
+          {String at = '2026-01-01T12:00:00', String? user, String? until, bool undone = false}) =>
       transactions.add({
         'Transaction': {
           'id': transactions.length + 1, 'product_id': productId, 'inventory_id': null, 'user_id': 1, //
@@ -139,6 +139,7 @@ class FakeBackend {
         'name': products.firstWhere((p) => p['id'] == productId)['name'],
         'username': user ?? 'test',
         if (_recent) 'expiration_date': until,
+        if (version == '1.0.5') 'undone': event == 'consumed' ? undone : null,
       });
 
   /// Wie im Backend: Fehlmengen zählen gegen den Bestand, die Packungen bleiben.
@@ -424,9 +425,9 @@ class FakeBackend {
 
   /// Verwaltung: Benutzer, Verlauf, Korrektur, Entfernen. null, wenn [path] nicht dazugehört.
   (int, Object)? _manage(http.Request r, String path, Map<String, dynamic> Function(Map<String, dynamic>) withStock) {
-    final match = RegExp(r'^/(users|transactions|products)(?:/(\d+)(/correct)?)?$').firstMatch(path);
+    final match = RegExp(r'^/(users|transactions|products)(?:/(\d+)(/correct|/undo)?)?$').firstMatch(path);
     if (match == null) return null;
-    final area = match[1]!, id = int.tryParse(match[2] ?? ''), correct = match[3] != null;
+    final area = match[1]!, id = int.tryParse(match[2] ?? ''), correct = match[3] == '/correct';
     if (area == 'products' && !correct && (id == null || r.method == 'PATCH')) return null;
     final product = area == 'products' ? products.where((p) => p['id'] == id).firstOrNull : null;
     if (area == 'products' && product == null) return (404, {'detail': 'Produkt nicht gefunden'});
@@ -436,6 +437,23 @@ class FakeBackend {
     if (r.method == 'DELETE') {
       product!['active'] = false;
       return (200, {'status': 'deactivated', 'id': id!});
+    }
+    if (match[3] == '/undo') {
+      if (version != '1.0.5') return (404, {'detail': 'Not Found'});
+      final line = transactions.firstWhere((t) => t['Transaction']['id'] == id);
+      final lines = transactions.where((t) =>
+          t['undone'] != null &&
+          t['Transaction']['product_id'] == line['Transaction']['product_id'] &&
+          t['Transaction']['created_at'] == line['Transaction']['created_at']).toList();
+      final productId = line['Transaction']['product_id'] as int;
+      if (line['undone'] as bool) return (200, {'status': 'already_applied', 'stock': _stock(productId)});
+      for (final t in lines) {
+        t['undone'] = true;
+        final quantity = -(t['Transaction']['quantity_delta'] as int);
+        stockUp(productId, quantity, t['expiration_date'] as String?);
+        log(productId, 'corrected', quantity, 'Auslagerung rückgängig gemacht', at: '2026-01-01T13:00:00');
+      }
+      return (200, {'status': 'undone', 'stock': _stock(productId)});
     }
     if (area == 'transactions') {
       final limit = int.parse(r.url.queryParameters['limit'] ?? '100');

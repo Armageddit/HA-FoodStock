@@ -251,6 +251,32 @@ void main() {
   }, skip: skip);
 
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
+  test('ab 1.0.5 lässt sich eine Auslagerung zurücknehmen', () async {
+    final products = ProductService(), inventory = InventoryService(), history = TransactionService();
+    await AuthService().login(user!, password!);
+    final barcode = (DateTime.now().millisecondsSinceEpoch + 2).toString().substring(0, 13);
+    final product = await products.createProduct(barcode: barcode, name: 'Zurück $barcode');
+    for (final day in [1, 2]) {
+      await inventory.add(
+          productId: product.id, quantity: 2, expirationDate: DateTime(2031, 5, day), operationId: id());
+    }
+    Future<List<(DateTime?, int)>> packages() async =>
+        [for (final e in await inventory.getInventoryForProduct(product.id)) (e.expirationDate, e.quantity)];
+    final before = await packages();
+    expect(await inventory.consume(productId: product.id, quantity: 3, operationId: id()), 1);
+
+    final taken = (await history.getTransactions()).where((t) => t.productId == product.id && t.event == 'consumed');
+    expect(taken, hasLength(2));
+    expect(taken.first.sameBooking(taken.last), isTrue);
+    if (taken.first.undone == null) return; // Ein älterer Server kennt das nicht, dann fehlt der Knopf.
+    for (var i = 0; i < 2; i++) {
+      expect(await history.undo(taken.first), 4);
+    }
+    expect(await packages(), before);
+    expect((await history.getTransactions()).where((t) => t.productId == product.id).map((t) => t.undone),
+        [null, null, true, true, null, null]);
+  });
+
   test('Verwaltung passt zum echten Backend', () async {
     final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
     await auth.login(user!, password!);

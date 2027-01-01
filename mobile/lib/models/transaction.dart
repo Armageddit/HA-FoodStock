@@ -10,6 +10,10 @@ class Transaction {
   final DateTime createdAt; // Ortszeit
   final DateTime? expirationDate; // der Packung, ab 1.0.4
 
+  /// Ob diese Auslagerung zurückgenommen wurde. Null, wenn das nicht geht, also
+  /// bei allen anderen Buchungen und vor Server 1.0.5.
+  final bool? undone;
+
   const Transaction({
     required this.id,
     required this.productId,
@@ -20,7 +24,16 @@ class Transaction {
     this.reason,
     required this.createdAt,
     this.expirationDate,
+    this.undone,
   });
+
+  /// Eine Auslagerung aus mehreren Packungen hat für jede eine Zeile. Der Server
+  /// nimmt sie nur zusammen zurück.
+  bool sameBooking(Transaction other) =>
+      productId == other.productId &&
+      username == other.username &&
+      event == other.event &&
+      createdAt == other.createdAt;
 
   /// Das Backend verschachtelt: `{"Transaction": {…}, "name": …, "username": …}`.
   factory Transaction.fromJson(Map<String, dynamic> json) {
@@ -35,6 +48,7 @@ class Transaction {
       reason: booking['reason'] as String?,
       createdAt: localTime(booking['created_at'] as String),
       expirationDate: DateTime.tryParse(json['expiration_date'] as String? ?? ''),
+      undone: json['undone'] as bool?,
     );
   }
 }
