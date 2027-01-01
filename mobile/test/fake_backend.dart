@@ -91,6 +91,9 @@ class FakeBackend {
 
   /// Solange gesetzt, bleiben Buchungen beim Server hängen.
   Completer<void>? hold;
+
+  /// Lesende Anfragen an diese Pfade warten, bis der Completer fertig ist.
+  final slowReads = <String, Completer<void>>{};
   int _writing = 0, maxWriting = 0;
 
   Map<String, dynamic> addProduct(String barcode, String name, {int? location, String? brand}) {
@@ -154,7 +157,10 @@ class FakeBackend {
       final server = r.url.origin, home = _home.putIfAbsent(token, () => server);
       if (home != server) leaks.add('${r.method} ${r.url} mit dem Token von $home');
     }
-    if (r.method == 'GET') return _respond(r);
+    if (r.method == 'GET') {
+      await slowReads[r.url.path]?.future;
+      return _respond(r);
+    }
     if (++_writing > maxWriting) maxWriting = _writing;
     try {
       await hold?.future;

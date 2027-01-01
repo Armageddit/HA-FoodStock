@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class RecipeNeeds {
   static const diets = ['Vegetarisch', 'Vegan', 'Glutenfrei', 'Laktosefrei'];
 
-  /// Mit Gluten sind es die 14 Allergene, die auf Packungen stehen müssen.
+  /// Mit Gluten, siehe „Glutenfrei“, sind es die 14 Allergene, die auf Packungen stehen müssen.
   static const allergens = [
     'Nüsse', 'Erdnüsse', 'Milch', 'Eier', 'Soja', 'Fisch', 'Krebstiere', //
     'Weichtiere', 'Sellerie', 'Senf', 'Sesam', 'Lupinen', 'Sulfite',
@@ -45,7 +45,9 @@ class RecipeNeeds {
   /// Hängt die Angaben an den Text vom Server an.
   String addTo(String prompt) {
     if (summary.isEmpty) return prompt;
-    final diet = _pick(diets), without = _pick(allergens);
+    final diet = _pick(diets);
+    // Wer „Glutenfrei“ wählt, verträgt vielleicht auch keine Spuren.
+    final without = [if (chosen.contains('Glutenfrei')) 'Gluten', ..._pick(allergens)];
     return [
       prompt,
       '',

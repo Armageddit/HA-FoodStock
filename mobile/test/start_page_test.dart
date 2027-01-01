@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -171,6 +173,28 @@ void main() {
       expect(find.byType(IconButton), findsOneWidget, reason: 'nur der Zurück-Pfeil');
     });
 
+    testWidgets('geänderte Rechte gelten beim Öffnen und nach einer Ablehnung', (t) async {
+      backend.admin = false;
+      await start(t);
+      backend.admin = true;
+      await tap(t, find.text('Lagerorte'));
+      expect(find.text('Hinzufügen'), findsOneWidget);
+      backend.admin = false;
+      await tap(t, find.byTooltip('Keller entfernen'));
+      await tap(t, find.text('Entfernen'));
+      expect(find.text('Administratorrechte erforderlich'), findsOneWidget);
+      expect(find.text('Keller'), findsOneWidget);
+      expect(find.text('Hinzufügen'), findsNothing);
+    });
+
+    testWidgets('sind nur sie nicht zu laden, bleiben die anderen Felder nutzbar', (t) async {
+      backend.answers['/storage-locations'] = (500, {'detail': 'Interner Fehler'});
+      await start(t);
+      expect(find.text('Nicht geladen'), findsOneWidget);
+      await tap(t, find.text('Abgelaufen'));
+      expect(title('Ablauf'), findsOneWidget);
+    });
+
     testWidgets('eine Ablehnung des Servers wird gemeldet', (t) async {
       await start(t);
       await tap(t, find.text('Lagerorte'));
@@ -216,7 +240,7 @@ void main() {
       expect(copied, startsWith('Erstelle 3 Rezeptvorschläge\n\nDas gilt für jedes Rezept'));
       expect(copied!.split('\n'), containsAllInOrder([
         '- Ernährung: Vegan, Glutenfrei',
-        '- Allergien, darf auch nicht in Spuren enthalten sein: Nüsse, Sesam',
+        '- Allergien, darf auch nicht in Spuren enthalten sein: Gluten, Nüsse, Sesam',
         '- Außerdem: kein Koriander, wenig Zucker',
       ]));
       expect(copied, isNot(contains('Milch')));
@@ -233,6 +257,18 @@ void main() {
       ];
       expect(selected, ['Vegetarisch', 'Erdnüsse']);
       await t.scrollUntilVisible(find.text('scharf'), 200, scrollable: find.byType(Scrollable).hitTestable().first);
+    });
+
+    testWidgets('eine Auswahl, während der Server noch antwortet, steht im Text', (t) async {
+      watchClipboard(t);
+      await start(t);
+      final answer = backend.slowReads['/ai/prompt'] = Completer<void>();
+      await tap(t, find.text('Rezeptideen'));
+      await const RecipeNeeds(chosen: {'Nüsse'}).save();
+      answer.complete();
+      await settle(t);
+      expect(copied, endsWith('prüfen muss.'));
+      expect(copied, contains('Nüsse'));
     });
 
     test('ohne Angaben bleibt der Text vom Server, wie er ist', () {

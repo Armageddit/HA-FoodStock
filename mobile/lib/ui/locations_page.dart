@@ -25,6 +25,22 @@ class _LocationsPageState extends State<LocationsPage> {
     super.dispose();
   }
 
+  /// Mit der Rolle, denn sie kann sich seit der Anmeldung geändert haben.
+  Future<List<StorageLocation>> _load() async {
+    final role = _loadRole();
+    final locations = await _service.getLocations();
+    await role;
+    return locations;
+  }
+
+  Future<void> _loadRole() async {
+    try {
+      await AuthService().loadUser();
+    } on FoodStockApiException catch (_) {
+      // Dann bleibt der bisherige Stand. Den Fehler melden schon die Lagerorte.
+    }
+  }
+
   Future<void> _change(Future<void> Function() action, String done) async {
     final messenger = ScaffoldMessenger.of(context);
     String message = done;
@@ -66,7 +82,7 @@ class _LocationsPageState extends State<LocationsPage> {
         ),
         body: TabLoader(
           active: true,
-          load: _service.getLocations,
+          load: _load,
           reloadOn: _changed,
           builder: (context, locations, _) => locations.isEmpty
               ? const EmptyHint('Noch keine Lagerorte vorhanden.')

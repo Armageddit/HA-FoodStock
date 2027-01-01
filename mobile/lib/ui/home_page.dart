@@ -25,7 +25,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-typedef _Overview = (DashboardMetrics, List<StorageLocation>, RecipeNeeds);
+typedef _Overview = (DashboardMetrics, List<StorageLocation>?, RecipeNeeds);
 
 class _HomePageState extends State<HomePage> {
   final _returned = ValueNotifier(0);
@@ -39,9 +39,18 @@ class _HomePageState extends State<HomePage> {
 
   Future<_Overview> _load() async => (
         await DashboardService().loadMetrics(),
-        await StorageLocationService().getLocations(),
+        await _loadLocations(),
         await RecipeNeeds.load(),
       );
+
+  /// null, wenn nur sie nicht zu laden sind. Die anderen Felder bleiben dann nutzbar.
+  Future<List<StorageLocation>?> _loadLocations() async {
+    try {
+      return await StorageLocationService().getLocations();
+    } on FoodStockApiException catch (_) {
+      return null;
+    }
+  }
 
   /// Auf der geöffneten Seite kann sich etwas geändert haben.
   Future<void> _open(Widget page) async {
@@ -53,8 +62,9 @@ class _HomePageState extends State<HomePage> {
     final messenger = ScaffoldMessenger.of(context);
     String message;
     try {
-      final needs = await RecipeNeeds.load();
-      await Clipboard.setData(ClipboardData(text: needs.addTo(await ProductService().recipePrompt())));
+      final prompt = await ProductService().recipePrompt();
+      // Erst jetzt lesen: Während der Server antwortet, kann sich die Auswahl ändern.
+      await Clipboard.setData(ClipboardData(text: (await RecipeNeeds.load()).addTo(prompt)));
       message = 'Kopiert. Jetzt in eine KI deiner Wahl einfügen.';
     } on FoodStockApiException catch (e) {
       message = e.message;
@@ -100,8 +110,8 @@ class _HomePageState extends State<HomePage> {
         _field('Bald (4 bis 7 Tage)', m.expiring.soon, Icons.schedule, colors.soon, () => expiring(ExpiryRange.soon)),
         _field('Einkaufsliste', m.shoppingItems, Icons.shopping_cart, colors.good,
             () => _open(const ShoppingListPage())),
-        _field('Lagerorte', locations.length, Icons.location_on, Colors.blueGrey, () => _open(const LocationsPage()),
-            details: locations.map((l) => l.name).join(', ')),
+        _field('Lagerorte', locations?.length, Icons.location_on, Colors.blueGrey, () => _open(const LocationsPage()),
+            details: locations?.map((l) => l.name).join(', ') ?? 'Nicht geladen'),
         Card(
           clipBehavior: Clip.antiAlias,
           child: ListTile(
@@ -118,7 +128,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Flach, damit alle Felder ohne Scrollen auf ein kleines Handy passen.
-  Widget _field(String label, int value, IconData icon, Color color, VoidCallback onTap, {String details = ''}) => Card(
+  Widget _field(String label, int? value, IconData icon, Color color, VoidCallback onTap, {String details = ''}) => Card(
         clipBehavior: Clip.antiAlias,
         child: ListTile(
           contentPadding: const EdgeInsets.only(left: 16, right: 12),
@@ -128,7 +138,7 @@ class _HomePageState extends State<HomePage> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('$value', style: Theme.of(context).textTheme.headlineSmall),
+              Text('${value ?? '–'}', style: Theme.of(context).textTheme.headlineSmall),
               const Icon(Icons.chevron_right),
             ],
           ),
