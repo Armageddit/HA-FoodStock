@@ -9,6 +9,7 @@ import unittest
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -193,6 +194,36 @@ class AtTheSameTime(unittest.TestCase):
             stored = self.http.get(f"/products/{p}").json()["image_path"]
             self.assertEqual([f"products/{file.name}" for file in (DATA_DIR / "products").glob(f"{p}.*")], [stored])
             self.assertEqual(self.http.get(f"/products/{p}/image").status_code, 200)
+
+    def test_maintenance_is_entered_and_undone_once(self):
+        today = date.today()
+        for _ in range(ROUNDS):
+            task, other = (self.http.post("/maintenance", json={"name": "Filter", "interval_count": 1, "interval_unit": "week", "due_date": "2027-01-01"}).json()["id"] for _ in range(2))
+            number = {"client_operation_id": str(uuid4())}; done = f"/maintenance/{task}/done"
+            self.assertEqual(self.together(*[("POST", done, number)] * 3, *[("POST", f"/maintenance/{other}/done", {})] * 3), {"200 done": 2, "200 already_applied": 2, "409": 2})
+            entry, = self.http.get(f"/maintenance/{task}/history").json()
+            total = self.together(*[("POST", f"/maintenance/{task}/history/{entry['id']}/undo", None)] * 3, ("PATCH", f"/maintenance/{task}", {"name": "Neu"}))
+            self.assertEqual(total, {"200 undone": 1, "200 already_applied": 2, "200": 1})
+            due = {t["id"]: (t["name"], t["due_date"]) for t in self.http.get("/maintenance").json()}
+            self.assertEqual((due[task], due[other]), (("Neu", "2027-01-01"), ("Filter", (today + timedelta(days=7)).isoformat())))
+            for i in (task, other): self.http.delete(f"/maintenance/{i}")
+
+    def test_one_operation_number_for_different_tasks_is_entered_once(self):
+        for _ in range(ROUNDS):
+            tasks = [self.http.post("/maintenance", json={"name": "Filter", "due_date": "2027-01-01"}).json()["id"] for _ in range(4)]; number = {"client_operation_id": str(uuid4())}
+            self.assertEqual(self.together(*[("POST", f"/maintenance/{task}/done", number) for task in tasks]), {"200 done": 1, "409": 3})
+            self.assertEqual(sorted(len(self.http.get(f"/maintenance/{task}/history").json()) for task in tasks), [0, 0, 0, 1])
+            for task in tasks: self.http.delete(f"/maintenance/{task}")
+
+    def test_nothing_waits_for_a_task_without_an_end(self):
+        task = self.http.post("/maintenance", json={"name": "Filter", "due_date": "2027-01-01"}).json()["id"]; path = f"/maintenance/{task}"
+        with patch("app.main.LOCK_SECONDS", 1), self.other_connection() as db:
+            db.execute(text(f"select 1 from maintenance_tasks where id = {task} for update"))
+            for request in (("POST", f"{path}/done", {}), ("POST", f"{path}/history/1/undo", None), ("PATCH", path, {"name": "x"}), ("DELETE", path, None)):
+                with self.subTest(request[:2]):
+                    answer = self.workers.submit(self.send, *request).result(timeout=20)
+                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": "Die Aufgabe wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}))
+        self.assertEqual(self.http.post(f"{path}/done", json={}).status_code, 200); self.http.delete(path)
 
     def test_a_waiting_request_never_stops_the_server(self):
         p = self.product(barcode=str(next(self.numbers)))

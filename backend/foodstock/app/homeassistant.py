@@ -1,4 +1,4 @@
-"""Shows FoodStock in Home Assistant: four sensors and one message a day.
+"""Shows FoodStock in Home Assistant: four sensors, two more for maintenance, and one message a day.
 
 Runs in its own thread with its own database sessions, so a slow or missing
 Home Assistant never delays or breaks an API request.  The Supervisor hands the
@@ -19,7 +19,7 @@ import httpx
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Inventory, InventoryStatus, Product, ShoppingListItem, ShoppingStatus
+from app.models import Inventory, InventoryStatus, MaintenanceTask, Product, ShoppingListItem, ShoppingStatus
 
 API_URL = "http://supervisor/core/api"
 REFRESH_SECONDS = 60  # States set through the API are gone after a restart of Home Assistant.
@@ -39,19 +39,24 @@ class Settings:
     notification_enabled: bool = True
     notification_time: time = time(8, 0)
     notification_service: str = ""  # Empty: persistent notification in Home Assistant.
+    name: str = "FoodStock"  # The test version has another one, otherwise both would write the same sensors.
 
     @classmethod
     def from_env(cls) -> "Settings":
         """Read the add-on options. Unusable values fall back to the default instead of stopping the backend."""
         days = os.getenv("EXPIRING_DAYS", "")
         clock = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", os.getenv("NOTIFICATION_TIME", ""))
-        service = os.getenv("NOTIFICATION_SERVICE", "")
+        service, name = os.getenv("NOTIFICATION_SERVICE", ""), os.getenv("FOODSTOCK_NAME", "")
         return cls(
             expiring_days=int(days) if days.isdecimal() else cls.expiring_days,
             notification_enabled=os.getenv("NOTIFICATION_ENABLED", "true") != "false",
             notification_time=time(int(clock[1]), int(clock[2])) if clock else cls.notification_time,
             notification_service=service if re.fullmatch(r"notify\.[a-z0-9_]+", service) else "",
+            name=name if re.fullmatch(r"[A-Za-z][A-Za-z0-9 ]{0,38}[A-Za-z0-9]", name) else cls.name,
         )
+
+    @property
+    def prefix(self) -> str: return self.name.lower().replace(" ", "_")
 
 
 def title(name: str, brand: str | None) -> str:
@@ -63,41 +68,62 @@ def title(name: str, brand: str | None) -> str:
     return name if not wanted or known else f"{brand} {name}"
 
 
+def shortened(name: str) -> str: text = " ".join(name.split()); return text if len(text) <= MAX_TITLE else text[:MAX_TITLE - 1] + "…"
+
+
 def product_entry(name: str, brand: str | None, unit: str, quantity: int, expiration: date | None = None, today: date | None = None) -> dict:
-    text = " ".join(title(name, brand).split())
-    entry = {"name": text if len(text) <= MAX_TITLE else text[:MAX_TITLE - 1] + "…", "menge": int(quantity), "einheit": unit}
+    entry = {"name": shortened(title(name, brand)), "menge": int(quantity), "einheit": unit}
     if expiration: entry |= {"mhd": expiration.strftime("%d.%m.%Y"), "tage": (expiration - today).days}
     return entry
 
 
-def sensor(label: str, icon: str, state: int, products: list[dict]) -> dict:
+def sensor(label: str, icon: str, state: int, entries: list[dict], unit: str = "Artikel", key: str = "produkte") -> dict:
     return {"state": str(state), "attributes": {
-        "friendly_name": f"FoodStock {label}", "icon": icon, "unit_of_measurement": "Artikel",
-        "produkte": products[:MAX_PRODUCTS], "weitere": max(0, len(products) - MAX_PRODUCTS),
+        "friendly_name": label, "icon": icon, "unit_of_measurement": unit,
+        key: entries[:MAX_PRODUCTS], "weitere": max(0, len(entries) - MAX_PRODUCTS),
     }}
 
 
-def message_text(expired: list[dict], soon: list[dict], markdown: bool) -> tuple[str, str]:
+@dataclass(frozen=True)
+class News:
+    """What the daily message reports."""
+    expired: list[dict]
+    soon: list[dict]
+    tasks_due: list[dict]
+    tasks_soon: list[dict]
+
+    def __bool__(self) -> bool: return any((self.expired, self.soon, self.tasks_due, self.tasks_soon))
+
+
+def message_text(news: News, markdown: bool, sender: str = "FoodStock") -> tuple[str, str]:
     """Return title and text of the daily message."""
     def line(entry: dict) -> str:
         name = entry["name"]
         # Names can come from Open Food Facts and must not add links or images to Home Assistant.
         if markdown: name = re.sub(r"([\\`*_\[\]<>!~&|])", r"\\\1", name)
         when = {0: " (heute)", 1: " (morgen)"}.get(entry["tage"], "")
+        if "termin" in entry: return f"- {name}, {'seit' if entry['tage'] < 0 else 'am'} {entry['termin']}{when}"
         return f"- {name}, {entry['menge']} {entry['einheit']}, MHD {entry['mhd']}{when}"
+    def jobs(entries: list[dict]) -> str: return f"{len(entries)} {'Wartung' if len(entries) == 1 else 'Wartungen'}"
     counts, sections = [], []
-    if expired:
-        counts.append(f"{len(expired)} abgelaufen")
-        sections.append(("Abgelaufen:", expired))
-    if soon:
-        counts.append(f"{len(soon)} {'läuft' if len(soon) == 1 else 'laufen'} bald ab")
-        sections.append(("Läuft bald ab:", soon))
+    if news.expired:
+        counts.append(f"{len(news.expired)} abgelaufen")
+        sections.append(("Abgelaufen:", news.expired))
+    if news.soon:
+        counts.append(f"{len(news.soon)} {'läuft' if len(news.soon) == 1 else 'laufen'} bald ab")
+        sections.append(("Läuft bald ab:", news.soon))
+    if news.tasks_due:
+        counts.append(f"{jobs(news.tasks_due)} fällig")
+        sections.append(("Wartung fällig:", news.tasks_due))
+    if news.tasks_soon:
+        counts.append(f"{jobs(news.tasks_soon)} bald fällig")
+        sections.append(("Wartung bald fällig:", news.tasks_soon))
     blocks = []
     for heading, entries in sections:
         lines = [heading, *(line(entry) for entry in entries[:MAX_MESSAGE_LINES])]
         if len(entries) > MAX_MESSAGE_LINES: lines.append(f"- und {len(entries) - MAX_MESSAGE_LINES} weitere")
         blocks.append("\n".join(lines))
-    return "FoodStock: " + ", ".join(counts), "\n\n".join(blocks)
+    return f"{sender}: " + ", ".join(counts), "\n\n".join(blocks)
 
 
 def describe(error: Exception) -> str:
@@ -174,18 +200,32 @@ class HomeAssistant:
         entries = [product_entry(*row, today) for row in rows]
         return [e for e in entries if e["tage"] < 0], [e for e in entries if e["tage"] >= 0]
 
+    def maintenance(self) -> tuple[list[dict], list[dict]] | None:
+        """Return the jobs that are due and those that will be soon. None if nobody uses maintenance tasks."""
+        today = self.now().date()
+        with self.sessions() as db:
+            if db.scalar(select(MaintenanceTask.id).limit(1)) is None: return None
+            rows = db.execute(select(MaintenanceTask.name, MaintenanceTask.due_date).where(MaintenanceTask.active, MaintenanceTask.due_date <= today + timedelta(days=self.settings.expiring_days)).order_by(MaintenanceTask.due_date, MaintenanceTask.name)).all()
+        entries = [{"name": shortened(name), "termin": due.strftime("%d.%m.%Y"), "tage": (due - today).days} for name, due in rows]
+        return [e for e in entries if e["tage"] <= 0], [e for e in entries if e["tage"] > 0]
+
     def sensors(self) -> dict[str, dict]:
-        expired, soon = self.expiring()
+        expired, soon = self.expiring(); tasks, name, prefix = self.maintenance(), self.settings.name, f"sensor.{self.settings.prefix}"
         with self.sessions() as db:
             shopping = db.execute(select(Product.name, Product.manufacturer, Product.unit, ShoppingListItem.quantity).join_from(ShoppingListItem, Product).where(ShoppingListItem.status.in_((ShoppingStatus.NEEDED, ShoppingStatus.ON_LIST))).order_by(Product.name)).all()
             stock = db.execute(select(Product.name, Product.manufacturer, Product.unit, func.sum(Inventory.quantity)).join_from(Inventory, Product).where(Inventory.status == InventoryStatus.ACTIVE).group_by(Product.id, Product.name, Product.manufacturer, Product.unit).order_by(Product.name)).all()
         shopping, stock = [product_entry(*row) for row in shopping], [product_entry(*row) for row in stock]
-        return {
-            "sensor.foodstock_abgelaufen": sensor("Abgelaufen", "mdi:food-off", len(expired), expired),
-            "sensor.foodstock_bald_ablaufend": sensor("Bald ablaufend", "mdi:clock-alert-outline", len(soon), soon),
-            "sensor.foodstock_einkaufsliste": sensor("Einkaufsliste", "mdi:cart-outline", len(shopping), shopping),
-            "sensor.foodstock_bestand": sensor("Bestand", "mdi:fridge-outline", sum(e["menge"] for e in stock), stock),
+        states = {
+            f"{prefix}_abgelaufen": sensor(f"{name} Abgelaufen", "mdi:food-off", len(expired), expired),
+            f"{prefix}_bald_ablaufend": sensor(f"{name} Bald ablaufend", "mdi:clock-alert-outline", len(soon), soon),
+            f"{prefix}_einkaufsliste": sensor(f"{name} Einkaufsliste", "mdi:cart-outline", len(shopping), shopping),
+            f"{prefix}_bestand": sensor(f"{name} Bestand", "mdi:fridge-outline", sum(e["menge"] for e in stock), stock),
         }
+        if tasks is not None: states |= {
+            f"{prefix}_wartung_faellig": sensor(f"{name} Wartung fällig", "mdi:wrench-clock", len(tasks[0]), tasks[0], "Aufgaben", "aufgaben"),
+            f"{prefix}_wartung_bald": sensor(f"{name} Wartung bald fällig", "mdi:wrench-outline", len(tasks[1]), tasks[1], "Aufgaben", "aufgaben"),
+        }
+        return states
 
     # Daily message
 
@@ -193,21 +233,21 @@ class HomeAssistant:
         """Send at most one message a day, from the configured time on, also after a restart."""
         now = self.now()
         if not self.settings.notification_enabled or now.time() < self.settings.notification_time or self.last_message == now.date(): return
-        expired, soon = self.expiring()
+        news = News(*self.expiring(), *(self.maintenance() or ([], [])))
         previous = self.last_message
         # Noted before sending: if the add-on stops in between, no message is better than two.
         self._note_last_message(now.date())
-        if not expired and not soon: return
-        try: self._send_message(expired, soon)
+        if not news: return
+        try: self._send_message(news)
         except httpx.HTTPError as error:
             if no_connection(error): self._note_last_message(previous)  # Tried again in a minute.
             else: log.warning("Home Assistant: Tagesmeldung nicht bestätigt, sie wird heute nicht wiederholt")
             raise
 
-    def _send_message(self, expired: list[dict], soon: list[dict]):
+    def _send_message(self, news: News):
         service, hint = self.settings.notification_service, ""
         if service:
-            heading, text = message_text(expired, soon, markdown=False)
+            heading, text = message_text(news, False, self.settings.name)
             try:
                 self._post(f"/services/{service.replace('.', '/')}", {"title": heading, "message": text})
                 log.info("Home Assistant: Tagesmeldung über %s gesendet", service)
@@ -216,8 +256,8 @@ class HomeAssistant:
                 if error.response.status_code in NOT_DELIVERED: raise
                 log.warning("Home Assistant: %s hat die Tagesmeldung abgelehnt (HTTP %s), sie erscheint in Home Assistant", service, error.response.status_code)
                 hint = f"\n\nDer eingestellte Dienst `{service}` hat die Meldung nicht angenommen. Bitte die Add-on-Konfiguration prüfen."
-        heading, text = message_text(expired, soon, markdown=True)
-        self._post("/services/persistent_notification/create", {"title": heading, "message": text + hint, "notification_id": "foodstock_ablauf"})
+        heading, text = message_text(news, True, self.settings.name)
+        self._post("/services/persistent_notification/create", {"title": heading, "message": text + hint, "notification_id": f"{self.settings.prefix}_ablauf"})
         log.info("Home Assistant: Tagesmeldung als Benachrichtigung angelegt")
 
     def _read_last_message(self) -> date | None:

@@ -3,7 +3,7 @@ openapi: 3.1.0
 info:
   title: FoodStock API
   description: Private authenticated FoodStock API
-  version: 1.0.5
+  version: 1.0.6
 servers:
 - url: http://192.168.66.10:8000
   description: FoodStock Home
@@ -982,7 +982,10 @@ paths:
 
         new packages, which are reduced by it. Otherwise it came from packages that were never booked: the new
 
-        entry holds the whole quantity and the missing stock is written off.'
+        entry holds the whole quantity and the missing stock is written off.
+
+
+        Every user can set `package_size` here, because it is only the suggestion for next time.'
       operationId: add_inventory_inventory_post
       security:
       - OAuth2PasswordBearer: []
@@ -1421,6 +1424,358 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /maintenance:
+    get:
+      tags:
+      - maintenance
+      summary: Maintenance Tasks
+      operationId: maintenance_tasks_maintenance_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/TaskOut'
+                type: array
+                title: Response Maintenance Tasks Maintenance Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+    post:
+      tags:
+      - maintenance
+      summary: Create Task
+      operationId: create_task_maintenance_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - OAuth2PasswordBearer: []
+  /maintenance/{task_id}:
+    patch:
+      tags:
+      - maintenance
+      summary: Update Task
+      description: 'Only the values sent are changed. `active: true` brings a removed task back. A new interval does not move
+        the due date.'
+      operationId: update_task_maintenance__task_id__patch
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this task takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      tags:
+      - maintenance
+      summary: Deactivate Task
+      description: 'Hide a task. Its history is kept, `PATCH` with `active: true` brings it back.'
+      operationId: deactivate_task_maintenance__task_id__delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeactivatedOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Only for administrators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this task takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /maintenance/{task_id}/done:
+    post:
+      tags:
+      - maintenance
+      summary: Complete Task
+      description: Enter that a job was done. The next date is counted from `done_on`, not from the day on which it was due.
+      operationId: complete_task_maintenance__task_id__done_post
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DoneIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoneOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown or removed task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A single job that is done already, or `done_on` is not after the latest entry. Nothing is entered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this task takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /maintenance/{task_id}/history:
+    get:
+      tags:
+      - maintenance
+      summary: Task History
+      description: When a job was done and by whom, latest entry first.
+      operationId: task_history_maintenance__task_id__history_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CompletionOut'
+                title: Response Task History Maintenance  Task Id  History Get
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown or removed task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /maintenance/{task_id}/history/{completion_id}/undo:
+    post:
+      tags:
+      - maintenance
+      summary: Undo Task
+      description: Take back an entry made by mistake. The earlier due date returns, unless the date was changed by hand in
+        the meantime. The history keeps the entry.
+      operationId: undo_task_maintenance__task_id__history__completion_id__undo_post
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      - name: completion_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Completion Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoneOut'
+        '401':
+          description: Not logged in, or the session has ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The entry of someone else, only administrators can undo it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Unknown or removed task, or unknown entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Not the latest entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Another change of this task takes too long, the request can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   schemas:
     Body_login_auth_token_post:
@@ -1483,6 +1838,38 @@ components:
       title: BookingOut
       description: '`already_applied` means that the same `client_operation_id` was booked before and nothing has changed
         now.'
+    CompletionOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        done_on:
+          type: string
+          format: date
+          title: Done On
+        username:
+          type: string
+          title: Username
+        recorded_at:
+          type: string
+          format: date-time
+          title: Recorded At
+        undone:
+          type: boolean
+          title: Undone
+        can_undo:
+          type: boolean
+          title: Can Undo
+          description: 'Whether the current user can undo this entry: only the latest one, and only the own one unless administrator'
+      type: object
+      required:
+      - id
+      - done_on
+      - username
+      - recorded_at
+      - undone
+      - can_undo
+      title: CompletionOut
     ConsumeIn:
       properties:
         quantity:
@@ -1552,11 +1939,14 @@ components:
         shopping_items:
           type: integer
           title: Shopping Items
+        maintenance:
+          $ref: '#/components/schemas/MaintenanceCounts'
       type: object
       required:
       - inventory_units
       - expiring
       - shopping_items
+      - maintenance
       title: DashboardOut
     DeactivatedOut:
       properties:
@@ -1572,6 +1962,45 @@ components:
       - status
       - id
       title: DeactivatedOut
+    DoneIn:
+      properties:
+        done_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Done On
+          description: Today if left out
+        client_operation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Client Operation Id
+      type: object
+      title: DoneIn
+    DoneOut:
+      properties:
+        status:
+          type: string
+          enum:
+          - done
+          - undone
+          - already_applied
+          title: Status
+        completion_id:
+          type: integer
+          title: Completion Id
+        task:
+          $ref: '#/components/schemas/TaskOut'
+      type: object
+      required:
+      - status
+      - completion_id
+      - task
+      title: DoneOut
+      description: '`already_applied` means that the same `client_operation_id` was entered before, or the entry was undone
+        before. Nothing has changed now.'
     ExpiringCounts:
       properties:
         expired:
@@ -1652,6 +2081,14 @@ components:
           description: What is missing was taken from this new package. Has no effect if nothing is missing or other packages
             are listed
           default: false
+        package_size:
+          anyOf:
+          - type: integer
+            maximum: 1000.0
+            minimum: 1.0
+          - type: 'null'
+          title: Package Size
+          description: Pieces in one package, remembered for the product. Changes no quantity, `quantity` is always in pieces
       type: object
       required:
       - product_id
@@ -1773,6 +2210,21 @@ components:
           title: Active
       type: object
       title: LocationUpdate
+    MaintenanceCounts:
+      properties:
+        due:
+          type: integer
+          title: Due
+          description: Due today or earlier
+        soon:
+          type: integer
+          title: Soon
+          description: Due within the next 7 days
+      type: object
+      required:
+      - due
+      - soon
+      title: MaintenanceCounts
     PackageIn:
       properties:
         inventory_id:
@@ -2036,6 +2488,12 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Suggestion'
           - type: 'null'
+        package_size_hint:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Package Size Hint
+          description: Pieces in one package according to the name of a known product. Only while its `package_size` is 1
       type: object
       required:
       - found
@@ -2122,6 +2580,12 @@ components:
           - type: string
           - type: 'null'
           title: Remote Image Url
+        package_size:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Package Size
+          description: Pieces in one package as Open Food Facts states them, a guess to be confirmed by the user
       type: object
       required:
       - barcode
@@ -2130,6 +2594,146 @@ components:
       - category
       - remote_image_url
       title: Suggestion
+    TaskIn:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        note:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Note
+        interval_count:
+          anyOf:
+          - type: integer
+            maximum: 999.0
+            minimum: 1.0
+          - type: 'null'
+          title: Interval Count
+        interval_unit:
+          anyOf:
+          - type: string
+            enum:
+            - day
+            - week
+            - month
+            - year
+          - type: 'null'
+          title: Interval Unit
+        due_date:
+          type: string
+          format: date
+          title: Due Date
+      type: object
+      required:
+      - name
+      - due_date
+      title: TaskIn
+      description: Without an interval, it is a single job.
+    TaskOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        name:
+          type: string
+          title: Name
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+        interval_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Interval Count
+        interval_unit:
+          anyOf:
+          - type: string
+            enum:
+            - day
+            - week
+            - month
+            - year
+          - type: 'null'
+          title: Interval Unit
+        due_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Due Date
+          description: Null once a single job is done
+        last_done_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last Done On
+        last_done_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Done By
+        active:
+          type: boolean
+          title: Active
+      type: object
+      required:
+      - id
+      - name
+      - note
+      - interval_count
+      - interval_unit
+      - due_date
+      - last_done_on
+      - last_done_by
+      - active
+      title: TaskOut
+    TaskUpdate:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        note:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Note
+        interval_count:
+          anyOf:
+          - type: integer
+            maximum: 999.0
+            minimum: 1.0
+          - type: 'null'
+          title: Interval Count
+        interval_unit:
+          anyOf:
+          - type: string
+            enum:
+            - day
+            - week
+            - month
+            - year
+          - type: 'null'
+          title: Interval Unit
+        due_date:
+          type: string
+          format: date
+          title: Due Date
+        active:
+          type: boolean
+          title: Active
+      type: object
+      title: TaskUpdate
     Token:
       properties:
         access_token:
