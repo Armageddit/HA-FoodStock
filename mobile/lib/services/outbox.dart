@@ -237,6 +237,7 @@ class Outbox extends ChangeNotifier {
         expirationDate: b.expirationDate,
         storageLocationId: b.locationId,
         settleMissing: b.alreadyTaken == null ? null : b.alreadyTaken! > 0,
+        packageSize: b.packageSize,
         operationId: b.addId!,
       );
       b.stock = total;

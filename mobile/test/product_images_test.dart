@@ -434,7 +434,7 @@ void main() {
       await tap(t, 'Ohne MHD');
       expect(find.text('Reis'), findsOneWidget);
       expect(find.byType(ProductImage), findsNothing);
-      await tap(t, 'Einlagern');
+      await tap(t, '1 Stück einlagern');
       expect(backend.requests.where((r) => r.url.path.contains('/image')), hasLength(1));
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 12));

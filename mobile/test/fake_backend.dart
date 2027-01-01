@@ -32,6 +32,7 @@ class FakeBackend {
 
   String version = '1.0.3';
   bool get _recent => version != '1.0.3';
+  bool _since(String needed) => ServerVersion.isAtLeast(version, needed);
 
   /// Bilder nach Produktnummer, und was Open Food Facts zu einem Barcode hätte.
   final images = <int, Uint8List>{};
@@ -57,6 +58,7 @@ class FakeBackend {
   final inventory = <Map<String, dynamic>>[];
   final suggestions = <String, String>{};
   final brands = <String, String>{}; // Marke zum Vorschlag
+  final packages = <String, int>{}; // Stück pro Packung laut Open Food Facts oder Name, ab 1.0.6
 
   /// Antwort von Open Food Facts für bekannte Produkte, nach Barcode.
   final publicData = <String, Map<String, dynamic>>{};
@@ -100,7 +102,7 @@ class FakeBackend {
     final p = {
       'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
       'unit': 'Stück', 'image_path': null, 'default_storage_location_id': location, 'minimum_stock': 0,
-      'ideal_stock': null, if (version == '1.0.5') 'package_size': packageSize, 'active': true, 'updated_at': '2026-01-01T00:00:00',
+      'ideal_stock': null, if (_since('1.0.5')) 'package_size': packageSize, 'active': true, 'updated_at': '2026-01-01T00:00:00',
     };
     products.add(p);
     return p;
@@ -121,7 +123,7 @@ class FakeBackend {
         'product_name': products.firstWhere((p) => p['id'] == productId)['name'], 'unit': 'Stück', //
         'manufacturer': products.firstWhere((p) => p['id'] == productId)['manufacturer'],
         'quantity': quantity, 'expiration_date': date, 'storage_location_id': location, 'status': 'active',
-        if (version == '1.0.5') 'added_at': added,
+        if (_since('1.0.5')) 'added_at': added,
       });
 
   /// Packungen, deren MHD in [from] bis [to] Tagen ist.
@@ -142,7 +144,7 @@ class FakeBackend {
         'name': products.firstWhere((p) => p['id'] == productId)['name'],
         'username': user ?? 'test',
         if (_recent) 'expiration_date': until,
-        if (version == '1.0.5') 'undone': event == 'consumed' ? undone : null,
+        if (_since('1.0.5')) 'undone': event == 'consumed' ? undone : null,
       });
 
   /// Wie im Backend: Fehlmengen zählen gegen den Bestand, die Packungen bleiben.
@@ -249,12 +251,22 @@ class FakeBackend {
     if (path.startsWith('/scan/')) {
       final code = path.substring(6);
       final known = products.where((p) => p['barcode'] == code);
-      if (known.isNotEmpty) return (200, {'found': true, 'source': 'local', 'product': withStock(known.first)});
+      if (known.isNotEmpty) {
+        final hint = known.first['package_size'] == 1 ? packages[code] : null;
+        return (200, {
+          'found': true, 'source': 'local', 'product': withStock(known.first), //
+          if (_since('1.0.6')) 'package_size_hint': hint,
+        });
+      }
       final name = suggestions[code];
       return (200, {
         'found': false,
         'source': name == null ? null : 'openfoodfacts',
-        if (name != null) 'suggestion': {'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null},
+        if (name != null)
+          'suggestion': {
+            'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null, //
+            if (_since('1.0.6')) 'package_size': packages[code],
+          },
       });
     }
     final image = RegExp(r'^/products/(\d+)/image(/external)?$').firstMatch(path);
@@ -285,6 +297,9 @@ class FakeBackend {
       }
       if (!products.any((p) => p['id'] == id)) return (404, {'detail': 'Produkt nicht gefunden'});
       _applied.add(b['client_operation_id'] as String);
+      if (_since('1.0.6') && b['package_size'] != null) {
+        products.firstWhere((p) => p['id'] == id)['package_size'] = b['package_size'];
+      }
       var used = 0;
       if (_recent && !inventory.any((i) => i['product_id'] == id && i['status'] == 'active' && i['quantity'] != 0)) {
         final open = max(0, -_stock(id));
@@ -443,7 +458,7 @@ class FakeBackend {
       return (200, {'status': 'deactivated', 'id': id!});
     }
     if (match[3] == '/undo') {
-      if (version != '1.0.5') return (404, {'detail': 'Not Found'});
+      if (!_since('1.0.5')) return (404, {'detail': 'Not Found'});
       final line = transactions.firstWhere((t) => t['Transaction']['id'] == id);
       final lines = transactions.where((t) =>
           t['undone'] != null &&

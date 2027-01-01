@@ -14,7 +14,7 @@ import 'product_images.dart';
 import 'server_version.dart';
 
 /// Angaben aus Open Food Facts, passend gekürzt. Fehlendes ist null.
-typedef PublicProductData = ({String? name, String? manufacturer, String? category});
+typedef PublicProductData = ({String? name, String? manufacturer, String? category, int? packageSize});
 
 class ProductService {
   static const maxImageBytes = 10 * 1024 * 1024;
@@ -126,6 +126,7 @@ class ProductService {
       name: _limit(found.name, 255),
       manufacturer: _limit(firstEntry(found.manufacturer), 255),
       category: _firstCategory(found.category),
+      packageSize: found.packageSize,
     );
   }
 

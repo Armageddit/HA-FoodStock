@@ -127,6 +127,21 @@ void main() {
     expect(find.text('Apfeltee'), findsOneWidget);
   });
 
+  testWidgets('Stück pro Packung kommen auf Wunsch von Open Food Facts', (t) async {
+    backend
+      ..version = '1.0.6'
+      ..addProduct(code, 'Eier')
+      ..publicData[code] = {'barcode': code, 'name': 'Eier', 'manufacturer': null, 'category': null, 'package_size': 10};
+    await openProduct(t, 'Eier');
+    await tap(t, find.text('Daten aktualisieren'));
+    expect(find.text('Bisher: 1'), findsOneWidget);
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Übernehmen')).onPressed, isNull, reason: 'nicht vorausgewählt');
+    await tap(t, find.text('Stück pro Packung: 10'));
+    await tap(t, find.text('Übernehmen'));
+    await tap(t, find.text('Speichern'));
+    expect(backend.products.single['package_size'], 10);
+  });
+
   testWidgets('öffentliche Daten ersetzen eigene nur auf Wunsch', (t) async {
     backend
       ..addProduct(code, 'Mein Tee')

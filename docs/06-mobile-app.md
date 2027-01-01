@@ -76,9 +76,13 @@ POST /inventory
 ```
 
 With FoodStock 1.0.5, a product can have a package size, for example 10 for a carton of eggs. The app then
-suggests 10 as the quantity and offers a button for each further package. Consumption still starts at 1. For
-a new product, the user can have the entered quantity remembered as its package size. Administrators can change it
-on the product page.
+suggests 10 as the quantity and offers buttons for one package more or less (`2 Packungen = 20 Stück`). Single
+pieces stay possible, and consumption still starts at 1. The button to store names the quantity in pieces.
+
+The user sets the package size while storing: for a new product with FoodStock 1.0.5, for a known one with
+1.0.6, where it is sent with the booking (`package_size`) and also waits offline. Administrators can change it on
+the product page as well. Changing it keeps the number of packages, a quantity of loose pieces entered by hand
+stays. A size read from the product name or from Open Food Facts is only offered: chewing gum says 15 pieces, too.
 
 ## Finding Stock
 

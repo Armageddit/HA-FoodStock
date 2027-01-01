@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/inventory_entry.dart';
+import '../../models/package_size.dart';
 import '../../services/api_config.dart';
 import 'tab_loader.dart' show expiryText;
 
@@ -133,6 +134,75 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
         );
       },
     );
+
+/// „Wie viele Stück sind in einer Packung?“ Gibt null zurück, wenn abgebrochen wurde.
+Future<int?> askPackageSize(BuildContext context, {required int current}) =>
+    showDialog<int>(context: context, builder: (_) => _PackageSizeDialog(current));
+
+class _PackageSizeDialog extends StatefulWidget {
+  final int current;
+  const _PackageSizeDialog(this.current);
+  @override
+  State<_PackageSizeDialog> createState() => _PackageSizeDialogState();
+}
+
+class _PackageSizeDialogState extends State<_PackageSizeDialog> {
+  static const _common = [1, 4, 6, 8, 10, 12, 18, 24, 30];
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final number = int.tryParse(_text.text);
+    final valid = number != null && number >= 1 && number <= maxQuantity;
+    return AlertDialog(
+      scrollable: true, // Mit Tastatur und großer Schrift bleibt wenig Platz.
+      title: const Text('Wie viele Stück sind in einer Packung?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('FoodStock merkt sich die Zahl für dieses Produkt.'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final size in _common)
+                ChoiceChip(
+                  label: Text('$size'),
+                  selected: size == widget.current,
+                  onSelected: (_) => Navigator.pop(context, size),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _text,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => valid ? Navigator.pop(context, number) : null,
+            decoration: const InputDecoration(
+              labelText: 'Andere Zahl',
+              helperText: '1 bis $maxQuantity',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(onPressed: valid ? () => Navigator.pop(context, number) : null, child: const Text('OK')),
+      ],
+    );
+  }
+}
 
 /// Vor dem Einlagern bei einem Bestand im Minus: Gehört das schon Entnommene zu
 /// den [quantity] Stück? Gibt null zurück, wenn abgebrochen wurde.

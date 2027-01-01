@@ -513,7 +513,7 @@ void main() {
       _SceneDriver.scene = empty;
       await tap('Übernehmen');
       await wait(t, () => sees('Testartikel ${i + 1}'), 'Produktname');
-      await tap('Einlagern');
+      await tap('1 Stück einlagern');
       await wait(t, () => sees('1 × Testartikel ${i + 1} eingelagert'), 'Buchung ${i + 1}');
       _log('Artikel ${i + 1}: Barcode nach $barcodeMs ms, eingelagert nach ${watch.elapsedMilliseconds} ms');
     }
@@ -600,7 +600,7 @@ void main() {
     await wait(t, () => sees('Ohne MHD'), 'MHD-Schritt');
     await tapOn(t, find.text('Ohne MHD'));
     await wait(t, () => seesPart('aktuell 2 im Bestand'), 'wartende Entnahme ist eingerechnet', 30);
-    await tapOn(t, find.text('Einlagern').last);
+    await tapOn(t, find.text('1 Stück einlagern'));
     await wait(t, () => sees('2 Buchungen warten'), 'Einlagern wartet', 30);
     expect(await onServer(), [(3, '2031-05-10')], reason: 'noch ist nichts angekommen');
 
@@ -760,9 +760,9 @@ void main() {
     await typeEan(t, code, mode: 'Einlagern');
     await wait(t, () => sees('Ohne MHD'), 'Datum-Schritt');
     await tapOn(t, find.text('Ohne MHD'));
-    await wait(t, () => sees('Eine Packung hat 10 Stück'), 'Packungsgröße');
-    await tapOn(t, find.text('Packung'));
-    await tapOn(t, find.text('Einlagern').last);
+    await wait(t, () => sees('Stück pro Packung: 10'), 'Packungsgröße');
+    await tapOn(t, find.text('+ Packung'));
+    await tapOn(t, find.text('20 Stück einlagern'));
     await wait(t, () => sees('20 × $name eingelagert'), 'zwei Packungen eingelagert');
     expect([for (final e in await InventoryService().getInventoryForProduct(product.id)) e.quantity], [20]);
     _log('Zwei Packungen zu 10 Stück eingelagert');
@@ -806,6 +806,43 @@ void main() {
     await wait(t, () => show.evaluate().isEmpty, 'Filter geschlossen');
     await wait(t, () => find.textContaining('2 von 5 Stück').evaluate().length == 1, 'nach Datum');
     _log('Nach Ort und Ablauf gefiltert${dated ? ', dazu nach dem Tag des Einlagerns' : ''}');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('11 Multipack: Packungsgröße beim Einlagern einstellen', (t) async {
+    await startApp(t, _url);
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, code = _ean(run, 11), name = 'Landeier $run';
+    final place = await StorageLocationService().create('Regal $run');
+    final product =
+        await ProductService().createProduct(barcode: code, name: name, defaultStorageLocationId: place.id);
+    await ServerVersion.refresh();
+    if (!ServerVersion.canChangePackageSize) {
+      _log('Test 11 übersprungen, das Backend ist älter als 1.0.6');
+      return markTestSkipped('braucht Backend 1.0.6');
+    }
+
+    await openTab(t, 'Scannen');
+    await typeEan(t, code, mode: 'Einlagern');
+    await wait(t, () => sees('Ohne MHD'), 'Datum-Schritt');
+    await tapOn(t, find.text('Ohne MHD'));
+    await wait(t, () => sees('Stück pro Packung: 1') && sees('1 Stück einlagern'), 'noch keine Packungsgröße');
+    await tapOn(t, find.text('Ändern'));
+    await wait(t, () => sees('Wie viele Stück sind in einer Packung?'), 'Frage nach der Packungsgröße');
+    await t.pump(const Duration(milliseconds: 500));
+    await tapOn(t, find.widgetWithText(ChoiceChip, '10'));
+    await wait(t, () => sees('1 Packung = 10 Stück') && sees('10 Stück einlagern'), 'eine ganze Packung');
+    await t.pump(const Duration(milliseconds: 500));
+    await tapOn(t, find.text('+ Packung'));
+    await wait(t, () => sees('2 Packungen = 20 Stück'), 'zwei Packungen');
+    await tapOn(t, find.text('20 Stück einlagern'));
+    await wait(t, () => sees('20 × $name eingelagert'), 'eingelagert');
+    expect([for (final e in await InventoryService().getInventoryForProduct(product.id)) e.quantity], [20]);
+    expect((await ProductService().getProduct(product.id)).packageSize, 10);
+
+    await typeEan(t, code, mode: 'Einlagern');
+    await wait(t, () => sees('1 Packung = 10 Stück'), 'beim zweiten Scannen steht 10 da');
+    _log('Packungsgröße beim Einlagern gemerkt, zwei Packungen zu 10 Stück gebucht');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));
   });

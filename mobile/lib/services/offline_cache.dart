@@ -97,12 +97,14 @@ abstract final class OfflineCache {
   }
 
   /// Ein Minus steht nur beim Produkt, in den Packungen ist es nicht zu sehen.
+  /// Mit dem Einlagern kann sich auch die Packungsgröße geändert haben.
   static Future<void> _rememberStock(PendingBooking b, int total) async {
     final known = await _read(products, b.server);
     if (known == null) return;
+    final size = ServerVersion.canChangePackageSize ? b.packageSize : null;
     await _write(products, b.server, known.$2, [
       for (final p in known.$1)
-        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total} else p,
+        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total, 'package_size': ?size} else p,
     ]);
   }
 

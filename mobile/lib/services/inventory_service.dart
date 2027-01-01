@@ -22,6 +22,7 @@ class InventoryService {
 
   /// [settleMissing] sagt, ob ein Minus im Bestand aus dieser Packung stammt.
   /// Dann vorher [ServerVersion.require] fragen, ein älterer Server übersieht es.
+  /// [packageSize] merkt er sich ab 1.0.6 beim Produkt, [quantity] bleibt in Stück.
   Future<int?> add({
     required int productId,
     required int quantity,
@@ -29,6 +30,7 @@ class InventoryService {
     DateTime? expirationDate,
     int? storageLocationId,
     bool? settleMissing,
+    int? packageSize,
   }) async {
     return _confirm(await _api.postJson('/inventory', {
       'product_id': productId,
@@ -36,6 +38,7 @@ class InventoryService {
       'expiration_date': expirationDate == null ? null : isoDate(expirationDate),
       'storage_location_id': storageLocationId,
       'settle_missing': ?settleMissing,
+      'package_size': ?packageSize,
       'client_operation_id': operationId,
     }));
   }

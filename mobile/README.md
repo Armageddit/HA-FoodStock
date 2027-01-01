@@ -119,6 +119,9 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   ändern. „Welche fehlen?“ richtet sich deshalb nach den Packungen in der Liste, nicht nach der
   Differenz zum Gesamtbestand.
 - Ab 1.0.4 beendet ein neues Passwort alle Anmeldungen. Die App kündigt das an.
+- „Stück pro Packung“ merkt sich der Server ab 1.0.5 bei einem neuen Produkt, ab 1.0.6 auch beim Einlagern
+  eines bekannten (`PendingBooking.packageSize`). Vorher fehlt „Ändern“ auf der Scan-Seite. Wie sich die Menge
+  dabei ändert, steht in `quantityForSize`.
 
 ### Produktbilder
 

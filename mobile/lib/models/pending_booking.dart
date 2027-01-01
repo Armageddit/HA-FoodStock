@@ -21,7 +21,8 @@ class PendingBooking {
   final String? brand, category;
   final int quantity;
 
-  /// Nur bei einem neuen Produkt: so viele Stück sind in einer Packung.
+  /// Beim Einlagern gewählt: so viele Stück sind in einer Packung. Der Server
+  /// merkt es sich beim Produkt, null lässt es dort, wie es ist.
   final int? packageSize;
 
   /// Aus genau dieser Packung entnehmen, sonst aus der zuerst ablaufenden.
@@ -76,6 +77,7 @@ class PendingBooking {
     this.error,
   }) : assert(takeId != null || addId != null),
        assert(inventoryId == null || takeId != null),
+       assert(packageSize == null || addId != null),
        assert(alreadyTaken == null || addId != null && alreadyTaken <= quantity);
 
   bool get isOpening => takeId != null && addId != null;

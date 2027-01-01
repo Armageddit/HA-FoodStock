@@ -22,6 +22,9 @@ abstract final class ServerVersion {
   /// Ob der Server sich „Stück pro Packung“ merkt.
   static bool get hasPackageSize => _server == ApiConfig.baseUrl && isAtLeast(_version, '1.0.5');
 
+  /// Ob sie sich bei einem bekannten Produkt mit dem Einlagern ändern lässt.
+  static bool get canChangePackageSize => _server == ApiConfig.baseUrl && isAtLeast(_version, '1.0.6');
+
   /// Liest, was für die Zeit ohne Verbindung gemerkt ist.
   static Future<void> load() async {
     if (_server == ApiConfig.baseUrl) return;

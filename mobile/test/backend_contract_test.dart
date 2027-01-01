@@ -295,6 +295,35 @@ void main() {
     await expectLater(save(0), failsWith(422, 'Stück pro Packung muss mindestens 1 sein'));
   }, skip: skip);
 
+  test('ab 1.0.6 kommt die Packungsgröße mit dem Einlagern zum Produkt', () async {
+    await AuthService().login(user!, password!);
+    await ServerVersion.refresh();
+    if (!ServerVersion.canChangePackageSize) return markTestSkipped('braucht FoodStock 1.0.6');
+    final products = ProductService(), barcode = (DateTime.now().millisecondsSinceEpoch + 6).toString().substring(0, 13);
+    final product = await products.createProduct(barcode: barcode, name: 'Eier 10 Stück');
+    expect((await ScanService().lookup(barcode)).packageSizeHint, 10, reason: 'steht im Namen');
+    await products.getProducts(); // merkt sich die App
+    PendingBooking add(String addId, int quantity, int? size) => PendingBooking(
+        server: url!, createdAt: DateTime.now(), addId: addId, productId: product.id, barcode: barcode, //
+        name: product.name, quantity: quantity, packageSize: size);
+
+    final first = id();
+    expect(await Outbox().book(add(first, 20, 10)), BookingResult.sent);
+    expect((await OfflineCache.find(barcode))!.$1.packageSize, 10);
+    final known = await ScanService().lookup(barcode);
+    expect((known.product!.stock, known.product!.packageSize, known.packageSizeHint), (20, 10, null));
+    expect([for (final e in await InventoryService().getInventoryForProduct(product.id)) e.quantity], [20]);
+
+    // Ohne Angabe bleibt sie, und eine wiederholte Buchung ändert nichts.
+    expect(await Outbox().book(add(id(), 3, null)), BookingResult.sent);
+    expect(await Outbox().book(add(first, 20, 12)), BookingResult.sent);
+    final after = await products.getProduct(product.id);
+    expect((after.stock, after.packageSize), (23, 10));
+    for (final (wrong, message) in [(0, 'muss mindestens 1 sein'), (1001, 'darf höchstens 1000 sein')]) {
+      await expectLater(Outbox().book(add(id(), 1, wrong)), failsWith(422, 'Stück pro Packung $message'));
+    }
+  }, skip: skip);
+
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
   test('Verwaltung passt zum echten Backend', () async {
     final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
