@@ -3,7 +3,7 @@ import os
 from time import monotonic, sleep
 
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -55,9 +55,17 @@ def add_new_columns():
 
     The default fills existing rows. It also keeps the table usable for an older version after a downgrade.
     """
-    with engine.begin() as db:
-        if "package_size" in {column["name"] for column in inspect(db).get_columns("products")}: return
-        # Without a limit, a forgotten transaction in another program would block the start without any message.
-        if db.dialect.name == "postgresql": db.execute(text("SET LOCAL lock_timeout = '30s'"))
-        db.execute(text("ALTER TABLE products ADD COLUMN package_size INTEGER NOT NULL DEFAULT 1"))
-        log.info("Datenbank: Spalte package_size in products ergänzt")
+    try:
+        with engine.begin() as db:
+            if "package_size" in {column["name"] for column in inspect(db).get_columns("products")}: return
+            # Without a limit, a forgotten transaction in another program would block the start without any message.
+            if db.dialect.name == "postgresql": db.execute(text("SET LOCAL lock_timeout = '30s'"))
+            db.execute(text("ALTER TABLE products ADD COLUMN package_size INTEGER NOT NULL DEFAULT 1"))
+        log.info("Datenbank: Spalte package_size in products ergänzt"); return
+    except DBAPIError as error:
+        match getattr(error.orig, "sqlstate", None):
+            case "42701": return  # duplicate_column: another start was faster.
+            case "55P03": problem = "Ein anderes Programm blockiert die Tabelle products. Bitte Programme wie pgAdmin schließen und das Add-on neu starten."
+            case "42501": problem = "Die Tabelle products muss dem Datenbankbenutzer aus der Add-on-Konfiguration gehören (ALTER TABLE products OWNER TO …)."
+            case _: raise
+    raise RuntimeError(f"Das Update der Datenbank ist nicht möglich, es wurde nichts geändert. {problem}")
