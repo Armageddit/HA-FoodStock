@@ -403,7 +403,7 @@ class Configuration(unittest.TestCase):
     def test_missing_or_unusable_options_fall_back_to_the_defaults(self):
         self.assertEqual(self.settings(), Settings())
         self.assertEqual(self.settings(EXPIRING_DAYS="null", NOTIFICATION_ENABLED="null", NOTIFICATION_TIME="null", NOTIFICATION_SERVICE="null"), Settings())
-        for name in ("", "null/../x", "1", "x" * 41, "Name ", "Näme"): self.assertEqual(self.settings(FOODSTOCK_NAME=name), Settings())
+        for name in ("", "null/../x", "1", "x" * 41, "Name ", "Zwei  Leerzeichen", "Näme"): self.assertEqual(self.settings(FOODSTOCK_NAME=name), Settings())
         self.assertEqual(self.settings(EXPIRING_DAYS="-1", NOTIFICATION_TIME="25:00", NOTIFICATION_SERVICE="notify.x/../../config"), Settings())
 
     def test_addon_files_fit_together(self):

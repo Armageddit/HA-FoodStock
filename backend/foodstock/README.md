@@ -46,6 +46,8 @@ Das Add-on legt vier Sensoren an, mit Wartungsaufgaben sechs, und hält sie aktu
 
 Die beiden Sensoren für die Wartung erscheinen erst, wenn in der App die erste Aufgabe angelegt ist.
 
+Für eine zweite Installation daneben setzt die Umgebungsvariable `FOODSTOCK_NAME` einen anderen Namen. Mit `FoodStock Test` heißen die Sensoren `sensor.foodstock_test_…`.
+
 Die Produkte stehen im Attribut `produkte`, höchstens 50 je Sensor, mit `name`, `menge` und `einheit`, bei den ersten beiden auch mit `mhd` und `tage` (Tage bis zum MHD). Bei der Wartung heißt das Attribut `aufgaben` und enthält `name`, `termin` und `tage`. `weitere` nennt die Anzahl der nicht aufgeführten.
 
 Einmal am Tag kommt eine Meldung, wenn etwas abgelaufen ist, bald abläuft oder eine Wartung ansteht. Läuft das Add-on zur eingestellten Zeit nicht, kommt sie nach dem Start, aber nie zweimal am selben Tag. Das gilt auch, wenn die Uhrzeit oder der Dienst geändert wird.
@@ -105,7 +107,7 @@ Produktbilder werden mit `POST /products/{id}/image` als JPEG, PNG oder WebP hoc
 
 Nach `POST /auth/token` (Formfelder `username`, `password`) muss jede App-Anfrage den Header `Authorization: Bearer <access_token>` tragen. Die interaktive vollständige OpenAPI-Dokumentation steht unter `/docs` bereit.
 
-Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users` `GET /transactions` (Admin) und `GET/POST/PATCH/DELETE /maintenance`.
+Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users`, `GET /transactions` (Admin) und `GET/POST/PATCH/DELETE /maintenance`.
 
 Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID als `client_operation_id`. Derselbe Vorgang kann damit sicher wiederholt werden, ohne den Bestand zweimal zu verändern. Verbrauch und Korrekturen sind serverseitige Transaktionen; der Server wählt beim Verbrauch die aktive Einheit mit dem frühesten MHD und erzeugt bei Bedarf eine `missing`-Einheit, wodurch negative Bestände korrekt dargestellt werden. Bei Korrekturen nach unten nennt der Administrator die Packungen, die es nicht mehr gibt; der Server wählt nie selbst aus. Ist der Bestand beim Einlagern im Minus, entscheidet der Nutzer: Entweder waren die fehlenden Stücke aus der neuen Packung (`settle_missing`), dann zählt sie entsprechend weniger, oder die Packung zählt voll und die Fehlmenge wird ausgebucht. Beides steht im Verlauf als Korrektur.
 

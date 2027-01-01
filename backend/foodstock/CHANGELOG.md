@@ -6,6 +6,7 @@
 
 - **Wartungsaufgaben:** Regelmäßige oder einmalige Arbeiten im Haushalt, zum Beispiel „Wasserfilter wechseln, alle 4 Wochen“. Nach „Erledigt“ rechnet FoodStock den nächsten Termin aus. Im Verlauf steht, wer es wann gemacht hat, und der letzte Eintrag lässt sich zurücknehmen. Ab App 0.4.0, dort in den Einstellungen einschalten.
 - **Wartung in Home Assistant:** Fälliges steht in der Tagesmeldung und in zwei eigenen Sensoren. Sie erscheinen erst, wenn es eine Aufgabe gibt.
+- **Wartung in der Weboberfläche:** Dort lassen sich Aufgaben ansehen und abhaken. Angelegt werden sie in der App.
 - **Stück pro Packung beim Einlagern:** Die Zahl lässt sich direkt beim Einlagern angeben und wird für das nächste Mal gemerkt. Steht sie bei Open Food Facts oder im Namen, wird sie vorgeschlagen, zum Beispiel bei „10 Stück“ oder „6 x 1,5 l“.
 
 ### Gut zu wissen

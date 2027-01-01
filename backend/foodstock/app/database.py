@@ -50,6 +50,16 @@ def wait_until_ready():
         sleep(RETRY_SECONDS)
 
 
+def create_tables():
+    """Create the tables that are missing. In a new database, the user often lacks the right to do so."""
+    try: Base.metadata.create_all(engine)
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) != "42501": raise
+        problem = f"Der Benutzer aus database_user darf in der Datenbank {engine.url.database} keine Tabellen anlegen. Bitte ihn in pgAdmin bei dieser Datenbank unter Properties als Owner eintragen und das Add-on neu starten."
+    else: return
+    raise RuntimeError(problem)
+
+
 def add_new_columns():
     """Add what create_all() leaves out, because it only creates whole tables.
 
