@@ -719,6 +719,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       ServerVersion.isRecent && _entries.isEmpty && (_product?.surplus ?? 0) == 0 ? max(0, -_stock) : 0;
 
   Future<void> _store() async {
+    _quantityChosen = true; // Was jetzt dasteht, gilt, auch wenn hinter der Frage nachgeladen wird.
     final run = _run, missing = _missingStock;
     int? already;
     if (missing > 0) {
@@ -1226,7 +1227,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   void _chooseQuantity(int quantity) => setState(() {
-        _quantity = quantity;
+        // Während man tippt, kann der Bestand gesunken sein.
+        _quantity = _mode == _Mode.stockOut ? max(1, min(quantity, _available)) : quantity;
         _quantityChosen = true;
       });
 
@@ -1259,10 +1261,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     ];
   }
 
+  /// Der Schlüssel hält die Zeile fest, wenn beim Nachladen etwas davor oder
+  /// danach dazukommt. Sonst ginge eine gerade eingetippte Zahl verloren.
   Widget _quantityRow(int max) => Row(
+        key: const ValueKey('Menge'),
         children: [
           const Expanded(child: Text('Menge')),
-          QuantityStepper(value: _quantity, max: max, onChanged: _chooseQuantity),
+          IgnorePointer(
+            ignoring: _busy,
+            child: QuantityStepper(value: _quantity, max: max, onChanged: _chooseQuantity),
+          ),
         ],
       );
 

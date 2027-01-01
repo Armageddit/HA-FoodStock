@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -774,6 +775,78 @@ void main() {
         expect(find.text(byHand ? '1' : '10'), findsOneWidget);
         await close(t);
       }
+    });
+
+    /// Die App kennt die Eier noch ohne Packungsgröße, und der Server antwortet
+    /// erst, wenn das Ergebnis fertig ist.
+    Future<Completer<void>> slowServer(WidgetTester t, {int taken = 0}) async {
+      final product = backend.addProduct(eggs, 'Eier', location: 2, packageSize: 10)..remove('package_size');
+      if (taken > 0) {
+        backend.stockUp(1, taken, null);
+        backend.inventory.last['status'] = 'missing';
+      }
+      await OfflineCache.refresh();
+      product['package_size'] = 10;
+      final answer = backend.slowReads['/scan/$eggs'] = Completer();
+      await open(t);
+      FoodStockApiClient().reachable = false;
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      expect(find.text('1'), findsOneWidget);
+      return answer;
+    }
+
+    testWidgets('eine eingetippte Zahl gilt, auch wenn inzwischen der Server antwortet', (t) async {
+      final answer = await slowServer(t);
+      await tap(t, '1');
+      answer.complete();
+      await run(t, 10);
+      await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '3');
+      await t.pump();
+      await tap(t, 'OK');
+      expect(find.text('Eine Packung hat 10 Stück'), findsOneWidget);
+      await tap(t, 'Einlagern');
+      expect(backend.inventory.single['quantity'], 3);
+      await close(t);
+    });
+
+    testWidgets('gebucht wird die Menge, nach der gefragt wurde', (t) async {
+      final answer = await slowServer(t, taken: 3);
+      await tap(t, 'Einlagern');
+      expect(find.text('Schon etwas entnommen?'), findsOneWidget);
+      answer.complete();
+      await run(t, 10);
+      await tap(t, 'Nein, es ist 1');
+      await run(t, 5);
+      expect(bodyOf(backend.sent('POST', '/inventory').single), containsPair('quantity', 1));
+      await close(t);
+    });
+
+    testWidgets('Auslagern: Sinkt der Bestand beim Eintippen, gilt höchstens der neue', (t) async {
+      backend
+        ..addProduct(eggs, 'Eier', packageSize: 10)
+        ..stockUp(1, 20, null);
+      await open(t);
+      await tap(t, 'Auslagern');
+      await scan(t);
+      await run(t, 5);
+      await tap(t, '1');
+      backend.inventory.single['quantity'] = 5;
+      t.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.paused)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await run(t, 10);
+      await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '15');
+      await t.pump();
+      if (t.widget<FilledButton>(find.widgetWithText(FilledButton, 'OK')).onPressed == null) fail('15 war beim Öffnen erlaubt');
+      await tap(t, 'OK');
+      expect(find.text('5 Stück im Bestand'), findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      await close(t);
     });
 
     testWidgets('die Zahl lässt sich auch eintippen, mit großer Schrift in einer Zeile', (t) async {
