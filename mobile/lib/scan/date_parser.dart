@@ -50,7 +50,8 @@ const _bestBefore = 2, _until = 1, _produced = -1, _otherDate = -2;
 const _bestBeforeWords =
     r'MHD|HALTB(?:AR)?|VERBR(?:AUCH(?!ER)|\b|(?=DAT))|MINDESTH\b|HOUDB(?:AAR)?|VERFALL|ABLAUFDAT(?:UM)?|BEST(?!E|\.|AND|IMM)|'
     r'BBE?\b|BBD|EXP(?![EOR])|USE BY|\bE:';
-// „edatum“ ist ein abgeschnittenes „Legedatum“, „sdatum“ könnte alles sein.
+// „edatum“ ist ein abgeschnittenes „Legedatum“, „sdatum“ könnte alles sein und
+// „HB-Datum“ ist das MHD.
 const _wordEnd = '[A-ZÄÖÜ]?[A-RT-ZÄÖÜ]';
 final _labelWords = {
   // „Siehe Deckel“ heißt: Das Datum steht woanders. „3 Tage haltbar“ ist keins.
@@ -65,7 +66,7 @@ final _labelWords = {
       r'(?:\bHERST(?:ELL(?:UNGS?)?)?|\bPROD(?:U[KC]TIONS?)?|VERPACKUNGS|\bVERP|ABPACK|ABF.LL)'
       r'[\s.\-]*(?:DAT(?:UM|E)\b|[:\d#]|$)|'
       // Röstdatum, Legedatum, Pack.Dat. und alle anderen außer dem Haltbarkeitsdatum
-      '(?<![A-ZÄÖÜ.\\-])(?!\\S*(?:$_bestBeforeWords|KEITS)|ENDDAT)(?:[A-ZÄÖÜ]{3,}|$_wordEnd)[.\\-]*DAT(?:UM)?\\b|'
+      '(?<![A-ZÄÖÜ.\\-])(?!\\S*(?:$_bestBeforeWords|KEITS)|ENDDAT)(?:[A-ZÄÖÜ]{3,}[.\\-]*|$_wordEnd)DAT(?:UM)?\\b|'
       r'\b(?:EINSENDE|TEILNAHME|AKTIONS|ANNAHME)SCHLUSS|\bPACK(?:ING)? DATE|\bMF[GD]\b(?!\.? BY)|\bPKD\b'): _produced,
   RegExp(r'AKTION|ANGEBOT|COUPON|EINL.S|EINSENDE|G.LTIG|GEWINN|GUTSCHEIN|RABATT|TEILNAHME|ZEITRAUM|\bERNTE|\bREZEPT|'
       // „Code eingeben bis“, aber nicht „Lot Code 1234“
@@ -77,10 +78,13 @@ const _lookalikes = {'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', '|': '1',
 
 // Losnummern und Uhrzeiten werden vor dem Lesen durch „####“ ersetzt. „L4“
 // bleibt stehen, das könnte auch eine falsch gelesene 14 sein. „1 L“ am Anfang,
-// „6 x 1 L“ und „0,5 L“ sind Mengen, „Linie 1 L 19.08.26“ nicht. Ein einzelner
-// Buchstabe dahinter gehört zur Losnummer.
+// „6 x 1 L“, „0,5 L“ und „Milch 1 L“ sind Mengen, „Linie 1 L 19.08.26“ nicht.
+// Ein einzelner Buchstabe dahinter gehört zur Losnummer.
 const _lotWord = r'(?:LOT|LOS|CHARGEN?|CH|BATCH|PARTIE|L)(?:[\s.\-]*(?:NUMMER|NR|NO|CODE|B))?[\s.:\-]*';
-const _amount = r'(?:(?:^|\d\s?X)\s*\d|(?<![\d.,])(?:\d[.,]\d|0\.\d\d|\d,\d\d))\s';
+const _drink = r'(?:MILCH|SAHNE|SAFT|NEKTAR|WASSER|SCHORLE|COLA|LIMO(?:NADE)?|DRINK|GETR.NK|TEE|SIRUP|ESSIG|ÖL|'
+    r'INHALT|F.LLMENGE|NETTO|FETT|%|^E)[\s:]*';
+const _amount = '(?:(?:^|\\d\\s?X|$_drink)\\s*\\d|'
+    r'(?<![\d.,])(?:\d[.,]\d|0\.\d\d|\d,\d\d))\s';
 final _lot = RegExp('(?<![A-ZÄÖÜ])(?<!$_amount)(?!L\\s?\\d(?!\\S))'
     '$_lotWord[A-Z]{0,2}[\\-/]?\\d\\S*(?:\\s[A-Z](?!\\S))?');
 // „MHD/Los-Nr.: 12.05.2027“: Hier ist das MHD zugleich die Losnummer. In
@@ -168,6 +172,8 @@ final _cutPair = RegExp('$cutMark\\s*(?:[A-ZÄÖÜ.]*\\s*[/&+]|EXP)');
 // Ein Stück Datum hinter „MHD“ und eine Zeile darunter ganz ohne Buchstaben
 final _pieceBehind = RegExp('\\d\\s?[./\\-]|$cutMark');
 final _pieceBelow = RegExp('^(?=.*[\\d$cutMark])[^A-ZÄÖÜ]*\$');
+// „Abgefüllt/MHD“ und „Verpackt“ am Zeilenende, aber nicht „unter Schutzatmosphäre verpackt“
+final _madeBeside = RegExp('(?:LLT|(?<!PH.RE VERPA)CKT|DUZIERT|\\bP?R?OD)\\.?\\s*(?:\$|$cutMark|[/&+]|\\b(?:AM|ON)\\b)');
 // „Verpackt am“ oder „PROD/EXP“, ohne dass gleich ein Datum folgt
 final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)\\s*:)[\\s.:]*'
     '(?:\$|$cutMark|[/&+\\-–]\\s*[^\\s\\d#])');
@@ -266,6 +272,8 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
         _ when label == 0 || cutDate => MaybeMade.likely,
         _ when own != null && !_cutPair.hasMatch(line.substring(0, f.at)) =>
           behind.contains(cutMark) ? MaybeMade.unlikely : MaybeMade.no,
+        // Von „… auchen bis“ fehlt der Anfang, vom Herstelldatum dann wohl auch.
+        _ when label == _until && line.contains(cutMark) => MaybeMade.likely,
         _ => fromAbove && !openCut || pair != null ? MaybeMade.unlikely : MaybeMade.likely,
       };
       final candidate = (
@@ -337,7 +345,11 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
   if (made && (count == 1 && madeAlone || missed && candidates.every((c) => c.label == 0))) return null;
   // „MHD/L 19.08.26“ und in einer anderen Zeile „12.03.2027“
   final other = others.any((c) => (made || c.rank > 1) && c.reading.date != best.date && !_reached(c.reading, today));
-  return (made || maybeLot) && other ? null : best;
+  if ((made || maybeLot) && other) return null;
+  // „Abgefüllt/MHD“, darunter nur ein Datum: Das zweite ist vielleicht nicht im Bild.
+  return best.maybeMade == MaybeMade.unlikely && count == 1 && lines.any(_madeBeside.hasMatch)
+      ? DateReading(best.date, monthOnly: best.monthOnly, confidence: best.confidence, maybeMade: MaybeMade.likely)
+      : best;
 }
 
 typedef _Candidate = ({DateReading reading, int label, int rank, bool beside});

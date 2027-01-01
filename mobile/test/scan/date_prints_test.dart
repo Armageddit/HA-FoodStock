@@ -280,9 +280,14 @@ void main() {
         '… Musterstraße 12, 12345 Must…\n… 12.10.26\n… 400 g, Abtropf…',
         // Trotz „MHD“, denn am Bildrand fehlt vielleicht noch ein Datum.
         'MHD: …\n12.10.26', 'MHD\n12.10.26\n04. 01. …', '… EXP: 12.10.26', '… ROD/EXP: 12.10.26\n… …', '12.10.26 MHD',
+        // Das Herstelldatum hat ein Wort, das MHD fehlt noch.
+        'Abgefüllt/MHD\n12.10.26 …', 'Abgefüllt/MHD\n12.10.26', '… ROD/EXP:\n12.10.26\n… …', 'Verpackt\nMHD\n12.10.26',
+        'MHD:\n12.10.26\n… ckt …', 'Verpackt am Verbrauchen bis\n12.10.26', '… auchen bis\n… 12.10.26',
       ]),
       (MaybeMade.unlikely, [
-        'MHD\n12.10.26', 'MHD\n… 12.10.26', 'MHD: 12.10.26 …', '… 28,5 %, Salz …\nMindestens haltbar bis:\n12.10.26',
+        'MHD\n12.10.26', 'MHD\n… 12.10.26', 'MHD: 12.10.26 …', 'MHD:\n12.10.26 …', '… 28,5 %, Salz …\nMindestens haltbar bis:\n12.10.26',
+        'MHD\n12.10.26\nunter Schutzatmosphäre verpackt', 'MHD\n12.10.26\nHergestellt in Deutschland',
+        'Verpackt\n20.12.25\nMHD\n12.10.26', 'zu verbrauchen bis\n12.10.26',
         // „…datum“ in der Zeile darüber ist hier kein Herstelldatum.
         'Mindesthaltbarkeitsdatum:\n12.10.26', 'Haltbarkeitsdatum\n12.10.26', 'Verfallsdatum\n12.10.26',
         'Verbrauchsdatum:\n12.10.26', 'Verbr.-Datum\n12.10.26', 'EXP DATE\n12.10.26', 'EXPIRY DATE:\n12.10.26',
@@ -334,7 +339,14 @@ void main() {
   prints('Funde aus der dritten Prüfung', const {
     'Verbr.-Datum: 04.01.27': '2027-01-04',
     'Verbraucherservice\n19.08.27': '2027-08-19',
-    'Milch 1 L 19.08.27': '-',
+    'Milch 1 L 19.08.27': '2027-08-19',
+    'H-Milch 1,5% Fett 1 L 19.08.27 04:17': '2027-08-19',
+    'MHD Milch 1 L 19.08.27': '2027-08-19',
+    'Saft 1 l 19.08.27 L6231': '2027-08-19',
+    'Inhalt: 1 L 19.08.27': '2027-08-19',
+    'Milch 1 L 19.08.26': '2026-08-19',
+    'Milch 1 L 19.08.26\nMHD 12.03.27': '2027-03-12',
+    'MHD 12.03.27\nMilch 1 L 19.08.26': '2027-03-12',
     '1,5 L 19.08.27': '2027-08-19',
     '1.5 L 19.08.27': '2027-08-19',
     '6 x 1 L 19.08.27': '2027-08-19',
@@ -613,6 +625,10 @@ void main() {
     'Mindesthaltb. 19.08.27': '2027-08-19',
     'mind. haltb. b. 19.08.27': '2027-08-19',
     'MHD-Datum: 19.08.27': '2027-08-19',
+    'HB-Datum: 19.08.27': '2027-08-19',
+    'MH-Datum 19.08.27': '2027-08-19',
+    'MH-Dat.\n19.08.27': '2027-08-19',
+    'E-Datum 05/2027': '2027-05-31',
     'Datum: 19.08.27': '2027-08-19',
     'MHD (Datum) 19.08.27': '2027-08-19',
     'Enddatum 19.08.27': '2027-08-19',

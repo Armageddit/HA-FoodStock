@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'barcode_vote.dart';
@@ -69,6 +70,8 @@ class ScanEngine {
 
   final _vote = DateVote();
   final _still = StillWatch();
+  static const _hintFor = Duration(seconds: 1); // So lange bleibt der Hinweis ohne Text im Bild.
+  DateTime _lastText = DateTime(0);
   final _barcodeVote = BarcodeVote();
   bool _busy = false;
   int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
@@ -111,6 +114,9 @@ class ScanEngine {
           null when text.contains(sidewaysMark) => DateHint.sideways,
           null => text.contains(cutMark) ? DateHint.nearEdge : DateHint.none,
         };
+        _lastText = clock.now();
+      } else if (clock.now().difference(_lastText) > _hintFor) {
+        dateHint.value = DateHint.none;
       }
       if (reading == null) return;
       target = ScanTarget.none;

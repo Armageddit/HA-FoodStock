@@ -147,6 +147,13 @@ void main() {
     expect(find.text('Ruhig halten'), findsOneWidget, reason: 'Der Hinweis flackert nicht.');
     expect(find.text('Datum weiter in die Mitte halten'), findsNothing);
     expect(find.text('Erkanntes Datum'), findsNothing);
+    // Ohne Text im Bild verschwindet der Hinweis, aber nicht sofort.
+    show('', 0.5);
+    await run(t, 6);
+    expect(find.text('Ruhig halten'), findsOneWidget);
+    await run(t, 8);
+    expect(find.text('Ruhig halten'), findsNothing);
+    expect(find.text('MHD mittig in den Rahmen halten'), findsOneWidget);
     // Beim Schwenken zählt es nicht, danach schon.
     for (var x = 0.2; x < 0.8; x += 0.015) {
       show('… Zucker 28,5 % …\n$print\n… 440 kcal …', x);
