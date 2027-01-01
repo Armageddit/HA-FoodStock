@@ -138,11 +138,13 @@ class Maintenance(unittest.TestCase):
         for body, detail in [
             ({"interval_count": None}, "Abstand und Zeitraum gehören zusammen: entweder beide angeben oder keins von beiden"), ({"interval_unit": None}, "Abstand und Zeitraum gehören zusammen: entweder beide angeben oder keins von beiden"),
             ({"interval_count": 0}, "Abstand muss mindestens 1 sein"), ({"interval_count": 1000}, "Abstand darf höchstens 999 sein"), ({"interval_unit": "hour"}, "Zeitraum ist ungültig"),
-            ({"name": ""}, "Name braucht mindestens 1 Zeichen"), ({"name": None}, "Name ist ungültig"), ({"due_date": None}, "Nächster Termin ist ungültig"), ({"active": None}, "Aktiv ist ungültig"), ({"note": "x" * 1001}, "Hinweis darf höchstens 1000 Zeichen haben"), ({"name": "a\0b"}, "Name enthält ein ungültiges Zeichen"),
+            ({"name": ""}, "Name braucht mindestens 1 Zeichen"), ({"name": None}, "Name ist ungültig"), ({"due_date": None}, "Nächster Termin ist ungültig"), ({"active": None}, "Aktiv ist ungültig"), ({"note": "x" * 1001}, "Hinweis darf höchstens 1000 Zeichen haben"), ({"name": "a\0b"}, "Name enthält ein ungültiges Zeichen"), ({"name": "  "}, "Name ist ungültig"),
         ]:
             with self.subTest(body):
                 answer = self.http.patch(path, json=body)
                 self.assertEqual((answer.status_code, answer.json()["detail"]), (422, detail))
+        for field in ("name", "note"): self.assertEqual(self.http.patch(path, content=f'{{"{field}": "\\ud800"}}', headers={"Content-Type": "application/json"}).status_code, 422)  # Half a character
+        self.assertEqual(self.http.patch(path, json={"note": "😀"}).json()["note"], "😀")
         self.assertEqual((self.state(task)["name"], self.state(task)["interval_count"], self.state(task)["interval_unit"]), ("Neuer Name", 2, "month"))
         self.assertEqual(self.http.patch(path, json={"interval_count": None, "interval_unit": None}).json()["interval_unit"], None)
         self.done(task)

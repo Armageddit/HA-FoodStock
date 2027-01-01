@@ -52,7 +52,7 @@ class Settings:
             notification_enabled=os.getenv("NOTIFICATION_ENABLED", "true") != "false",
             notification_time=time(int(clock[1]), int(clock[2])) if clock else cls.notification_time,
             notification_service=service if re.fullmatch(r"notify\.[a-z0-9_]+", service) else "",
-            name=name if re.fullmatch(r"[A-Za-z][A-Za-z0-9 ]{0,38}[A-Za-z0-9]", name) else cls.name,
+            name=name if len(name) <= 40 and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*( [A-Za-z0-9]+)*", name) else cls.name,
         )
 
     @property

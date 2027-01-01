@@ -5,6 +5,7 @@ How many pieces a package has: read from texts, and remembered when storing.
 import os
 import tempfile
 import unittest
+from time import monotonic
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -28,13 +29,21 @@ class Pieces(unittest.TestCase):
     def test_clear_numbers(self):
         for text, expected in {
             "10 Stück": 10, "10 Stk.": 10, "12 pcs": 12, "10 Bio-Eier": 10, "Eier 10er": 10, "Eier (10er), Bodenhaltung": 10, "6er-Pack": 6, "6er Kasten Bier": 6, "6 Flaschen": 6,
-            "6 x 1,5 l": 6, "6x1.5L": 6, "4 × 125 g (500 g)": 4, "Cola 24 x 0,33l Dosen": 24, "4 x 6 x 0,33 l": 24, "2 x 10 Stück": 20, "1 x 10 Stück": 10, "1000 Stück": 1000,
+            "6 x 1,5 l": 6, "6x1.5L": 6, "4 × 125 g (500 g)": 4, "Cola 24 x 0,33l Dosen": 24, "4 x 6 x 0,33 l": 24, "2 x 10 Stück": 20, "2x10 Stück": 20, "1 x 10 Stück": 10, "1000 Stück": 1000,
+            "10 St.": 10, "10 St": 10, "10 St., Größe M": 10, "6 x 10 St.": 60, "10er Eier": 10, "10 frische Eier": 10, "10 Bio Eier Größe M": 10, "10 Freilandeier": 10,
         }.items():
             with self.subTest(text): self.assertEqual(pieces(text), expected)
 
     def test_everything_else_is_no_suggestion(self):
-        for text in ("500 g", "1,5 l", "10", "1 Stück", "1 x 500 g", "1001 Stück", "2026er Riesling", "80er Jahre Pizza", "3.5 x 2", "20 Beutel", "10 Stückchen", "12 Eier, 10 Stück", "Type 405", "10 x", "", None):
+        for text in ("500 g", "1,5 l", "10", "1 Stück", "1 x 500 g", "1001 Stück", "2026er Riesling", "80er Jahre Pizza", "3.5 x 2", "20 Beutel", "10 Stückchen", "12 Eier, 10 Stück", "Type 405", "10 x", "", None,
+                     "Toastscheiben 10 x 10 cm", "Backpapier 38 x 42 cm", "Folie 20 x 30m", "3 Frischeier-Nudeln 500 g", "Nudeln 7-Eier", "Vitamin B12 x 60", "500 g Eier", "10 Stollen",
+                     "Karton 30 x 20 x 10 cm", "2 x 10 x 5 cm", "500 Gramm Eier", "7 Tage Eier", "5 St. Galler Bratwurst"):
             with self.subTest(text): self.assertIsNone(pieces(text))
+
+    def test_very_long_texts_take_no_time(self):
+        for text in ("1x" * 50_000 + "Z", "a1" * 50_000, "1-" * 50_000, "9999x" * 50_000, "1 " * 50_000, "1" + "a" * 50_000, "1" + "-a" * 50_000):
+            with self.subTest(text[:10]):
+                start = monotonic(); pieces(text); self.assertLess(monotonic() - start, 0.5)
 
     def test_the_first_text_with_a_number_counts(self):
         self.assertEqual((pieces("500 g", "Eier 10 Stück"), pieces(None, "6 x 1 l"), pieces("4 x 125 g", "Joghurt 8 Stück")), (10, 6, 4))

@@ -2600,6 +2600,7 @@ components:
           type: string
           maxLength: 120
           minLength: 1
+          pattern: \S
           title: Name
         note:
           anyOf:
@@ -2701,6 +2702,7 @@ components:
           type: string
           maxLength: 120
           minLength: 1
+          pattern: \S
           title: Name
         note:
           anyOf:

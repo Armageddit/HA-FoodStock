@@ -37,7 +37,7 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
-from app.database import Base, SessionLocal, add_new_columns, engine, wait_until_ready
+from app.database import Base, SessionLocal, add_new_columns, create_tables, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, MaintenanceEntry, MaintenanceTask, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 from app.rules import MAX_PACKAGE_SIZE, next_due, pieces
@@ -86,10 +86,13 @@ async def unstorable_input(_: Request, error: DataError):
     logging.getLogger("uvicorn.error").warning("Eingabe abgelehnt: %s", type(error.orig).__name__)
     return JSONResponse({"detail": "Die Eingabe enthält ein Zeichen oder eine Zahl, die sich nicht speichern lässt"}, 422)
 
-def without_nul(text: str) -> str:
-    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")  # PostgreSQL cannot store it.
+def storable(text: str) -> str:
+    """PostgreSQL stores neither the character NUL nor one half of a pair of characters, which JSON can contain."""
+    try: text.encode()
+    except UnicodeEncodeError: text = "\0"
+    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")
     return text
-Text = Annotated[str, AfterValidator(without_nul)]
+Text = Annotated[str, AfterValidator(storable)]
 def not_reserved(operation_id: UUID) -> UUID:
     """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
     if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
@@ -192,12 +195,12 @@ class ScanOut(BaseModel):
 IntervalUnit = Literal["day", "week", "month", "year"]
 class TaskIn(BaseModel):
     """Without an interval, it is a single job."""
-    name: Text = Field(min_length=1, max_length=120); note: Text | None = Field(default=None, max_length=1000)
+    name: Text = Field(min_length=1, max_length=120, pattern=r"\S"); note: Text | None = Field(default=None, max_length=1000)
     interval_count: int | None = Field(default=None, ge=1, le=999); interval_unit: IntervalUnit | None = None
     due_date: date
 class TaskUpdate(BaseModel):
     # Name, due date and active can be left out, but not emptied with null.
-    name: Text = Field(default=None, min_length=1, max_length=120); note: Text | None = Field(default=None, max_length=1000)
+    name: Text = Field(default=None, min_length=1, max_length=120, pattern=r"\S"); note: Text | None = Field(default=None, max_length=1000)
     interval_count: int | None = Field(default=None, ge=1, le=999); interval_unit: IntervalUnit | None = None
     due_date: date = None; active: bool = None
 class TaskOut(BaseModel):
@@ -422,7 +425,7 @@ def startup():
         raise RuntimeError("JWT_SECRET muss ein eigener geheimer Wert mit mindestens 32 Zeichen sein.")
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
     wait_until_ready()
-    Base.metadata.create_all(engine); add_new_columns()
+    create_tables(); add_new_columns()
     username, password = os.getenv("INITIAL_ADMIN_USERNAME"), os.getenv("INITIAL_ADMIN_PASSWORD")
     with SessionLocal() as db:
         has_users = db.scalar(select(User.id).limit(1)) is not None

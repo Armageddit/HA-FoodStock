@@ -765,8 +765,8 @@ single job. Its `due_date` is `null` once it is done.
 POST /maintenance/{task_id}/done
 ```
 
-Both fields are optional: `done_on`, today if left out, and `client_operation_id`, which works as
-[described above](#idempotent-inventory-operations).
+The body is a JSON object, at least `{}`. Both fields are optional: `done_on`, today if left out, and
+`client_operation_id`. With the same identifier, the task is entered only once, as with inventory operations.
 
 ```json
 {"status": "done", "completion_id": 7, "task": {"id": 3, "due_date": "2027-01-29", "…": "…"}}
