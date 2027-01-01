@@ -119,6 +119,9 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   ändern. „Welche fehlen?“ richtet sich deshalb nach den Packungen in der Liste, nicht nach der
   Differenz zum Gesamtbestand.
 - Ab 1.0.4 beendet ein neues Passwort alle Anmeldungen. Die App kündigt das an.
+- „Stück pro Packung“ merkt sich der Server ab 1.0.5 bei einem neuen Produkt, ab 1.0.6 auch beim Einlagern
+  eines bekannten (`PendingBooking.packageSize`). Vorher fehlt „Ändern“ auf der Scan-Seite. Wie sich die Menge
+  dabei ändert, steht in `quantityForSize`.
 
 - Wartungsaufgaben brauchen 1.0.6, siehe unten.
 
@@ -147,7 +150,10 @@ davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Fel
   `Image.network` oder in voller Größe anzeigen.
 - Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
   Die Kamera der App bleibt dabei aus.
-- Beim Anlegen eines Produkts wird kein Bild geladen oder verschickt.
+- Ein neues Produkt bekommt sein Bild beim Einlagern (nur Administratoren, ab Server 1.0.4): ein eigenes
+  Foto, oder der Server holt es bei Open Food Facts. Die App selbst lädt dort nichts. `ImageQueue` setzt es
+  erst nach der bestätigten Buchung, im Hintergrund. Die Buchung kann daran nicht scheitern, und ein
+  vorhandenes Bild wird nicht ersetzt. Fotos, die noch warten, liegen im Ordner `fotos` der App.
 
 ## Test gegen ein echtes Backend
 

@@ -277,6 +277,7 @@ class _ProductPageState extends State<ProductPage> {
         ('Name', _name, found.name),
         ('Marke', _manufacturer, found.manufacturer),
         ('Kategorie', _category, found.category),
+        if (widget.product.packageSize != null) ('Stück pro Packung', _packageSize, found.packageSize?.toString()),
       ])
         if (value != null && value != controller.text.trim()) (label, controller, value),
     ];

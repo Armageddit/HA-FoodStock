@@ -4,11 +4,15 @@ class ScanResult {
   final ProductSuggestion? product;
   final ProductSuggestion? suggestion;
 
+  /// Packungsgröße, die im Namen von [product] steht, solange dort keine eingetragen ist.
+  final int? packageSizeHint;
+
   ScanResult({
     required this.found,
     this.source,
     this.product,
     this.suggestion,
+    this.packageSizeHint,
   });
 
   factory ScanResult.fromJson(Map<String, dynamic> json) => ScanResult(
@@ -20,6 +24,7 @@ class ScanResult {
     suggestion: json['suggestion'] != null
         ? ProductSuggestion.fromJson(json['suggestion'] as Map<String, dynamic>)
         : null,
+    packageSizeHint: json['package_size_hint'] as int?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -27,6 +32,7 @@ class ScanResult {
     'source': source,
     'product': product?.toJson(),
     'suggestion': suggestion?.toJson(),
+    'package_size_hint': packageSizeHint,
   };
 }
 
@@ -44,7 +50,8 @@ class ProductSuggestion {
   /// Wie bei `Product`: so viel steht mehr unter „Bestand“, als [stock] sagt.
   final int? surplus;
 
-  /// Wie bei `Product`: Stück in einer Packung.
+  /// Wie bei `Product`: Stück in einer Packung. Bei einem Vorschlag von Open Food
+  /// Facts nur das, was dort steht.
   final int? packageSize;
 
   /// false, wenn das Produkt aus der Produktliste entfernt wurde.

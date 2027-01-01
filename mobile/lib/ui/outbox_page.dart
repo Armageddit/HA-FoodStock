@@ -47,6 +47,7 @@ class _OutboxPageState extends State<OutboxPage> {
         if (b.addId != null) b.expirationDate == null ? 'ohne MHD' : 'MHD ${formatDate(b.expirationDate!)}',
         if (b.addId != null && b.locationName != null) b.locationName!,
         if (b.alreadyTaken case final n? when n > 0) '$n davon schon entnommen',
+        if (b.photo != null) 'mit eigenem Foto' else if (b.publicImage) 'mit Bild von Open Food Facts',
         'gebucht ${formatMoment(b.createdAt)}',
       ].join(', ');
 

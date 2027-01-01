@@ -25,6 +25,9 @@ abstract final class ServerVersion {
   /// Ob der Server Wartungsaufgaben kennt.
   static bool get hasMaintenance => _server == ApiConfig.baseUrl && isAtLeast(_version, maintenance);
 
+  /// Ob sie sich bei einem bekannten Produkt mit dem Einlagern ändern lässt.
+  static bool get canChangePackageSize => _server == ApiConfig.baseUrl && isAtLeast(_version, '1.0.6');
+
   /// Liest, was für die Zeit ohne Verbindung gemerkt ist.
   static Future<void> load() async {
     if (_server == ApiConfig.baseUrl) return;
