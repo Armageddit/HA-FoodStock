@@ -8,6 +8,7 @@ import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/server_version.dart';
+import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show daysUntil;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -52,6 +53,7 @@ class FakeBackend {
     {'id': 2, 'name': 'Kühlschrank', 'parent_id': null, 'active': true},
   ];
   final products = <Map<String, dynamic>>[];
+  final shopping = <Map<String, dynamic>>[];
   final inventory = <Map<String, dynamic>>[];
   final suggestions = <String, String>{};
   final brands = <String, String>{}; // Marke zum Vorschlag
@@ -115,6 +117,13 @@ class FakeBackend {
         'manufacturer': products.firstWhere((p) => p['id'] == productId)['manufacturer'],
         'quantity': quantity, 'expiration_date': date, 'storage_location_id': location, 'status': 'active',
       });
+
+  /// Packungen, deren MHD in [from] bis [to] Tagen ist.
+  int _expiring(int? from, int to) => inventory.where((i) {
+        if (i['expiration_date'] == null) return false;
+        final days = daysUntil(DateTime.parse(i['expiration_date'] as String));
+        return days <= to && (from == null || days >= from);
+      }).length;
 
   /// [at] ist UTC ohne Zeitzone, so antwortet das Backend mit SQLite.
   void log(int productId, String event, int delta, String? reason,
@@ -210,8 +219,8 @@ class FakeBackend {
     if (path == '/dashboard') {
       return (200, {
         'inventory_units': inventory.length,
-        'expiring': {'expired': 0, 'urgent': 0, 'soon': 0, 'upcoming': 0},
-        'shopping_items': 0,
+        'expiring': {'expired': _expiring(null, -1), 'urgent': _expiring(0, 3), 'soon': _expiring(4, 7), 'upcoming': 0},
+        'shopping_items': shopping.length,
       });
     }
     if (path == '/storage-locations') {
@@ -219,9 +228,14 @@ class FakeBackend {
         locations.add({'id': locations.length + 1, 'name': body()['name'], 'parent_id': null, 'active': true});
         return (201, locations.last);
       }
-      return (200, locations);
+      return (200, locations.where((l) => l['active'] == true).toList());
     }
-    if (path == '/shopping-list') return (200, <Object>[]);
+    final place = RegExp(r'^/storage-locations/(\d+)$').firstMatch(path);
+    if (place != null) {
+      if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
+      return (200, locations.firstWhere((l) => l['id'] == int.parse(place[1]!))..addAll(body()));
+    }
+    if (path == '/shopping-list') return (200, shopping);
     if (path.startsWith('/scan/')) {
       final code = path.substring(6);
       final known = products.where((p) => p['barcode'] == code);

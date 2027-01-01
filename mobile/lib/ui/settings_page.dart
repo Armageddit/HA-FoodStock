@@ -3,15 +3,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_theme.dart';
 import '../core/app_version.dart';
-import '../models/storage_location.dart';
+import '../models/recipe_needs.dart';
 import '../models/user.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/outbox.dart';
-import '../services/storage_location_service.dart';
 import 'history_page.dart';
 import 'ocr_testbench_page.dart';
+import 'recipe_needs_page.dart';
 import 'users_page.dart';
 import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart';
@@ -27,12 +27,10 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  final _service = StorageLocationService();
   final _form = GlobalKey<FormState>();
   final _url = TextEditingController(text: ApiConfig.baseUrl);
-  List<StorageLocation>? _locations;
-  String? _error;
   bool _debug = false;
+  String _needs = '';
 
   @override
   void initState() {
@@ -69,59 +67,23 @@ class _SettingsPageState extends State<SettingsPage> {
     await _load();
   }
 
-  Future<void> _load() => Future.wait([_loadUser(), _loadLocations()]);
+  Future<void> _load() => Future.wait([_loadUser(), _loadNeeds()]);
 
   /// Die Rolle kann sich seit der Anmeldung geändert haben.
   Future<void> _loadUser() async {
     try {
       await AuthService().loadUser();
     } on FoodStockApiException catch (_) {
-      // Dann bleibt der bisherige Stand. Den Fehler melden schon die Lagerorte.
+      // Dann bleibt der bisherige Stand.
     }
   }
 
-  Future<void> _loadLocations() async {
-    try {
-      final locations = await _service.getLocations();
-      if (mounted) {
-        setState(() {
-          _locations = locations;
-          _error = null;
-        });
-      }
-    } on FoodStockApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
+  Future<void> _loadNeeds() async {
+    final needs = await RecipeNeeds.load();
+    if (mounted) setState(() => _needs = needs.summary);
   }
 
-  Future<void> _change(Future<void> Function() action, String done) async {
-    try {
-      await action();
-      if (mounted) _say(done);
-      await _loadLocations();
-    } on FoodStockApiException catch (e) {
-      if (mounted) _say(e.message);
-    }
-  }
-
-  Future<void> _add() async {
-    final name = await askForName(context, title: 'Neuer Lagerort');
-    if (name != null) await _change(() => _service.create(name), 'Lagerort angelegt');
-  }
-
-  Future<void> _rename(StorageLocation l) async {
-    final name = await askForName(context, title: 'Lagerort umbenennen', initial: l.name);
-    if (name != null && name != l.name) await _change(() => _service.rename(l.id, name), 'Lagerort umbenannt');
-  }
-
-  Future<void> _remove(StorageLocation l) async {
-    if (await confirm(
-        context, 'Lagerort „${l.name}“ entfernen?', 'Eingelagerte Produkte bleiben erhalten.', 'Entfernen')) {
-      await _change(() => _service.remove(l.id), 'Lagerort entfernt');
-    }
-  }
-
-  void _push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+  Future<void> _push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
 
   /// Wer angemeldet ist, und für Administratoren der Weg zu Verlauf und Benutzern.
   List<Widget> _account(User? user) => [
@@ -157,7 +119,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _page(BuildContext context, User? user) {
     final titles = Theme.of(context).textTheme.titleMedium;
-    final admin = AuthService.isAdmin;
     return Scaffold(
       appBar: AppBar(title: const Text('Einstellungen')),
       body: ListView(
@@ -165,35 +126,32 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           ..._account(user),
           const Divider(height: 40),
-          Text('Server', style: titles),
-          const SizedBox(height: 12),
-          Form(key: _form, child: ServerAddress(controller: _url)),
-          const SizedBox(height: 8),
-          FilledButton(onPressed: _saveUrl, child: const Text('Adresse speichern')),
-          const Divider(height: 40),
-          Row(
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.restaurant_menu),
+            title: const Text('Rezeptvorschläge'),
+            subtitle: Text(_needs.isEmpty ? 'Ernährung und Allergien angeben' : _needs,
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await _push(const RecipeNeedsPage());
+              await _loadNeeds();
+            },
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(top: 8, bottom: 8),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            shape: const Border(),
+            leading: const Icon(Icons.dns_outlined),
+            title: const Text('Server'),
+            subtitle: Text(ApiConfig.baseUrl),
             children: [
-              Expanded(child: Text('Lagerorte', style: titles)),
-              if (admin) TextButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: const Text('Hinzufügen')),
+              Form(key: _form, child: ServerAddress(controller: _url)),
+              const SizedBox(height: 8),
+              FilledButton(onPressed: _saveUrl, child: const Text('Adresse speichern')),
             ],
           ),
-          if (_error != null) MessageBox(_error!),
-          if (_error == null && _locations == null) const Center(child: CircularProgressIndicator()),
-          if (_locations?.isEmpty ?? false) const Text('Noch keine Lagerorte vorhanden.'),
-          for (final l in _locations ?? const <StorageLocation>[])
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.location_on_outlined),
-              title: Text(l.name),
-              onTap: admin ? () => _rename(l) : null,
-              trailing: admin
-                  ? IconButton(
-                      tooltip: '${l.name} entfernen',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _remove(l),
-                    )
-                  : null,
-            ),
           const Divider(height: 40),
           Text('Darstellung', style: titles),
           const SizedBox(height: 12),

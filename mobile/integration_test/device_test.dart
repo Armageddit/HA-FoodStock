@@ -355,12 +355,24 @@ void main() {
     await t.tap(find.text('Anmelden'));
     await wait(t, () => find.byType(NavigationBar).evaluate().isNotEmpty, 'Startseite');
     for (final (tab, title) in [
-      ('Scannen', 'EAN von Hand eingeben'), ('Bestand', 'Suchen'), ('Ablauf', 'Bald ablaufend'), //
-      ('Einkauf', 'Einkaufsliste'), ('Produkte', 'Suchen'), ('Optionen', 'Lagerorte'), ('Start', 'Lebensmittel gesamt'),
+      ('Scannen', 'EAN von Hand eingeben'), ('Bestand', 'Suchen'), //
+      ('Produkte', 'Suchen'), ('Optionen', 'Rezeptvorschläge'), ('Start', 'Lebensmittel gesamt'),
     ]) {
       await t.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
       await wait(t, () => find.text(title).evaluate().isNotEmpty, tab);
       await t.pump(const Duration(milliseconds: 700));
+    }
+    for (final (field, title) in [
+      ('Abgelaufen', 'Ablauf'), ('Einkaufsliste', 'Einkaufsliste'), ('Lagerorte', 'Lagerorte'), //
+    ]) {
+      await t.ensureVisible(find.textContaining(field));
+      await t.pump();
+      await t.tap(find.textContaining(field));
+      final page = find.descendant(of: find.byType(AppBar), matching: find.text(title));
+      await wait(t, () => page.evaluate().isNotEmpty, field);
+      await t.pump(const Duration(milliseconds: 700));
+      await t.tap(find.byType(BackButton));
+      await wait(t, () => page.evaluate().isEmpty, 'zurück von $field');
     }
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));

@@ -391,7 +391,7 @@ void main() {
       return null;
     });
     addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    await show(t, HomePage(active: true, onScan: () {}));
+    await show(t, HomePage(active: true, onScan: () {}, onStock: () {}));
     await tap(t, find.text('Rezeptideen'));
     expect(copied, 'Erstelle 3 Rezeptvorschläge');
     expect(find.text('Kopiert. Jetzt in eine KI deiner Wahl einfügen.'), findsOneWidget);

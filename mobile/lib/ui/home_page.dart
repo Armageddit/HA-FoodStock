@@ -2,23 +2,59 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/app_theme.dart';
+import '../models/dashboard_metrics.dart';
+import '../models/recipe_needs.dart';
+import '../models/storage_location.dart';
 import '../services/dashboard_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
+import '../services/storage_location_service.dart';
+import 'expiring_list.dart';
+import 'locations_page.dart';
+import 'shopping_list.dart';
 import 'widgets/tab_loader.dart';
 import 'widgets/waiting_bookings.dart';
 
-class HomePage extends StatelessWidget {
+/// Übersicht. Jedes Feld führt zu seiner Liste.
+class HomePage extends StatefulWidget {
   final bool active;
-  final VoidCallback onScan;
-  const HomePage({super.key, required this.active, required this.onScan});
+  final VoidCallback onScan, onStock;
+  const HomePage({super.key, required this.active, required this.onScan, required this.onStock});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
 
-  Future<void> _copyRecipePrompt(BuildContext context) async {
+typedef _Overview = (DashboardMetrics, List<StorageLocation>, RecipeNeeds);
+
+class _HomePageState extends State<HomePage> {
+  final _returned = ValueNotifier(0);
+  late final _reloadOn = Listenable.merge([Outbox().changed, _returned]);
+
+  @override
+  void dispose() {
+    _returned.dispose();
+    super.dispose();
+  }
+
+  Future<_Overview> _load() async => (
+        await DashboardService().loadMetrics(),
+        await StorageLocationService().getLocations(),
+        await RecipeNeeds.load(),
+      );
+
+  /// Auf der geöffneten Seite kann sich etwas geändert haben.
+  Future<void> _open(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+    if (mounted) _returned.value++;
+  }
+
+  Future<void> _copyRecipePrompt() async {
     final messenger = ScaffoldMessenger.of(context);
     String message;
     try {
-      await Clipboard.setData(ClipboardData(text: await ProductService().recipePrompt()));
+      final needs = await RecipeNeeds.load();
+      await Clipboard.setData(ClipboardData(text: needs.addTo(await ProductService().recipePrompt())));
       message = 'Kopiert. Jetzt in eine KI deiner Wahl einfügen.';
     } on FoodStockApiException catch (e) {
       message = e.message;
@@ -27,54 +63,76 @@ class HomePage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = StatusColors.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('FoodStock')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: onScan,
-        icon: const Icon(Icons.qr_code_scanner),
-        label: const Text('Scannen'),
-      ),
-      body: Column(
-        children: [
-          const WaitingBookings(),
-          Expanded(
-            child: TabLoader(
-              active: active,
-              load: DashboardService().loadMetrics,
-              reloadOn: Outbox().changed,
-              builder: (context, m, _) => ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                children: [
-                  _metric(context, 'Lebensmittel gesamt', m.inventoryUnits, Icons.inventory_2, Colors.blue),
-                  _metric(context, 'Abgelaufen', m.expiring.expired, Icons.warning, colors.expired),
-                  _metric(context, 'Dringend (bis 3 Tage)', m.expiring.urgent, Icons.access_time, colors.urgent),
-                  _metric(context, 'Bald (bis 7 Tage)', m.expiring.soon, Icons.schedule, colors.soon),
-                  _metric(context, 'Einkaufsliste', m.shoppingItems, Icons.shopping_cart, colors.good),
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.restaurant_menu, size: 40),
-                      title: const Text('Rezeptideen'),
-                      subtitle: const Text('Vorrat für KI kopieren'),
-                      trailing: const Icon(Icons.copy),
-                      onTap: () => _copyRecipePrompt(context),
-                    ),
-                  ),
-                ],
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('FoodStock')),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: widget.onScan,
+          icon: const Icon(Icons.qr_code_scanner),
+          label: const Text('Scannen'),
+        ),
+        body: Column(
+          children: [
+            const WaitingBookings(),
+            Expanded(
+              child: TabLoader(
+                active: widget.active,
+                load: _load,
+                reloadOn: _reloadOn,
+                builder: (context, data, _) => _fields(data),
               ),
             ),
+          ],
+        ),
+      );
+
+  Widget _fields(_Overview data) {
+    final (m, locations, needs) = data;
+    final colors = StatusColors.of(context);
+    void expiring(ExpiryRange range) => _open(ExpiringListPage(range: range));
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+      children: [
+        _field('Lebensmittel gesamt', m.inventoryUnits, Icons.inventory_2, Colors.blue, widget.onStock),
+        _field('Abgelaufen', m.expiring.expired, Icons.warning, colors.expired, () => expiring(ExpiryRange.expired)),
+        _field('Dringend (bis 3 Tage)', m.expiring.urgent, Icons.access_time, colors.urgent,
+            () => expiring(ExpiryRange.urgent)),
+        _field('Bald (4 bis 7 Tage)', m.expiring.soon, Icons.schedule, colors.soon, () => expiring(ExpiryRange.soon)),
+        _field('Einkaufsliste', m.shoppingItems, Icons.shopping_cart, colors.good,
+            () => _open(const ShoppingListPage())),
+        _field('Lagerorte', locations.length, Icons.location_on, Colors.blueGrey, () => _open(const LocationsPage()),
+            details: locations.map((l) => l.name).join(', ')),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            leading: const Icon(Icons.restaurant_menu, size: 32),
+            title: const Text('Rezeptideen'),
+            subtitle: Text(['Vorrat für KI kopieren', if (needs.summary.isNotEmpty) needs.summary].join('\n'),
+                maxLines: 3, overflow: TextOverflow.ellipsis),
+            trailing: const Icon(Icons.copy),
+            onTap: _copyRecipePrompt,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _metric(BuildContext context, String label, int value, IconData icon, Color color) => Card(
+  /// Flach, damit alle Felder ohne Scrollen auf ein kleines Handy passen.
+  Widget _field(String label, int value, IconData icon, Color color, VoidCallback onTap, {String details = ''}) => Card(
+        clipBehavior: Clip.antiAlias,
         child: ListTile(
-          leading: Icon(icon, color: color, size: 40),
-          title: Text('$value', style: Theme.of(context).textTheme.headlineMedium),
-          subtitle: Text(label),
+          contentPadding: const EdgeInsets.only(left: 16, right: 12),
+          leading: Icon(icon, color: color, size: 32),
+          title: Text(label),
+          subtitle: details.isEmpty ? null : Text(details, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$value', style: Theme.of(context).textTheme.headlineSmall),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+          onTap: onTap,
         ),
       );
 }

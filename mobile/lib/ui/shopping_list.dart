@@ -8,8 +8,7 @@ import 'widgets/tab_loader.dart';
 
 /// Einkaufsliste. Bedarf und Mengen berechnet das Backend.
 class ShoppingListPage extends StatelessWidget {
-  final bool active;
-  const ShoppingListPage({super.key, required this.active});
+  const ShoppingListPage({super.key});
 
   Future<void> _toggle(BuildContext context, ShoppingItem item, Future<void> Function() reload) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -28,7 +27,7 @@ class ShoppingListPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Einkaufsliste')),
       body: TabLoader(
-        active: active,
+        active: true,
         load: ShoppingService().getItems,
         builder: (context, items, reload) => items.isEmpty
             ? const EmptyHint('Nichts einzukaufen. Produkte erscheinen hier, sobald ihr Sollbestand unterschritten ist. '

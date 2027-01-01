@@ -148,6 +148,9 @@ void main() {
       saved(token: 'alt');
       await start(t);
       await tap(t, find.text('Optionen'));
+      expect(find.text('Adresse speichern'), findsNothing, reason: 'eingeklappt');
+      await tap(t, find.text('Server'));
+      await t.pump(const Duration(milliseconds: 300));
       await tap(t, find.text('Adresse speichern'));
       expect(find.byType(NavigationBar), findsOneWidget, reason: 'dieselbe Adresse ändert nichts');
       // Die Meldung am unteren Rand läge sonst über dem Anmelde-Knopf.
@@ -220,6 +223,8 @@ void main() {
 
       Future<void> moveTo(String address) async {
         await tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text('Optionen')));
+        await settle();
+        await tap(t, find.text('Server'));
         await settle();
         await t.enterText(find.widgetWithText(TextFormField, 'FoodStock-Adresse', skipOffstage: false), address);
         await tap(t, find.text('Adresse speichern', skipOffstage: false));
@@ -536,8 +541,7 @@ void main() {
       ..stockUp(1, 2, '2031-05-01', location: 1);
     await start(t);
     for (final (tab, expected) in [
-      ('Bestand', 'Reis'), ('Ablauf', 'Bald ablaufend'), ('Einkauf', 'Einkaufsliste'), //
-      ('Produkte', 'Reis'), ('Optionen', 'Angemeldet als test'),
+      ('Bestand', 'Reis'), ('Produkte', 'Reis'), ('Optionen', 'Angemeldet als test'), //
     ]) {
       await tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
       expect(find.text(expected), findsWidgets, reason: tab);
@@ -584,7 +588,8 @@ void main() {
     await lifecycle(t, [...toBackground, ...toForeground]);
     expect(find.text('2 Buchungen warten'), findsNothing);
     expect(backend.inventory, hasLength(2));
-    expect(find.text('2'), findsOneWidget, reason: 'Startseite zählt neu');
+    expect(find.descendant(of: find.widgetWithText(ListTile, 'Lebensmittel gesamt'), matching: find.text('2')),
+        findsOneWidget, reason: 'Startseite zählt neu');
   });
 
   testWidgets('abgelaufene Anmeldung: Wartendes geht nach dem Anmelden raus', (t) async {

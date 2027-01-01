@@ -112,3 +112,11 @@ The app works without a connection for storing and consuming items. There is no 
 -   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
 -   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
 -   Administration, such as users, stock corrections and product images, needs a connection.
+
+## Navigation
+
+The bottom bar has five targets: start, scan, stock, products and options. The start page shows the counts, and each of them opens its list. Expiring items, the shopping list and the storage locations are reached only from there.
+
+## Recipe Suggestions
+
+The backend writes the prompt with the current stock. The app appends the diet, the allergens and the free text chosen in the options. These choices stay on the phone and are never sent to the backend.
