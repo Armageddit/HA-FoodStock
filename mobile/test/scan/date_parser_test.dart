@@ -219,9 +219,9 @@ void main() {
   test('nur Monat und Jahr müssen eine Weile ohne Tag lesbar sein', () {
     final month = DateReading(DateTime(2027, 2, 28), monthOnly: true, confidence: 3);
     final day = DateReading(DateTime(2027, 2, 4), confidence: 3);
-    DateReading? feed(DateVote vote, List<(int, DateReading?)> readings) {
+    DateReading? feed(DateVote vote, List<(int, DateReading?)> readings, {Duration still = const Duration(days: 1)}) {
       for (final (i, (ms, reading)) in readings.indexed) {
-        final result = withClock(Clock.fixed(now.add(Duration(milliseconds: ms))), () => vote.add(reading));
+        final result = withClock(Clock.fixed(now.add(Duration(milliseconds: ms))), () => vote.add(reading, still: still));
         if (result == null) continue;
         expect(i, readings.length - 1, reason: 'zu früh bei $ms ms');
         return result;
@@ -235,7 +235,11 @@ void main() {
     // Einmal gesehen, setzt der Tag die Wartezeit zurück.
     expect(feed(DateVote(), [for (var t = 0; t <= 350; t += 50) (t, month), (380, day), (420, month), (460, month)]), isNull);
     // Zwei kurze Blicke mit Pause dazwischen zählen nicht zusammen.
-    expect(feed(DateVote(), [(0, month), (50, month), (700, month), (750, month)]), isNull);
+    const glances = [0, 50, 700, 750], slow = [0, 600, 1200];
+    expect(feed(DateVote(), [for (final t in glances) (t, month)], still: Duration.zero), isNull);
+    expect(feed(DateVote(), [(0, month), (50, month), (1000, month), (1050, month)]), isNull);
+    // Steht das Bild ruhig, liest vielleicht nur jeder vierte Filter das Datum.
+    expect(feed(DateVote(), [for (final t in slow) (t, month.limited(2))]), month.limited(2));
   });
 
   test('was das Herstelldatum sein könnte, zählt erst bei ruhigem Bild', () {

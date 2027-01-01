@@ -103,7 +103,7 @@ OCR should run locally.
 
 A recognized date is only a candidate until the user confirms it.
 
-Dot matrix prints on cans and cartons are hard to read for ML Kit. The scanner therefore alternates between the plain camera image and two filtered versions of it (`lib/scan/dot_print.dart`). A date without a year, as on eggs, is accepted only directly after a keyword such as "haltbar bis". The app then adds the nearest matching year and says so before the user confirms.
+Dot matrix prints on cans and cartons are hard to read for ML Kit. The scanner therefore alternates between the plain camera image and three filtered versions of it (`lib/scan/dot_print.dart`). A date without a year, as on eggs, is accepted only directly after a keyword such as "haltbar bis". The app then adds the nearest matching year and says so before the user confirms.
 
 ## Offline Operation
 

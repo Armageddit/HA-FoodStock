@@ -294,6 +294,27 @@ void main() {
       _log('Schwenk gefiltert: $filteredWrong einzelne Bilder falsch');
       expect(filteredWrong, lessThanOrEqualTo(4), reason: 'das fängt sonst auch die Abstimmung nicht ab');
 
+      // Gewöhnlicher kleiner Druck: Weichzeichnen darf aus einer 3 keine 8 machen.
+      final small = <String, int>{};
+      for (final size in [14.0, 18.0, 24.0]) {
+        for (final (text, wanted) in [
+          ('MHD 08.06.2028', DateTime(2028, 6, 8)), ('03.08.2028', DateTime(2028, 8, 3)), //
+          ('MHD 13.06.28', DateTime(2028, 6, 13)), ('EXP 06/2028', DateTime(2028, 6, 30)), //
+          ('16.09.2027', DateTime(2027, 9, 16)), ('L6385\n30.03.2028', DateTime(2028, 3, 30)), //
+        ]) {
+          final cut = (await textFrame(text, PrintStyle(size: size))).crop(area);
+          for (final (i, filter) in [null, ...dotFilters].indexed) {
+            final raw = (await kit.text(filter == null ? cut : applyDotFilter(cut, filter))).text;
+            final date = parseBestBefore(raw)?.date;
+            final key = '${i == 0 ? 'ohne' : 'Filter $i'} ${date == null ? 'nichts' : date == wanted ? 'richtig' : 'FALSCH'}';
+            small[key] = (small[key] ?? 0) + 1;
+            if (date != null && date != wanted) _log('Kleiner Druck "$text", Größe $size, $key: "$raw" ergibt $date');
+          }
+        }
+      }
+      _log('Kleiner Druck, 18 Bilder: $small');
+      expect(small.keys.where((k) => k.contains('FALSCH')), isEmpty);
+
       // Punktschrift: Mindestens ein Filter muss lesen, was ohne kaum lesbar ist.
       var dotsRead = 0, dotsRaw = 0;
       final filterTimes = <int>[];
