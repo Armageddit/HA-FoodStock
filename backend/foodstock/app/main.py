@@ -37,7 +37,7 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
-from app.database import Base, SessionLocal, engine, wait_until_ready
+from app.database import Base, SessionLocal, add_new_columns, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 
@@ -65,7 +65,7 @@ DB = Annotated[Session, Depends(db_session)]
 
 FIELD_NAMES = {
     "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
-    "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
+    "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "package_size": "Stück pro Packung", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
     "product_id": "Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
 }
 PROBLEMS = {
@@ -124,6 +124,7 @@ class ProductIn(BaseModel):
     default_storage_location_id: int | None = None
     minimum_stock: int = Field(default=0, ge=0, le=MAX_STOCK_TARGET)
     ideal_stock: int | None = Field(default=None, ge=0, le=MAX_STOCK_TARGET)
+    package_size: int = Field(default=1, ge=1, le=1000, description="Pieces in one package, 10 for a carton of eggs. Clients suggest it as the quantity to store, all quantities stay in pieces")
 
     @field_validator("barcode")
     @classmethod
@@ -135,7 +136,7 @@ class ProductOut(BaseModel):
     """Has no limits on purpose: values stored by older versions must stay readable."""
     model_config = ConfigDict(from_attributes=True)
     barcode: str | None; name: str; manufacturer: str | None; category: str | None; unit: str
-    default_storage_location_id: int | None; minimum_stock: int; ideal_stock: int | None
+    default_storage_location_id: int | None; minimum_stock: int; ideal_stock: int | None; package_size: int
     id: int; image_path: str | None; active: bool; created_at: datetime; updated_at: datetime
     stock: int = 0
     surplus: int = Field(default=0, description="By how much the packages in `GET /inventory` exceed `stock`. Only possible with data from before 1.0.4, a correction resolves it")
@@ -389,7 +390,7 @@ def startup():
         raise RuntimeError("JWT_SECRET muss ein eigener geheimer Wert mit mindestens 32 Zeichen sein.")
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
     wait_until_ready()
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(engine); add_new_columns()
     username, password = os.getenv("INITIAL_ADMIN_USERNAME"), os.getenv("INITIAL_ADMIN_PASSWORD")
     with SessionLocal() as db:
         has_users = db.scalar(select(User.id).limit(1)) is not None

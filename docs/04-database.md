@@ -136,6 +136,7 @@ image_path
 default_storage_location_id
 minimum_stock
 ideal_stock
+package_size
 active
 created_at
 updated_at
@@ -162,6 +163,15 @@ This protects existing inventory and transaction references.
 `ideal_stock` defines the desired target level when configured.
 
 These values are used by the shopping-list logic.
+
+### Package size
+
+`package_size` is the number of pieces in one package, for example 10 for a carton of eggs. It is never
+empty and 1 by default. Clients suggest it as the quantity when a package is stored. All quantities and
+stock targets stay in pieces.
+
+The column exists since 1.0.5. The backend adds it on startup to a database of an older version. An
+older version can still use the database afterwards.
 
 ## `inventory`
 

@@ -20,10 +20,11 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app, open_food_facts, startup, update_shopping  # noqa: E402
-from app.database import SessionLocal  # noqa: E402
+from app.database import SessionLocal, add_new_columns, engine  # noqa: E402
 from app.models import ShoppingListItem, ShoppingStatus  # noqa: E402
 
 NUTELLA = {"barcode": "3017620422003", "name": "Nutella", "manufacturer": "Ferrero", "category": "Spreads", "remote_image_url": None}
@@ -57,6 +58,30 @@ class ProductsAndShopping(unittest.TestCase):
 
     def consume(self, product_id, quantity):
         self.assertEqual(self.http.post(f"/products/{product_id}/consume", json={"quantity": quantity, "reason": "test"}).status_code, 200)
+
+    def test_package_size_is_a_suggestion_and_changes_no_stock(self):
+        plain, eggs = self.product("Salz"), self.product("Eier", barcode="4001234567890", package_size=10)
+        def size(pid): return next(p["package_size"] for p in self.http.get("/products").json() if p["id"] == pid)
+        self.assertEqual((size(plain), size(eggs)), (1, 10))
+        self.assertEqual(self.http.get("/scan/4001234567890").json()["product"]["package_size"], 10)
+        self.add(eggs, 10); self.consume(eggs, 1)
+        self.assertEqual(self.patch(eggs, name="Eier", package_size=6).json()["stock"], 9)
+        self.assertEqual(self.patch(eggs, name="Bio-Eier").json()["package_size"], 6)  # App versions before 0.3.3 do not send it.
+        for wrong, message in ((0, "muss mindestens 1 sein"), (1001, "darf höchstens 1000 sein"), (None, "")):
+            answer = self.patch(eggs, name="Eier", package_size=wrong)
+            self.assertEqual(answer.status_code, 422); self.assertIn(f"Stück pro Packung {message}".strip(), answer.json()["detail"])
+        self.assertEqual(size(eggs), 6)
+
+    def test_database_of_an_older_version_gets_the_new_column(self):
+        pid = self.product("Altbestand", minimum_stock=3)
+        with engine.begin() as db: db.execute(text("ALTER TABLE products DROP COLUMN package_size"))
+        with self.assertLogs("uvicorn.error") as logs: add_new_columns(); add_new_columns()
+        self.assertEqual(len(logs.output), 1)
+        answer = self.patch(pid, name="Altbestand").json()
+        self.assertEqual((answer["package_size"], answer["minimum_stock"]), (1, 3))
+        with engine.begin() as db:  # An older version after a downgrade knows nothing of the column.
+            db.execute(text("INSERT INTO products (name, unit, minimum_stock, active) VALUES ('Von 1.0.4', 'Stück', 0, true)"))
+        self.assertEqual([p["package_size"] for p in self.http.get("/products").json() if p["name"] == "Von 1.0.4"], [1])
 
     def test_minimum_stock_reaches_shopping_list_immediately(self):
         created = self.product("Milch", minimum_stock=2)

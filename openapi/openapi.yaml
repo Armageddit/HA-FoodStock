@@ -1841,6 +1841,14 @@ components:
             minimum: 0.0
           - type: 'null'
           title: Ideal Stock
+        package_size:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Package Size
+          description: Pieces in one package, 10 for a carton of eggs. Clients suggest it as the quantity to store, all quantities
+            stay in pieces
+          default: 1
       type: object
       required:
       - name
@@ -1881,6 +1889,9 @@ components:
           - type: integer
           - type: 'null'
           title: Ideal Stock
+        package_size:
+          type: integer
+          title: Package Size
         id:
           type: integer
           title: Id
@@ -1920,6 +1931,7 @@ components:
       - default_storage_location_id
       - minimum_stock
       - ideal_stock
+      - package_size
       - id
       - image_path
       - active
@@ -1976,6 +1988,14 @@ components:
             minimum: 0.0
           - type: 'null'
           title: Ideal Stock
+        package_size:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Package Size
+          description: Pieces in one package, 10 for a carton of eggs. Clients suggest it as the quantity to store, all quantities
+            stay in pieces
+          default: 1
         active:
           type: boolean
           title: Active

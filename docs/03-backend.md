@@ -477,6 +477,10 @@ The SQLAlchemy models define the current database schema.
 
 The current application initializes the schema through SQLAlchemy metadata rather than through versioned migrations.
 
+This creates missing tables, but no new columns in existing ones. `add_new_columns()` in `app/database.py` adds those on
+startup. Each new column needs a default value in the database, so that an older version can still write to the table after a
+downgrade.
+
 Therefore:
 
 **Alembic must not currently be described as an implemented backend dependency.**
