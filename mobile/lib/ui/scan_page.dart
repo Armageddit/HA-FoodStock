@@ -537,10 +537,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     try {
       final photo = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400);
       if (photo != null) {
-        final read = await _engine.readDateFromPhoto(photo.path);
         final file = File(photo.path);
-        capture = DateCapture(reading: read.reading, text: read.text, preview: await file.readAsBytes());
-        await file.delete(); // MHD-Fotos werden nicht aufbewahrt.
+        try {
+          final read = await _engine.readDateFromPhoto(photo.path);
+          capture = DateCapture(reading: read.reading, text: read.text, preview: await file.readAsBytes());
+        } finally {
+          await file.delete(); // MHD-Fotos werden nicht aufbewahrt.
+        }
       }
     } catch (e) {
       if (mounted) _error = 'Foto konnte nicht ausgewertet werden: $e';

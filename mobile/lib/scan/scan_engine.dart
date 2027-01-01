@@ -179,10 +179,14 @@ class ScanEngine {
     final text = await _recognizer.textFromFile(path).timeout(const Duration(seconds: 15));
     var best = DateCapture(reading: parseBestBefore(text), text: text);
     if (best.reading != null) return best;
-    final photo = await CameraFrame.fromPhoto(await File(path).readAsBytes());
-    for (final filter in dotFilters) {
-      final (reading, :text, spots: _) = await _readDate(photo, filter);
-      if (_completeness(reading) > _completeness(best.reading)) best = DateCapture(reading: reading, text: text);
+    try {
+      final photo = await CameraFrame.fromPhoto(await File(path).readAsBytes());
+      for (final filter in dotFilters) {
+        final (reading, :text, spots: _) = await _readDate(photo, filter);
+        if (_completeness(reading) > _completeness(best.reading)) best = DateCapture(reading: reading, text: text);
+      }
+    } catch (e) {
+      debugPrint('Foto nicht gefiltert: $e'); // Dann zählt, was ohne Filter zu lesen war.
     }
     return best;
   }

@@ -62,6 +62,7 @@ const _months = {
 final _monthStart = RegExp(_months.keys.map((name) => name.substring(0, 3)).toSet().join('|'));
 
 /// Voller Name oder Abkürzung ab drei Buchstaben. „Mais“ ist kein Mai.
+final _monthWord = RegExp('(?<![A-ZÄÖÜ])(?:${_months.keys.expand((name) => {name, name.substring(0, 3)}).join('|')})(?![A-ZÄÖÜ])');
 int? _month(String word) => _months.entries.where((e) => e.key.startsWith(word)).firstOrNull?.value;
 
 // Schlüsselwörter und wofür sie stehen. Aus „haltbar“ in schmaler Schrift macht
@@ -152,7 +153,8 @@ final _yM = RegExp('$_start(20\\d{2})\\s?[./\\-]\\s?(\\d{2})(?=\\s*\$|\\s+(?:#|[
 // „13.01“ auf Eiern: Was höchstens drei Monate hält, braucht kein Jahr. Dahinter
 // darf nichts stehen, das ein schlecht gelesenes Jahr sein könnte.
 final _dm = RegExp('$_start(\\d{2})\\s?\\.\\s?(\\d{2})\\.?(?=\\s*\$|\\s+[A-ZÄÖÜ][^\\d#$cutMark]*\$)$_noUnit');
-final _restYear = RegExp(r'^\s*[.,/\-]?\s*(?:20\d{2}(?!\d)|\d{2}\s*$)');
+// Ein Jahr irgendwo im Text könnte dazugehören, auch hinter einer Losnummer.
+final _restYear = RegExp(r'(?<!\d)20\d{2}(?!\d)|^\s*(?:[.,/\-]\s*\d{2}(?!\d)|\d{2}\s*$)');
 // Bei „12 05 2027“ verschluckt die OCR oft eine Lücke oder macht zwei Zeilen daraus.
 final _gaps = RegExp('(?<!\\d)(\\d{2})(?:\\s+(\\d{2})\\s*|(\\d{2})\\s+)(20\\d{2})$_end');
 final _compact = RegExp('(?<!\\d)(\\d{2})(\\d{2})(20\\d{2}|$_year2)(?!\\d)');
@@ -166,10 +168,12 @@ final _cleanBefore = RegExp(r'(?:^|#|\b(?:BBE?:?|BY:?|E:|DE:)|(?:MHD|EXP|BBD|BIS
 // zählen nur Buchstaben, die keiner Ziffer ähneln, und längere Nummern.
 const _noDigit = '[HKMNPRVWX]';
 final _codeBeforeDot = RegExp('(?:^|[\\s#])(?:$_noDigit[A-Z\\d]|[A-ZÄÖÜ]{0,4}\\d{3,})\\s+\$');
-final _codeBeforeSlash =
-    RegExp('(?:^|[\\s#])(?!$_bestBeforeWords|BIS)(?:$_noDigit|[A-ZÄÖÜ][A-Z\\d]+|\\d{3,})\\s+\$');
+// Ein verlorener Schrägstrich ist seltener. Nur was wie ein Tag aussieht, bleibt
+// offen: „O5 06/2028“ oder „141 02/2027“.
+final _codeBeforeSlash = RegExp('(?:^|[\\s#])(?!$_bestBeforeWords|BIS)(?![0-3ODQILTZ][\\dOQILSZB]?[17IL]?\\s)(?:$_noDigit|[A-ZÄÖÜ][A-Z\\d]+|\\d{3,})\\s+\$');
 final _maybeDayBefore = RegExp(r'(?:^|[\s#])(?=\S*[A-Z])[A-Z\d]{1,2}\s+$');
 bool _codeBefore(String before, String date) =>
+    !date.contains('-') && // eher eine Telefonnummer
     (date.contains('/') ? _codeBeforeSlash : _codeBeforeDot).hasMatch(before);
 
 final _onlyLabelBefore = RegExp('^\\s*\$|(?:$_bestBeforeWords|\\bBIS\\b)[^\\d#$cutMark]*\$');
@@ -239,6 +243,8 @@ final _looseDate = RegExp(r'(?<![A-ZÄÖÜ\d.,:/\-])(?:(\d{2})([./\-]?))?(\d{2})
 /// Der Text mit ergänzten Trennzeichen und Nullen oder null, wenn nichts zu
 /// ergänzen ist. Was sich auf zwei Arten lesen lässt, bleibt stehen.
 String? _repair(String text) {
+  // In „MAY 112028“ ist die 11 der Tag.
+  if (_monthWord.hasMatch(text.toUpperCase())) return null;
   var changed = false;
   final lines = [
     for (final line in text.toUpperCase().split('\n'))
@@ -249,9 +255,10 @@ String? _repair(String text) {
         if (bare && RegExp(r'\d{3}').hasMatch(m.input.replaceRange(m.start, m.end, ''))) return m[0]!;
         var d = day, mon = month!;
         if (RegExp('[89]').hasMatch(mon[0])) mon = '0${mon[1]}';
-        // „81“ kann auch der 31. sein.
-        if (d != null && RegExp('[89][2-9]').hasMatch(d)) d = '0${d[1]}';
+        // „81“ kann auch der 31. sein und „88“ der 30.
+        if (d != null && RegExp('[89][2-7]').hasMatch(d)) d = '0${d[1]}';
         final y = '20${year!.substring(2)}';
+        if (bare && y != year) return m[0]!;
         // Dann könnte die 18 auch eine 10 sein.
         if ((d != day || mon != month || y != year) && d != null && RegExp('[12][89]').hasMatch(d)) return m[0]!;
         final sign = [sep1 ?? '', sep2!, '.'].firstWhere((s) => s.isNotEmpty);
@@ -754,6 +761,8 @@ class DateVote {
   static const _monthOnlyFor = Duration(milliseconds: 400);
   static const _incompleteFor = Duration(milliseconds: 1500);
   static const _maxGap = Duration(milliseconds: 500);
+  // Bei ruhigem Bild: ein Umlauf aller Filter auf einem langsamen Handy
+  static const _maxGapStill = Duration(milliseconds: 900);
   static const _needed = 5;
   static const _window = 16; // vier Bilder je Filter
   final List<DateReading?> _recent = [];
@@ -768,7 +777,8 @@ class DateVote {
     final now = clock.now();
     final hold = reading.incomplete ? _incompleteFor : _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
     // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
-    if (reading != _pending || gap > _maxGap && (hold == Duration.zero || still < gap)) {
+    final sameView = still >= gap && (hold > Duration.zero || gap <= _maxGapStill);
+    if (reading != _pending || gap > _maxGap && !sameView) {
       _pending = reading;
       _since = now;
     }
@@ -781,7 +791,7 @@ class DateVote {
   }
 
   /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
-  bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGap;
+  bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGapStill;
 
   void reset() {
     _recent.clear();
