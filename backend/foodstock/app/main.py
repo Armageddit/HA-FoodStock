@@ -88,6 +88,11 @@ def without_nul(text: str) -> str:
     if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")  # PostgreSQL cannot store it.
     return text
 Text = Annotated[str, AfterValidator(without_nul)]
+def not_reserved(operation_id: UUID) -> UUID:
+    """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
+    if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
+    return operation_id
+OperationId = Annotated[UUID, AfterValidator(not_reserved)]
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
@@ -137,16 +142,16 @@ class ProductOut(BaseModel):
 class InventoryIn(BaseModel):
     product_id: int; quantity: int = Field(default=1, ge=1, le=1000)
     expiration_date: date | None = None; storage_location_id: int | None = None
-    save_expiration_image: bool = False; client_operation_id: UUID | None = None
+    save_expiration_image: bool = False; client_operation_id: OperationId | None = None
     settle_missing: bool = Field(default=False, description="What is missing was taken from this new package. Has no effect if nothing is missing or other packages are listed")
 class ConsumeIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
-    inventory_id: int | None = None; client_operation_id: UUID | None = None
+    inventory_id: int | None = None; client_operation_id: OperationId | None = None
 class PackageIn(BaseModel): inventory_id: int; quantity: int = Field(ge=1)
 class CorrectIn(BaseModel):
     quantity_delta: int = Field(ge=-1000, le=1000); reason: Text = Field(min_length=3, max_length=1000)
     packages: list[PackageIn] | None = Field(default=None, description="The packages that are gone. Required if it is not clear which ones")
-    client_operation_id: UUID | None = None
+    client_operation_id: OperationId | None = None
 
     @field_validator("packages")
     @classmethod
@@ -825,8 +830,8 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
                 if entry.quantity == 0: entry.status = InventoryStatus.DELETED
             else:
                 entry.quantity += quantity; entry.status, entry.consumed_at = InventoryStatus.ACTIVE, None; restored.append((entry, quantity))
-            add_audit(db, p.id, user.id, "corrected", quantity, undo_id(line_id), "Auslagerung rückgängig gemacht", inventory_id)
-        db.flush(); _, missing = amounts(db, p.id)
+            add_audit(db, p.id, user.id, "corrected", quantity, undo_id(line_id), "Auslagerung rückgängig gemacht", inventory_id); db.flush()
+        _, missing = amounts(db, p.id)
         # Taken after this withdrawal, when nothing was listed any more: it came from the packages that are back now.
         if restored and missing and not listed:
             parts = earliest([entry for entry, _ in restored], missing); used = sum(quantity for _, quantity in parts)

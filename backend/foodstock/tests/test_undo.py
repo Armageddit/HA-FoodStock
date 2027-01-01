@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import update  # noqa: E402
 
 from app.database import SessionLocal, engine  # noqa: E402
-from app.main import app  # noqa: E402
+from app.main import app, undo_id  # noqa: E402
 from app.models import Transaction  # noqa: E402
 
 UNDONE, LATER, SETTLED = "Auslagerung rückgängig gemacht", "danach schon entnommen", "Fehlmenge mit der zurückgelegten Packung verrechnet"
@@ -122,6 +122,16 @@ class Undo(unittest.TestCase):
                 before = self.state(pid); answer = self.http.post(f"/transactions/{self.taken(pid)[0]}/undo")
                 self.assertEqual((answer.status_code, answer.json()["detail"]), (409, "Die Fehlmenge aus dieser Auslagerung ist inzwischen ausgeglichen. Bitte stattdessen den Bestand korrigieren"))
                 self.assertEqual(self.state(pid), before)
+
+    def test_nobody_else_can_mark_a_withdrawal_as_undone(self):
+        pid, package = self.product((4, 30), (1, 40))[:2]; self.consume(pid, 5); lines = self.taken(pid); before = self.state(pid)
+        for line in (*lines, max(lines) + 1):
+            number = str(undo_id(line))
+            for path, body in (("/inventory", {"product_id": pid}), (f"/products/{pid}/consume", {}), (f"/products/{pid}/correct", {"quantity_delta": 1, "reason": "gezählt"})):
+                answer = self.http.post(path, json={**body, "client_operation_id": number})
+                self.assertEqual((answer.status_code, answer.json()["detail"]), (422, "Vorgangsnummer darf keine UUID der Version 5 sein"))
+        self.assertEqual(self.state(pid), before)
+        self.assertEqual(self.undo(lines[0]), ("undone", 5))
 
     def test_the_shopping_list_follows(self):
         pid, _ = self.product((2, 30), minimum_stock=2)

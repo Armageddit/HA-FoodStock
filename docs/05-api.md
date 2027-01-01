@@ -699,6 +699,9 @@ with the reason `Auslagerung rückgängig gemacht`.
 - Sending the request again changes nothing and returns `already_applied`.
 - If more was taken than was there, the missing stock is reduced again. If it was settled in the
   meantime, the answer is `409` and nothing is booked.
+- Several withdrawals are best undone from the newest to the oldest. In the other order, the later one
+  may already be settled with the packages that are back.
+- If the stock was corrected after the withdrawal, undoing it adds the quantity once more.
 - If more was taken afterwards although nothing was listed any more, it is subtracted from the
   packages that are back.
 
