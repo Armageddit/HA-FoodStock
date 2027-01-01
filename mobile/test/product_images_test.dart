@@ -213,16 +213,16 @@ void main() {
     const other = 'http://woanders:8002';
     late List<(String method, String host, String path, String? token)> sent;
 
-    /// Beantwortet alles. Bei der ersten Anfrage nach [path] wechselt der Nutzer
+    /// Beantwortet alles. Bei der ersten Anfrage (nach [path]) wechselt der Nutzer
     /// den Server und meldet sich dort an.
-    void switchDuring(String path, http.Response Function(http.Request) answer) {
+    void switchDuring(String? path, http.Response Function(http.Request) answer) {
       sent = [];
       var switched = false;
       FoodStockApiClient()
         ..setAccessToken('alt')
         ..httpClient = MockClient((r) async {
           sent.add((r.method, r.url.host, r.url.path, r.headers['Authorization']));
-          if (r.url.path == path && !switched) {
+          if ((path == null || r.url.path == path) && !switched) {
             switched = true;
             await ApiConfig.setBaseUrl(other);
             FoodStockApiClient().setAccessToken('neu');
@@ -250,7 +250,8 @@ void main() {
     });
 
     test('Bilder, die noch an der Reihe sind, werden beim neuen Server nicht verlangt', () async {
-      switchDuring('/products/1/image', (_) => http.Response.bytes(jpeg(200), 200));
+      // Beim ersten Bild, das drankommt. Welches das ist, hängt vom Speicher des Handys ab.
+      switchDuring(null, (_) => http.Response.bytes(jpeg(200), 200));
       final all = [for (var i = 1; i <= 7; i++) load('a', id: i).then((_) => true, onError: (_) => false)];
       final loaded = await Future.wait(all);
       expect(sent.map((r) => r.$2).toSet(), {'zuhause'});
