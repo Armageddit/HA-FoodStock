@@ -1,28 +1,30 @@
-name: FoodStock
-version: "1.0.5"
-slug: foodstock
-description: Private Lebensmittelverwaltung
+# Only on the branch "test": a second add-on beside the normal one, with its own name, port and database.
+# This branch is never merged into main.
+name: FoodStock Test
+version: "1.0.5-test1"
+slug: foodstock_test
+description: Testversion von FoodStock mit eigener Datenbank
 url: "https://github.com/Armageddit/HA-FoodStock"
 arch:
   - aarch64
 startup: application
 boot: auto
 init: false
-homeassistant_api: true
+homeassistant_api: false  # The sensors belong to the normal add-on. Both would write the same ones.
 watchdog: "http://[HOST]:[PORT:8000]/"
 ingress: true
 ingress_port: 8000
 ingress_entry: ui/
-panel_icon: mdi:food-apple
-panel_title: FoodStock
+panel_icon: mdi:test-tube
+panel_title: FoodStock Test
 ports:
-  8000/tcp: 8000
+  8000/tcp: 8003
 ports_description:
-  8000/tcp: "FoodStock API"
+  8000/tcp: "FoodStock Test API"
 options:
   database_host: "77b2833f-timescaledb"
   database_port: 5432
-  database_name: "foodstock"
+  database_name: "foodstock_test"
   database_user: "foodstock_app"
   database_password: ""
   jwt_secret: "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -36,7 +38,7 @@ options:
 schema:
   database_host: str
   database_port: int
-  database_name: str
+  database_name: 'match(^\w+_test$)'  # Keeps the test version away from the real database.
   database_user: str
   database_password: password
   jwt_secret: password

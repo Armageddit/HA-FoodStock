@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5-test1
+
+- Erste Testversion. Der Inhalt ist derselbe wie bei 1.0.5. Die Einrichtung steht im Reiter „Dokumentation“.
+
 ## 1.0.5
 
 ### Neu

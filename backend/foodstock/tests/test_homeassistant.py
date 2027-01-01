@@ -371,7 +371,12 @@ class Configuration(unittest.TestCase):
         config = yaml.safe_load((ADDON / "config.yaml").read_text(encoding="utf-8"))
         labels = yaml.safe_load((ADDON / "translations" / "de.yaml").read_text(encoding="utf-8"))["configuration"]
         script = (ADDON / "run.sh").read_text(encoding="utf-8")
-        self.assertIs(config["homeassistant_api"], True)
+        # Only on the branch "test": nothing here may touch the normal add-on beside it.
+        self.assertIs(config["homeassistant_api"], False)
+        self.assertEqual((config["name"], config["slug"], config["ports"]), ("FoodStock Test", "foodstock_test", {"8000/tcp": 8003}))
+        database = re.fullmatch(r"match\((.*)\)", config["schema"]["database_name"])[1]
+        self.assertRegex(config["options"]["database_name"], database)
+        for real in ("foodstock", "foodstock_test2", "foodstock test", ""): self.assertNotRegex(real, database)
         self.assertEqual(set(config["options"]), set(config["schema"]))
         new = {"expiring_days": "7", "notification_enabled": "true", "notification_time": "08:00", "notification_service": ""}
         self.assertEqual({key: json.dumps(config["options"][key]).strip('"') for key in new}, new)
