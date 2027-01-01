@@ -916,10 +916,40 @@ void main() {
       }
     });
 
+    testWidgets('ist das Produkt doch bekannt, bleibt die gewählte Menge', (t) async {
+      backend.addProduct(eggs, 'Eier', location: 2);
+      await ServerVersion.refresh();
+      await open(t);
+      backend.offline = true;
+      await scan(t);
+      await run(t, 20);
+      backend.offline = false;
+      await tap(t, 'Ohne MHD');
+      await choose(t, 10);
+      await tap(t, 'Produkt erneut suchen');
+      await run(t, 10);
+      expect(find.text('Ändern'), findsNothing, reason: 'Server 1.0.5 merkt es sich bei bekannten nicht');
+      expect(find.text('10 Stück einlagern'), findsOneWidget);
+      await close(t);
+    });
+
     group('ab Server 1.0.6 auch bei bekannten Produkten', () {
       setUp(() => backend
         ..version = '1.0.6'
         ..addProduct(eggs, 'Eier', location: 2));
+
+      testWidgets('wer noch einmal dieselbe Zahl wählt, ändert am Produkt nichts', (t) async {
+        backend.products.single['package_size'] = 10;
+        await open(t);
+        await scan(t);
+        await tap(t, 'Ohne MHD');
+        await press(t, find.text('+ Packung'));
+        await choose(t, 10);
+        await tapStore(t);
+        final body = bodyOf(backend.sent('POST', '/inventory').single);
+        expect((body['quantity'], body.containsKey('package_size')), (20, false));
+        await close(t);
+      });
 
       testWidgets('10 Eier einstellen, zwei Packungen buchen, auch ohne Administratorrechte', (t) async {
         FoodStockApiClient().setAccessToken('test');
