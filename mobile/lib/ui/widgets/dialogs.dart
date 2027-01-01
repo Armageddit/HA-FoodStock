@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../models/inventory_entry.dart';
 import '../../services/api_config.dart';
@@ -210,6 +211,7 @@ class _OpenedDialogState extends State<_OpenedDialog> {
   }
 }
 
+/// Menge mit Minus und Plus. Die Zahl selbst lässt sich antippen und eintippen.
 class QuantityStepper extends StatelessWidget {
   final int value, min, max;
   final ValueChanged<int> onChanged;
@@ -224,9 +226,20 @@ class QuantityStepper extends StatelessWidget {
             onPressed: value > min ? () => onChanged(value - 1) : null,
             icon: const Icon(Icons.remove),
           ),
-          SizedBox(
-            width: 56,
-            child: Text('$value', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+          Tooltip(
+            message: 'Zahl eingeben',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: min < max ? () => _type(context) : null,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 56, minHeight: 48),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text('$value', softWrap: false, style: Theme.of(context).textTheme.titleLarge),
+                ),
+              ),
+            ),
           ),
           IconButton.filledTonal(
             tooltip: 'Mehr',
@@ -235,4 +248,50 @@ class QuantityStepper extends StatelessWidget {
           ),
         ],
       );
+
+  Future<void> _type(BuildContext context) async {
+    final typed = await showDialog<int>(context: context, builder: (_) => _NumberDialog(value, min, max));
+    if (typed != null && context.mounted) onChanged(typed);
+  }
+}
+
+class _NumberDialog extends StatefulWidget {
+  final int value, min, max;
+  const _NumberDialog(this.value, this.min, this.max);
+  @override
+  State<_NumberDialog> createState() => _NumberDialogState();
+}
+
+class _NumberDialogState extends State<_NumberDialog> {
+  late final _text = TextEditingController(text: '${widget.value}')
+    ..selection = TextSelection(baseOffset: 0, extentOffset: '${widget.value}'.length);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final number = int.tryParse(_text.text);
+    final valid = number != null && number >= widget.min && number <= widget.max;
+    void accept() => Navigator.pop(context, number);
+    return AlertDialog(
+      title: const Text('Menge'),
+      content: TextField(
+        controller: _text,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => valid ? accept() : null,
+        decoration: InputDecoration(helperText: '${widget.min} bis ${widget.max}', border: const OutlineInputBorder()),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(onPressed: valid ? accept : null, child: const Text('OK')),
+      ],
+    );
+  }
 }

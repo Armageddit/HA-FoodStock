@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -55,6 +56,7 @@ class _ProductPageState extends State<ProductPage> {
 
   List<StorageLocation>? _locations;
   String? _error, _info;
+  final _scroll = ScrollController();
   bool _saving = false, _searching = false, _checking = false, _changingImage = false;
 
   TextEditingController _field(String? text) =>
@@ -69,9 +71,10 @@ class _ProductPageState extends State<ProductPage> {
 
   @override
   void dispose() {
-    for (final c in [_name, _manufacturer, _category, _barcode]) {
+    for (final c in [_name, _manufacturer, _category, _barcode, _packageSize]) {
       c.dispose();
     }
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -239,6 +242,8 @@ class _ProductPageState extends State<ProductPage> {
         _saving = false;
         _error = e.statusCode == 403 ? 'Produkte ändern dürfen nur Administratoren.' : e.message;
       });
+      // Die Meldung steht oben, das geänderte Feld oft weit unten.
+      unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut));
     }
   }
 
@@ -332,6 +337,7 @@ class _ProductPageState extends State<ProductPage> {
           children: [
             Expanded(
               child: SingleChildScrollView(
+                controller: _scroll,
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

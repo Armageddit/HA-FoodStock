@@ -84,6 +84,15 @@ void main() {
 
     backend.version = '1.0.5';
     backend.products.single['package_size'] = 1;
+    backend.answers['/products/1'] = (422, {'detail': 'Stück pro Packung muss mindestens 1 sein'});
+    await t.pumpWidget(const SizedBox());
+    await openProduct(t, 'Bio-Eier');
+    await t.ensureVisible(size);
+    await t.enterText(size, '0');
+    await tap(t, find.text('Speichern'));
+    expect(find.text('Stück pro Packung muss mindestens 1 sein').hitTestable(), findsOneWidget, reason: 'im Bild');
+    backend.answers.clear();
+
     for (final (text, saved) in [('10', 10), ('', 1)]) {
       await t.pumpWidget(const SizedBox()); // Liste neu laden
       await openProduct(t, 'Bio-Eier');

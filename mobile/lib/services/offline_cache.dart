@@ -69,7 +69,7 @@ abstract final class OfflineCache {
     final known = await _read(products, server);
     if (known == null) return;
     final now = product.toJson();
-    if (known.$1.any((p) => p['id'] == product.id && ['active', 'stock', 'surplus'].every((k) => p[k] == now[k]))) {
+    if (known.$1.any((p) => p['id'] == product.id && ['active', 'stock', 'surplus', 'package_size'].every((k) => p[k] == now[k]))) {
       return;
     }
     final others = known.$1.where((p) => p['id'] != product.id);

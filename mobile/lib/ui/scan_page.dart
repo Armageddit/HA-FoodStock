@@ -89,7 +89,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   int _stock = 0; // im Bestand, samt wartender Buchungen
   int _quantity = 1;
-  bool _isPackage = false; // Neues Produkt: Die Menge ist eine ganze Packung.
+  bool _quantityChosen = false; // von Hand, dann ändert sie kein Vorschlag mehr
+  int? _newPackageSize; // Neues Produkt: so viele Stück hat eine Packung
   DateTime? _date;
   bool _noDate = false;
   DateCapture? _capture;
@@ -269,7 +270,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _lookup = _Lookup.none;
       _product = null;
       _quantity = 1;
-      _isPackage = false;
+      _quantityChosen = false;
+      _newPackageSize = null;
       _date = null;
       _noDate = false;
       _capture = null;
@@ -449,8 +451,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (_name.text.trim().isEmpty) _name.text = name;
       if (_brand.text.trim().isEmpty) _brand.text = firstEntry(product?.manufacturer) ?? '';
     }
-    if (again) return; // Lagerort und Menge können inzwischen von Hand gewählt sein.
-    if (_mode == _Mode.stockIn && known && _quantity == 1) _quantity = product?.packageSize ?? 1;
+    if (_mode == _Mode.stockIn && known && !_quantityChosen) _quantity = product?.packageSize ?? 1;
+    if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
     final standard = product?.defaultStorageLocationId;
     if (_hasLocation(standard)) _locationId = standard;
   }
@@ -701,7 +703,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       brand: known ? _product?.manufacturer : _brand.text.trim(),
       category: known ? null : _product?.category,
       quantity: quantity ?? _quantity,
-      packageSize: !known && _isPackage && _quantity > 1 ? _quantity : null,
+      packageSize: known ? null : _newPackageSize,
       inventoryId: package?.id,
       packageText: package == null ? null : packageText(package, _places[package.storageLocationId]),
       expirationDate: until,
@@ -1223,34 +1225,36 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     ];
   }
 
-  /// Bekanntes Produkt: weitere ganze Packungen dazu. Neues: die Menge für das
-  /// nächste Mal merken.
+  void _chooseQuantity(int quantity) => setState(() {
+        _quantity = quantity;
+        _quantityChosen = true;
+      });
+
+  /// Weitere ganze Packungen dazu. Bei einem neuen Produkt lässt sich die Menge
+  /// als Packungsgröße merken, danach ändert sie sich nicht mehr mit.
   List<Widget> _packageFields() {
-    final size = _product?.packageSize ?? 1;
-    if (_lookup == _Lookup.known) {
-      return [
-        if (size > 1)
-          Row(
-            children: [
-              Expanded(child: Text('Eine Packung hat $size Stück')),
-              TextButton.icon(
-                onPressed: _busy || _quantity + size > 1000 ? null : () => setState(() => _quantity += size),
-                icon: const Icon(Icons.add),
-                label: const Text('Packung'),
-              ),
-            ],
-          ),
-      ];
-    }
+    final known = _lookup == _Lookup.known;
+    final size = (known ? _product?.packageSize : _newPackageSize) ?? 1;
     return [
-      if (_quantity > 1 && ServerVersion.hasPackageSize)
+      if (!known && ServerVersion.hasPackageSize && (_quantity > 1 || size > 1))
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
-          value: _isPackage,
-          onChanged: _busy ? null : (v) => setState(() => _isPackage = v!),
-          title: Text('Eine Packung hat $_quantity Stück'),
-          subtitle: Text('Beim nächsten Scannen steht die Menge gleich auf $_quantity.'),
+          value: size > 1,
+          onChanged: _busy ? null : (v) => setState(() => _newPackageSize = v! ? _quantity : null),
+          title: Text('Eine Packung hat ${size > 1 ? size : _quantity} Stück'),
+          subtitle: Text('Beim nächsten Scannen steht die Menge gleich auf ${size > 1 ? size : _quantity}.'),
+        ),
+      if (size > 1)
+        Row(
+          children: [
+            Expanded(child: known ? Text('Eine Packung hat $size Stück') : const SizedBox()),
+            TextButton.icon(
+              onPressed: _busy || _quantity + size > 1000 ? null : () => _chooseQuantity(_quantity + size),
+              icon: const Icon(Icons.add),
+              label: const Text('Packung'),
+            ),
+          ],
         ),
     ];
   }
@@ -1258,7 +1262,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Widget _quantityRow(int max) => Row(
         children: [
           const Expanded(child: Text('Menge')),
-          QuantityStepper(value: _quantity, max: max, onChanged: (v) => setState(() => _quantity = v)),
+          QuantityStepper(value: _quantity, max: max, onChanged: _chooseQuantity),
         ],
       );
 
