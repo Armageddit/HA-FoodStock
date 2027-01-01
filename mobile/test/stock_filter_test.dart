@@ -187,7 +187,7 @@ void main() {
           server: ApiConfig.baseUrl, createdAt: DateTime.now(), addId: const Uuid().v4(), productId: 1, barcode: '1',
           name: 'Milch', quantity: 2, expirationDate: day(until), locationId: place));
       await add(1, 1);
-      await add(70, 2);
+      await add(6, 2); // im Kühlschrank die erste, insgesamt nicht
       await show(t, size: const Size(1500, 2400));
       await only(t, 'Kühlschrank');
       await tap(t, find.text('Milch'));
