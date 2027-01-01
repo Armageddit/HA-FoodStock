@@ -121,7 +121,7 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
       final before = await _before;
       final old = _old ?? (_tried.isEmpty ? null : (await service.getTasks()).where((t) => _isTried(t, before)).firstOrNull);
       final tried = [..._tried];
-      if (_old != null && _chosen == null && due != _old.dueDate) {
+      if (_old != null && _chosen == null && (due != _old.dueDate || _tried.isNotEmpty)) {
         // Hat sie gerade jemand erledigt oder das zurückgenommen, zählt der neue Abstand ab dem richtigen Tag.
         final now = (await service.getTasks()).where((t) => t.id == _old.id).firstOrNull;
         if (now != null && now.lastDoneOn != _last) {

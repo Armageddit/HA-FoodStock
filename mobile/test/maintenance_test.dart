@@ -805,6 +805,18 @@ void main() {
       expect(backend.sent('PATCH', '/maintenance/1'), hasLength(1));
     });
 
+    testWidgets('dasselbe, nur die Antwort geht verloren und der Abstand geht zurück auf den alten', (t) async {
+      backend.addTask(filter, due: 0, every: (4, 'week'), doneOn: -28);
+      await edit(t);
+      await MaintenanceService().complete((await MaintenanceService().getTasks()).single);
+      await enter(t, count, '5');
+      backend.loseAnswerFor = '/maintenance/1';
+      await tap(t, find.text('Speichern'));
+      await enter(t, count, '4');
+      await tap(t, find.text('Speichern'));
+      expect((backend.tasks.single['interval_count'], backend.tasks.single['due_date']), (4, day(28)));
+    });
+
     testWidgets('nimmt es gerade jemand zurück, bleibt die Aufgabe fällig', (t) async {
       backend.addTask(filter, due: 0, every: (4, 'week'));
       await MaintenanceService().complete((await MaintenanceService().getTasks()).single);
