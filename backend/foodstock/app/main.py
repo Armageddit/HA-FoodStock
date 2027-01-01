@@ -167,7 +167,7 @@ class BookingOut(BaseModel):
     stock: int
 class InventoryOut(BaseModel):
     id: int; product_id: int; product_name: str; manufacturer: str | None; unit: str; quantity: int
-    expiration_date: date | None; storage_location_id: int | None; status: InventoryStatus
+    expiration_date: date | None; storage_location_id: int | None; status: InventoryStatus; added_at: datetime
 class ShoppingOut(BaseModel): product_id: int; name: str; manufacturer: str | None; unit: str; quantity: int; status: ShoppingStatus
 class ShoppingStatusOut(BaseModel): status: ShoppingStatus
 class TransactionOut(BaseModel):
@@ -781,7 +781,7 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
 def inventory_rows(db: Session, *conditions) -> list[dict]:
     """Inventory entries with their product data, earliest expiration date first."""
     rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at, Inventory.id)).all()
-    return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status} for i, name, manufacturer, unit in rows]
+    return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status, "added_at": i.added_at} for i, name, manufacturer, unit in rows]
 
 @app.get("/inventory", response_model=list[InventoryOut], tags=["inventory"])
 def inventory(_: CurrentUser, db: DB, status_filter: InventoryStatus = InventoryStatus.ACTIVE):

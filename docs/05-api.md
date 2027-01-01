@@ -571,6 +571,8 @@ The default status filter is active inventory.
 Each entry contains `product_name` and `manufacturer`. `manufacturer` holds the brand. It is stored
 separately from the name, and clients put it in front of the name when they display a product.
 
+`added_at` is the time when the package was stored (since 1.0.5). Undoing a withdrawal does not change it.
+
 ### Expiring inventory
 
 ```http

@@ -1691,6 +1691,10 @@ components:
           title: Storage Location Id
         status:
           $ref: '#/components/schemas/InventoryStatus'
+        added_at:
+          type: string
+          format: date-time
+          title: Added At
       type: object
       required:
       - id
@@ -1702,6 +1706,7 @@ components:
       - expiration_date
       - storage_location_id
       - status
+      - added_at
       title: InventoryOut
     InventoryStatus:
       type: string

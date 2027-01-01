@@ -5,7 +5,7 @@ Undoing withdrawals. Uses a temporary SQLite database.
 import os
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from itertools import count
 
 _tmp = tempfile.TemporaryDirectory()
@@ -132,6 +132,15 @@ class Undo(unittest.TestCase):
                 self.assertEqual((answer.status_code, answer.json()["detail"]), (422, "Vorgangsnummer darf keine UUID der Version 5 sein"))
         self.assertEqual(self.state(pid), before)
         self.assertEqual(self.undo(lines[0]), ("undone", 5))
+
+    def test_the_time_of_storing_stays(self):
+        pid = self.product((4, 30), (1, 40))[0]
+        def added(): return {i["id"]: i["added_at"] for i in self.http.get("/inventory").json() if i["product_id"] == pid}
+        before = added(); self.consume(pid, 5); self.assertEqual(added(), {}); self.undo(self.taken(pid)[0])
+        self.assertEqual((added(), len(before)), (before, 2))
+        for time in before.values():
+            time = datetime.fromisoformat(time); time = time if time.tzinfo else time.replace(tzinfo=timezone.utc)  # SQLite has no time zone.
+            self.assertLess(abs(datetime.now(timezone.utc) - time), timedelta(minutes=1))
 
     def test_the_shopping_list_follows(self):
         pid, _ = self.product((2, 30), minimum_stock=2)
