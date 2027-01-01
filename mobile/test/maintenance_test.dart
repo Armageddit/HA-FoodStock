@@ -806,8 +806,10 @@ void main() {
     });
 
     testWidgets('nimmt es gerade jemand zurück, bleibt die Aufgabe fällig', (t) async {
-      backend.addTask(filter, due: 0, every: (4, 'week'), doneOn: 0);
+      backend.addTask(filter, due: 0, every: (4, 'week'));
+      await MaintenanceService().complete((await MaintenanceService().getTasks()).single);
       await edit(t);
+      expect(dueIs(28), isTrue);
       await MaintenanceService().undo(1, 1);
       await enter(t, count, '5');
       await tap(t, find.text('Speichern'));
