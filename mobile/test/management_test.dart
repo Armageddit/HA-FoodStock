@@ -559,14 +559,14 @@ void main() {
         expect(button, findsNWidgets(2));
         await t.tap(button.first);
         await t.pumpAndSettle();
-        expect(find.textContaining('Hof Butter: 3 Stück kommen zurück'), findsOneWidget);
+        expect(find.textContaining('Hof Butter: Der Bestand steigt von 0 auf 3 Stück.'), findsOneWidget);
         await tap(t, find.text('Abbrechen'));
-        expect(backend.sent('POST', '/transactions/4/undo'), isEmpty);
+        expect(backend.sent('POST', '/transactions/3/undo'), isEmpty);
 
         await t.tap(button.first);
         await t.pumpAndSettle();
         await tap(t, find.text('Zurücklegen'));
-        expect(backend.sent('POST', '/transactions/4/undo'), hasLength(1));
+        expect(backend.sent('POST', '/transactions/3/undo'), hasLength(1));
         expect(find.text('Hof Butter zurückgelegt. Bestand: 3 Stück'), findsOneWidget);
         expect(button, findsOneWidget, reason: 'Nur die andere Auslagerung ist noch offen.');
         expect(find.textContaining('Rückgängig gemacht'), findsNWidgets(2));
@@ -576,7 +576,7 @@ void main() {
         await show(t, const HistoryPage());
         t.view.physicalSize = const Size(1080, 3600);
         await t.pumpAndSettle();
-        backend.loseAnswerFor = '/transactions/4/undo';
+        backend.loseAnswerFor = '/transactions/3/undo';
         await t.tap(button.first);
         await t.pumpAndSettle();
         await tap(t, find.text('Zurücklegen'));
@@ -591,6 +591,19 @@ void main() {
         await tap(t, find.text('Zurücklegen'));
         expect(find.text(refused), findsOneWidget);
         expect(t.widget<TextButton>(button).onPressed, isNotNull);
+      });
+
+      testWidgets('am Ende der Liste kann ein Teil der Auslagerung fehlen', (t) async {
+        backend.transactions.clear();
+        for (var i = 0; i < 502; i++) {
+          backend.log(1, 'consumed', -1, 'verbraucht', at: i < 3 ? '2026-01-01T10:00:00' : '2026-01-01T12:00:00');
+        }
+        await show(t, const HistoryPage());
+        await t.scrollUntilVisible(find.textContaining('Hier stehen nur'), 4000,
+            scrollable: find.byType(Scrollable).last, maxScrolls: 200);
+        await t.pumpAndSettle();
+        expect(find.textContaining('Hier stehen nur'), findsOneWidget);
+        expect(button, findsOneWidget, reason: 'nur unter den vollständig gezeigten Zeilen von 12 Uhr');
       });
 
       testWidgets('ein älterer Server kann es nicht', (t) async {

@@ -250,7 +250,6 @@ void main() {
     }
   }, skip: skip);
 
-  // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
   test('ab 1.0.5 lässt sich eine Auslagerung zurücknehmen', () async {
     final products = ProductService(), inventory = InventoryService(), history = TransactionService();
     await AuthService().login(user!, password!);
@@ -275,8 +274,9 @@ void main() {
     expect(await packages(), before);
     expect((await history.getTransactions()).where((t) => t.productId == product.id).map((t) => t.undone),
         [null, null, true, true, null, null]);
-  });
+  }, skip: skip);
 
+  // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
   test('Verwaltung passt zum echten Backend', () async {
     final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
     await auth.login(user!, password!);

@@ -8,6 +8,7 @@ import '../services/product_service.dart';
 import '../services/transaction_service.dart';
 import 'inventory_list.dart' show SearchField;
 import 'widgets/dialogs.dart';
+import 'widgets/server_address.dart' show SmallSpinner;
 import 'widgets/tab_loader.dart';
 
 /// Wer wann was gebucht hat, neueste Buchung zuerst.
@@ -19,7 +20,7 @@ class HistoryPage extends StatefulWidget {
 
 class _HistoryPageState extends State<HistoryPage> {
   String _search = '';
-  bool _busy = false;
+  Transaction? _undoing;
 
   /// Marke und Einheit stehen nicht im Verlauf, sondern nur beim Produkt.
   static Future<(List<Transaction>, Map<int, Product>)> _load() async {
@@ -41,20 +42,25 @@ class _HistoryPageState extends State<HistoryPage> {
         ),
       );
 
-  Future<void> _undo(Transaction t, String title, int quantity, String unit, Future<void> Function() reload) async {
+  /// [lines] sind alle Zeilen einer Auslagerung. Hat inzwischen jemand den Bestand
+  /// korrigiert, zeigt die Rückfrage, dass es danach zu viel wäre.
+  Future<void> _undo(List<Transaction> lines, String title, Product? product, Future<void> Function() reload) async {
+    final quantity = lines.fold(0, (sum, t) => sum - t.quantityDelta);
+    final unit = product?.unit ?? '', stock = product?.stock;
     final sure = await confirm(
       context,
       'Auslagerung rückgängig machen?',
-      '$title: $quantity $unit kommen zurück in den Bestand. MHD und Lagerort bleiben, wie sie waren.',
+      '$title: Der Bestand steigt ${stock == null ? 'um $quantity' : 'von $stock auf ${stock + quantity}'} $unit. '
+          'MHD und Lagerort bleiben, wie sie waren.',
       'Zurücklegen',
     );
     if (!sure || !mounted) return;
-    setState(() => _busy = true);
+    setState(() => _undoing = lines.last);
     String message;
     try {
-      message = '$title zurückgelegt. Bestand: ${await TransactionService().undo(t)} $unit';
+      message = '$title zurückgelegt. Bestand: ${await TransactionService().undo(lines.last)} $unit';
     } on FoodStockApiException catch (e) {
-      message = e.isOffline || e.statusCode >= 500
+      message = e.isOffline || e.statusCode >= 500 && e.statusCode != 503
           ? '${e.message} Ob es angekommen ist, ist offen. Ein zweiter Versuch bucht nicht doppelt.'
           : e.message;
     }
@@ -63,7 +69,7 @@ class _HistoryPageState extends State<HistoryPage> {
       ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text(message)));
     await reload();
-    if (mounted) setState(() => _busy = false);
+    if (mounted) setState(() => _undoing = null);
   }
 
   Widget _list(List<Transaction> all, Map<int, Product> products, Future<void> Function() reload) {
@@ -86,11 +92,11 @@ class _HistoryPageState extends State<HistoryPage> {
         }
         final t = shown[i];
         final day = _day(t.createdAt);
-        final unit = products[t.productId]?.unit ?? '';
-        var entry = _entry(t, title(t), unit);
-        // Nur an der ersten Zeile eines Vorgangs, denn er geht nur als Ganzes zurück.
-        if (t.undone == false && (i == 0 || !shown[i - 1].sameBooking(t))) {
-          final quantity = all.where(t.sameBooking).fold(0, (sum, line) => sum - line.quantityDelta);
+        var entry = _entry(t, title(t), products[t.productId]?.unit ?? '');
+        // Nur unter der letzten Zeile eines Vorgangs, denn er geht nur als Ganzes
+        // zurück. Am Ende des Verlaufs können Zeilen davon fehlen.
+        final last = i + 1 == shown.length || !shown[i + 1].sameBooking(t);
+        if (t.undone == false && last && !(cut && all.last.sameBooking(t))) {
           entry = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -98,8 +104,10 @@ class _HistoryPageState extends State<HistoryPage> {
               Padding(
                 padding: const EdgeInsets.only(left: 44),
                 child: TextButton.icon(
-                  onPressed: _busy ? null : () => _undo(t, title(t), quantity, unit, reload),
-                  icon: const Icon(Icons.undo),
+                  onPressed: _undoing != null
+                      ? null
+                      : () => _undo(all.where(t.sameBooking).toList(), title(t), products[t.productId], reload),
+                  icon: _undoing?.id == t.id ? const SmallSpinner() : const Icon(Icons.undo),
                   label: const Text('Rückgängig'),
                 ),
               ),

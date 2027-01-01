@@ -62,7 +62,10 @@ const _months = {
 final _monthStart = RegExp(_months.keys.map((name) => name.substring(0, 3)).toSet().join('|'));
 
 /// Voller Name oder Abkürzung ab drei Buchstaben. „Mais“ ist kein Mai.
-final _monthWord = RegExp('(?<![A-ZÄÖÜ])(?:${_months.keys.expand((name) => {name, name.substring(0, 3)}).join('|')})(?![A-ZÄÖÜ])');
+final _monthWord = RegExp('(?<![A-ZÄÖÜ])(?:${[
+  for (final name in _months.keys)
+    for (var n = 3; n <= name.length; n++) name.substring(0, n),
+].join('|')})(?![A-ZÄÖÜ])');
 int? _month(String word) => _months.entries.where((e) => e.key.startsWith(word)).firstOrNull?.value;
 
 // Schlüsselwörter und wofür sie stehen. Aus „haltbar“ in schmaler Schrift macht
@@ -240,6 +243,8 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
 // ein Trennzeichen und liest eine durchgestrichene Null als 8 oder 9.
 final _looseDate = RegExp(r'(?<![A-ZÄÖÜ\d.,:/\-])(?:(\d{2})([./\-]?))?(\d{2})([./\-]?)(2[089]\d{2})(?!\d|[.,:/\-]\d)');
 
+final _codeJustBefore = RegExp('(?:^|[\\s#])$_noDigit[A-Z\\d]\\s+\$');
+
 /// Der Text mit ergänzten Trennzeichen und Nullen oder null, wenn nichts zu
 /// ergänzen ist. Was sich auf zwei Arten lesen lässt, bleibt stehen.
 String? _repair(String text) {
@@ -258,7 +263,8 @@ String? _repair(String text) {
         // „81“ kann auch der 31. sein und „88“ der 30.
         if (d != null && RegExp('[89][2-7]').hasMatch(d)) d = '0${d[1]}';
         final y = '20${year!.substring(2)}';
-        if (bare && y != year) return m[0]!;
+        // Außer hinter „P2“ und ähnlichen Kürzeln, dort steht oft Monat und Jahr.
+        if (bare && y != year && !_codeJustBefore.hasMatch(m.input.substring(0, m.start))) return m[0]!;
         // Dann könnte die 18 auch eine 10 sein.
         if ((d != day || mon != month || y != year) && d != null && RegExp('[12][89]').hasMatch(d)) return m[0]!;
         final sign = [sep1 ?? '', sep2!, '.'].firstWhere((s) => s.isNotEmpty);
