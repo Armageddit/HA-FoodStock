@@ -147,6 +147,7 @@ class _MainNavigationState extends State<MainNavigation> {
         onShow: () => _setVisible(true), onHide: () => _setVisible(false), onResume: _sync);
     _outbox.addListener(_updateRetry);
     _api.successes.addListener(_loadUser);
+    unawaited(_outbox.cleanUp());
     _sync();
   }
 

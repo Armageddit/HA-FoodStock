@@ -160,6 +160,11 @@ class FoodStockApiClient {
         return await attempt().timeout(limit);
       }
     } on TimeoutException {
+      // Nur Bilder werden mit eigenem Zeitlimit gesendet. Der Server sucht dann womöglich noch
+      // bei Open Food Facts, und die nächste Buchung soll deshalb nicht warten.
+      if (timeout != null && method == 'POST') {
+        throw FoodStockApiException(0, 'Der Server ist nach ${limit.inSeconds} s noch nicht fertig.');
+      }
       throw noAnswer('Der Server antwortet nicht (${limit.inSeconds} s gewartet).');
     } on SocketException {
       throw noAnswer('Server nicht erreichbar. WLAN oder VPN prüfen.');

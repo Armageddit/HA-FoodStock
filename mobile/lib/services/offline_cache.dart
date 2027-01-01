@@ -76,9 +76,11 @@ abstract final class OfflineCache {
     final known = await _read(products, server);
     if (known == null) return;
     final now = product.toJson();
-    if (known.$1.any((p) => p['id'] == product.id && ['active', 'stock', 'surplus', 'package_size'].every((k) => p[k] == now[k]))) {
-      return;
-    }
+    bool same(Map<String, dynamic> p) =>
+        p['id'] == product.id &&
+        ['active', 'stock', 'surplus', 'package_size'].every((k) => p[k] == now[k]) &&
+        ProductSuggestion.fromJson(p).imageVersion == product.imageVersion;
+    if (known.$1.any((p) => same(p as Map<String, dynamic>))) return;
     final others = known.$1.where((p) => p['id'] != product.id);
     await _write(products, server, known.$2, [...others, now]);
   }

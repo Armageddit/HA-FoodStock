@@ -25,7 +25,7 @@ enum BookingResult { sent, queued }
 /// `client_operation_id` behält, bucht der Server sie auch dann nur einmal,
 /// wenn die Antwort verloren geht oder die App mittendrin beendet wird.
 class Outbox extends ChangeNotifier {
-  static const _key = 'outbox';
+  static const _key = 'outbox', _damaged = '${_key}_beschaedigt';
 
   static Outbox _instance = Outbox._();
   factory Outbox() => _instance;
@@ -161,6 +161,16 @@ class Outbox extends ChangeNotifier {
     changed.value++;
   }
 
+  /// Beim Start der App: löscht Fotos, die zu keiner Buchung und keinem Bild mehr gehören.
+  Future<void> cleanUp() async {
+    try {
+      await load();
+    } catch (_) {
+      return;
+    }
+    await _images.removeLostPhotos(() => {for (final b in _all) b.photo}, damaged: _damaged);
+  }
+
   // ─── Senden ──────────────────────────────────────────────────────────
 
   /// Sendet alles Wartende der Reihe nach. Läuft nie zweimal gleichzeitig.
@@ -290,11 +300,16 @@ class Outbox extends ChangeNotifier {
           'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Optionen → Produkte“ im Menü '
           '„Entfernte Produkte“ zurückholen, danach geht das Einlagern.');
     }
+    // Gebucht wurde ohne zu wissen, dass es das Produkt schon gibt. Hat es eine Packungsgröße,
+    // gilt sie. Die gewählte sollte sie nicht ersetzen, und die Menge ist in Stück richtig.
+    final size = product!.packageSize ?? 1, keepSize = size != 1 && size != b.packageSize;
     for (final other in _all) {
-      if (other.server == b.server && other.barcode == b.barcode) other.productId ??= id;
+      if (other.server != b.server || other.barcode != b.barcode || other.productId != null) continue;
+      other.productId = id;
+      if (keepSize) other.packageSize = null;
     }
     await _save();
-    await OfflineCache.remember(product!, server: b.server);
+    await OfflineCache.remember(product, server: b.server);
     return id;
   }
 
@@ -319,7 +334,7 @@ class Outbox extends ChangeNotifier {
       } catch (e) {
         // Beiseitelegen statt überschreiben, damit neue Buchungen möglich bleiben.
         debugPrint('Warteschlange beschädigt: $e');
-        await prefs.setString('${_key}_beschaedigt', text);
+        await prefs.setString(_damaged, text);
       }
       notifyListeners();
     } catch (_) {

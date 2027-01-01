@@ -102,6 +102,42 @@ void main() {
     expect(await stored(), isEmpty);
   });
 
+  group('ohne Verbindung eine Packungsgröße gewählt, und der Server kennt das Produkt schon', () {
+    PendingBooking eggs(int quantity, int? size) => PendingBooking(
+        server: home, createdAt: DateTime.now(), addId: id(), barcode: tea, name: 'Eier', //
+        quantity: quantity, packageSize: size);
+
+    test('dann gilt die vorhandene, auch wenn das Senden zwischendurch abbricht', () async {
+      backend.version = '1.0.6';
+      await bookOffline([eggs(10, 10), eggs(20, null), eggs(12, 12)]);
+      backend
+        ..addProduct(tea, 'Eier', packageSize: 6)
+        ..failFor = '/inventory';
+      await Outbox().flush();
+      await restart();
+      await Outbox().flush();
+      expect([for (final i in backend.inventory) i['quantity']], [10, 20, 12]);
+      expect(backend.products.last['package_size'], 6);
+    });
+
+    test('steht dort noch keine, gilt die gewählte', () async {
+      backend.version = '1.0.6';
+      await bookOffline([eggs(10, 10)]);
+      backend.addProduct(tea, 'Eier');
+      await Outbox().flush();
+      expect((stock(3), backend.products.last['package_size']), (10, 10));
+    });
+
+    test('war es die eigene Anlage mit verlorener Antwort, gilt auch die spätere Änderung', () async {
+      backend.version = '1.0.6';
+      await bookOffline([eggs(10, 10), eggs(12, 12)]);
+      backend.loseAnswerFor = '/products';
+      await Outbox().flush();
+      await Outbox().flush();
+      expect((stock(3), backend.products.last['package_size']), (22, 12));
+    });
+  });
+
   test('schon vor dem Senden liegt die Buchung auf dem Handy', () async {
     backend.hold = Completer();
     final b = add(milk, product: 1);

@@ -740,6 +740,24 @@ void main() {
       await close(t);
     });
 
+    testWidgets('zwei schnelle Tipps führen nicht aus den Grenzen', (t) async {
+      backend.addProduct(eggs, 'Nägel', location: 2, packageSize: 400);
+      await open(t);
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      for (final (label, quantity) in [('+ Packung', 800), ('− Packung', 400)]) {
+        final button = find.text(label);
+        await t.ensureVisible(button);
+        await t.pump();
+        for (var i = 0; i < 3; i++) {
+          await t.tap(button); // ohne dass dazwischen neu gezeichnet wird
+        }
+        await t.pump();
+        expect(find.text('$quantity Stück einlagern'), findsOneWidget, reason: label);
+      }
+      await close(t);
+    });
+
     testWidgets('lässt sich bei einem neuen Produkt gleich merken, auch ohne Verbindung', (t) async {
       backend.suggestions[eggs] = 'Eier';
       await open(t);
@@ -937,6 +955,28 @@ void main() {
       setUp(() => backend
         ..version = '1.0.6'
         ..addProduct(eggs, 'Eier', location: 2));
+
+      testWidgets('weicht die ohne Verbindung gewählte Zahl ab, steht die bisherige dabei', (t) async {
+        backend.products.single['package_size'] = 6;
+        await ServerVersion.refresh();
+        await open(t);
+        backend.offline = true;
+        await scan(t);
+        await run(t, 20);
+        backend.offline = false;
+        await tap(t, 'Ohne MHD');
+        await choose(t, 10);
+        final note = find.text('Bisher gemerkt: 6 Stück pro Packung.');
+        expect(note, findsNothing);
+        await tap(t, 'Produkt erneut suchen');
+        await run(t, 10);
+        expect(find.text('Stück pro Packung: 10'), findsOneWidget);
+        expect(find.text('10 Stück einlagern'), findsOneWidget);
+        expect(note, findsOneWidget);
+        await choose(t, 6);
+        expect(note, findsNothing);
+        await close(t);
+      });
 
       testWidgets('wer noch einmal dieselbe Zahl wählt, ändert am Produkt nichts', (t) async {
         backend.products.single['package_size'] = 10;
