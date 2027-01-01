@@ -23,7 +23,7 @@ class MaintenanceService {
   /// Angefangenes Erledigen, dessen Antwort fehlt: der Stand der Aufgabe vorher und
   /// die Vorgangsnummer. Solange sich die Aufgabe nicht ändert, gilt beides weiter.
   /// So trägt der Server auch nach einer verlorenen Antwort nur einmal ein.
-  static final _unconfirmed = <(String server, int task, DateTime? day), (_TaskState, String)>{};
+  static final _unconfirmed = <_Attempt, (_TaskState, String)>{};
 
   final FoodStockApiClient _api = FoodStockApiClient();
 
@@ -39,14 +39,21 @@ class MaintenanceService {
   /// Trägt [task] als erledigt ein, ohne [day] für heute nach der Uhr des Servers.
   Future<MaintenanceResult> complete(MaintenanceTask task, {DateTime? day}) async {
     final key = (ApiConfig.baseUrl, task.id, day), state = _state(task);
+    // Steht ein Versuch für einen anderen Tag noch offen, zählten sonst am Ende beide.
+    bool other(Object? k) => k != key && k is _Attempt && k.$1 == key.$1 && k.$2 == key.$2;
+    if (_unconfirmed.keys.any(other)) {
+      final now = (await getTasks()).where((t) => t.id == task.id).firstOrNull;
+      if (now == null || _state(now) != state) throw const FoodStockApiException(409, 'Die Aufgabe hat sich inzwischen geändert. Bitte noch einmal ansehen.');
+      _unconfirmed.removeWhere((k, _) => other(k));
+    }
     final known = _unconfirmed[key];
     final operation = known != null && known.$1 == state ? known.$2 : const Uuid().v4();
     _unconfirmed[key] = (state, operation);
     try {
-      final result = _result(await _api.postJson('/maintenance/${task.id}/done', {
-        'done_on': ?(day == null ? null : isoDate(day)),
-        'client_operation_id': operation,
-      }));
+      final result = await _result(() => _api.postJson('/maintenance/${task.id}/done', {
+            'done_on': ?(day == null ? null : isoDate(day)),
+            'client_operation_id': operation,
+          }));
       _unconfirmed.remove(key);
       return result;
     } on FoodStockApiException catch (e) {
@@ -57,8 +64,8 @@ class MaintenanceService {
   }
 
   /// Nimmt den letzten Eintrag zurück. Ein zweiter Versuch ändert nichts mehr.
-  Future<MaintenanceResult> undo(int taskId, int entryId) async =>
-      _result(await _api.postJson('/maintenance/$taskId/history/$entryId/undo', const {}));
+  Future<MaintenanceResult> undo(int taskId, int entryId) =>
+      _result(() => _api.postJson('/maintenance/$taskId/history/$entryId/undo', const {}));
 
   /// Wer die Aufgabe wann erledigt hat, neueste zuerst.
   Future<List<MaintenanceEntry>> getHistory(int taskId) async {
@@ -77,19 +84,29 @@ class MaintenanceService {
 
   /// Schickt nur, was sich gegenüber [old] ändert. Sonst würde zum Beispiel ein neuer
   /// Name den Termin zurückdrehen, wenn jemand die Aufgabe gerade erledigt hat.
+  /// [tried] sind frühere Versuche ohne Antwort: Vielleicht gilt schon einer davon.
   Future<MaintenanceTask> update(MaintenanceTask old,
-      {required String name, String? note, MaintenanceInterval? interval, DateTime? dueDate}) async {
-    final changes = {
-      if (name != old.name) 'name': name,
-      if (note != old.note) 'note': note,
-      if (interval != old.interval) ..._intervalFields(interval),
-      if (dueDate != null && dueDate != old.dueDate) 'due_date': isoDate(dueDate),
+      {required String name,
+      String? note,
+      MaintenanceInterval? interval,
+      DateTime? dueDate,
+      Iterable<MaintenanceTask> tried = const []}) async {
+    bool changes(bool Function(MaintenanceTask) differs) => differs(old) || tried.any(differs);
+    final fields = {
+      if (changes((t) => t.name != name)) 'name': name,
+      if (changes((t) => t.note != note)) 'note': note,
+      if (changes((t) => t.interval != interval)) ..._intervalFields(interval),
+      if (dueDate != null && changes((t) => t.dueDate != dueDate)) 'due_date': isoDate(dueDate),
     };
-    return changes.isEmpty ? old : await _save(() => _api.patchJson('/maintenance/${old.id}', changes));
+    return fields.isEmpty ? old : await _save(() => _api.patchJson('/maintenance/${old.id}', fields));
   }
 
   /// Das Backend löscht nicht, sondern blendet die Aufgabe aus.
-  Future<void> remove(int id) => AuthService().asAdmin(() => _api.deleteJson('/maintenance/$id'));
+  Future<void> remove(int id) async {
+    final server = ApiConfig.baseUrl;
+    await AuthService().asAdmin(() => _api.deleteJson('/maintenance/$id'));
+    await OfflineCache.rememberTask({'id': id, 'active': false}, server);
+  }
 
   Future<void> restore(int id) => _save(() => _api.patchJson('/maintenance/$id', {'active': true}));
 
@@ -97,14 +114,18 @@ class MaintenanceService {
       {'interval_count': interval?.count, 'interval_unit': interval?.unit.name};
 
   Future<MaintenanceTask> _save(Future<dynamic> Function() request) async {
-    final data = await AuthService().asAdmin(request);
+    final server = ApiConfig.baseUrl, data = await AuthService().asAdmin(request);
     if (data is! Map<String, dynamic> || data['id'] is! int) throw _unexpected;
-    return MaintenanceTask.fromJson(data);
+    final task = MaintenanceTask.fromJson(data);
+    await OfflineCache.rememberTask(data, server);
+    return task;
   }
 
   /// Erledigt ist erst, was FoodStock bestätigt, siehe `InventoryService`.
-  static MaintenanceResult _result(dynamic answer) {
-    if (answer case {'completion_id': final int id, 'task': final Map<String, dynamic> task}) {
+  static Future<MaintenanceResult> _result(Future<dynamic> Function() request) async {
+    final server = ApiConfig.baseUrl;
+    if (await request() case {'completion_id': final int id, 'task': final Map<String, dynamic> task}) {
+      await OfflineCache.rememberTask(task, server);
       return (entryId: id, task: MaintenanceTask.fromJson(task));
     }
     throw _unexpected;
@@ -115,4 +136,6 @@ class MaintenanceService {
   static _TaskState _state(MaintenanceTask t) => (t.dueDate, t.lastDoneOn);
 }
 
+/// Was erledigt werden sollte, ohne Tag für heute.
+typedef _Attempt = (String server, int task, DateTime? day);
 typedef _TaskState = (DateTime? dueDate, DateTime? lastDoneOn);

@@ -51,6 +51,9 @@ class MaintenanceTask {
   final DateTime? lastDoneOn;
   final String? lastDoneBy;
 
+  /// Falsch, wenn sie inzwischen entfernt ist.
+  final bool active;
+
   const MaintenanceTask({
     required this.id,
     required this.name,
@@ -59,6 +62,7 @@ class MaintenanceTask {
     this.dueDate,
     this.lastDoneOn,
     this.lastDoneBy,
+    this.active = true,
   });
 
   factory MaintenanceTask.fromJson(Map<String, dynamic> json) {
@@ -71,6 +75,7 @@ class MaintenanceTask {
       dueDate: DateTime.tryParse(json['due_date'] as String? ?? ''),
       lastDoneOn: DateTime.tryParse(json['last_done_on'] as String? ?? ''),
       lastDoneBy: json['last_done_by'] as String?,
+      active: json['active'] as bool? ?? true,
     );
   }
 }

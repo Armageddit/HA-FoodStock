@@ -21,6 +21,20 @@ Future<bool> confirm(BuildContext context, String title, String text, String act
     ) ??
     false;
 
+/// „Zurück“ bei Eingaben, die noch nicht gespeichert sind.
+Future<bool> confirmLeaving(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Änderungen verwerfen?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Weiter bearbeiten')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Verwerfen')),
+        ],
+      ),
+    ) ??
+    false;
+
 /// Steht vor allem, was ein Passwort an [url] schickt. Warnt, wenn es lesbar
 /// durchs Internet ginge. Verboten wird es nicht, [action] beschriftet den Knopf dafür.
 Future<bool> acceptsConnection(BuildContext context, String url, String action,

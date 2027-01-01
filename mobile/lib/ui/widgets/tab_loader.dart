@@ -16,11 +16,20 @@ class TabLoader<T> extends StatefulWidget {
   /// Der gemerkte Stand und seine Uhrzeit, wenn der Server nicht erreichbar ist.
   final Future<(T, DateTime)?> Function()? offline;
 
+  /// Steht unter der Fehlermeldung, wenn gar nichts zu laden war.
+  final Widget? instead;
+
   /// Lädt neu, sobald sich hier etwas meldet.
   final Listenable? reloadOn;
 
   const TabLoader(
-      {super.key, required this.active, required this.load, required this.builder, this.offline, this.reloadOn});
+      {super.key,
+      required this.active,
+      required this.load,
+      required this.builder,
+      this.offline,
+      this.instead,
+      this.reloadOn});
 
   @override
   State<TabLoader<T>> createState() => _TabLoaderState<T>();
@@ -115,6 +124,7 @@ class _TabLoaderState<T> extends State<TabLoader<T>> {
                 icon: const Icon(Icons.refresh),
                 label: const Text('Erneut versuchen'),
               ),
+              ?widget.instead,
             ],
           ),
         ),

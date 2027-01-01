@@ -11,6 +11,7 @@ import '../services/maintenance_service.dart';
 import '../services/maintenance_setting.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
+import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'expiring_list.dart';
 import 'locations_page.dart';
@@ -85,11 +86,27 @@ class _HomePageState extends State<HomePage> {
                 active: widget.active,
                 load: _load,
                 reloadOn: _reloadOn,
+                instead: _maintenanceOffline(),
                 builder: (context, data, _) => _fields(data),
               ),
             ),
           ],
         ),
+      );
+
+  /// Die gemerkten Aufgaben sind sonst nach einem Start ohne Verbindung nicht zu erreichen.
+  Widget _maintenanceOffline() => ValueListenableBuilder(
+        valueListenable: MaintenanceSetting.enabled,
+        builder: (_, shown, _) => shown && ServerVersion.hasMaintenance
+            ? Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton.icon(
+                  onPressed: () => _open(const MaintenancePage()),
+                  icon: const Icon(Icons.build_outlined),
+                  label: const Text('Wartung'),
+                ),
+              )
+            : const SizedBox.shrink(),
       );
 
   Widget _fields(_Overview data) {

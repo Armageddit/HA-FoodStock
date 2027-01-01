@@ -296,20 +296,6 @@ class _ProductPageState extends State<ProductPage> {
     setState(() => _info = 'Übernommen. Zum Sichern noch „Speichern“ antippen.');
   }
 
-  Future<void> _confirmLeaving() async {
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Änderungen verwerfen?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Weiter bearbeiten')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Verwerfen')),
-        ],
-      ),
-    );
-    if (leave == true && mounted) Navigator.pop(context);
-  }
-
   @override
   Widget build(BuildContext context) {
     const gap = SizedBox(height: 16);
@@ -318,8 +304,8 @@ class _ProductPageState extends State<ProductPage> {
     final canFix = AuthService.isAdmin && ServerVersion.isRecent;
     return PopScope(
       canPop: !_changed && !_saving,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_saving) _confirmLeaving();
+      onPopInvokedWithResult: (didPop, _) async {
+        if (!didPop && !_saving && await confirmLeaving(context) && context.mounted) Navigator.pop(context);
       },
       child: Scaffold(
         appBar: AppBar(

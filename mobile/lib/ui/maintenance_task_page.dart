@@ -91,7 +91,8 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
       await MaintenanceService().remove(t.id);
       showNote(messenger, '„${t.name}“ entfernt.',
           undo: () => server == ApiConfig.baseUrl ? _restore(messenger, t) : null);
-      if (mounted) navigator.pop();
+      // Ist „Zurück“ schon getippt, schlösse es die Seite dahinter.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) navigator.pop();
     } on FoodStockApiException catch (e) {
       showNote(messenger, e.message);
     }
@@ -104,7 +105,9 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
       await MaintenanceService().restore(t.id);
       showNote(messenger, '„${t.name}“ ist wieder da.');
     } on FoodStockApiException catch (e) {
-      showNote(messenger, e.message);
+      final server = ApiConfig.baseUrl;
+      showNote(messenger, '„${t.name}“ ist noch entfernt. ${e.message}',
+          undo: () => server == ApiConfig.baseUrl ? _restore(messenger, t) : null);
     }
     MaintenanceService.changed.value++;
   }

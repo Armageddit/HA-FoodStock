@@ -5,6 +5,7 @@ import '../models/maintenance_task.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/maintenance_service.dart';
 import 'widgets/completes_tasks.dart' show showNote;
+import 'widgets/dialogs.dart' show confirmLeaving;
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 import 'widgets/tab_loader.dart' show formatDate;
 
@@ -31,16 +32,20 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
   DateTime? _chosen;
   bool _saving = false, _checked = false;
 
-  /// Der letzte Versuch ist vielleicht angekommen.
-  bool _unclear = false;
+  /// Versuche ohne Antwort. Vielleicht ist einer davon angekommen.
+  final _tried = <MaintenanceTask>[];
   String? _error;
+  late final Object _start;
 
   @override
   void initState() {
     super.initState();
     // Weicht der Termin vom ausgerechneten ab, hat ihn schon jemand von Hand gewählt.
     if (_last == null || _proposal != _old?.dueDate) _chosen = _old?.dueDate;
+    _start = _entered;
   }
+
+  Object get _entered => (_name.text, _note.text, _count.text, _unit, _repeats, _last, _chosen);
 
   @override
   void dispose() {
@@ -101,39 +106,62 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
     });
     final messenger = ScaffoldMessenger.of(context);
     final name = _name.text.trim(), text = _note.text.trim(), note = text.isEmpty ? null : text;
-    final old = _old, interval = _interval, due = _due, service = MaintenanceService();
+    final interval = _interval, due = _due, service = MaintenanceService();
+    Future<MaintenanceTask> update(MaintenanceTask old, DateTime? due) =>
+        service.update(old, name: name, note: note, interval: interval, dueDate: due, tried: _tried);
+    var sending = false;
     try {
-      if (old != null) {
-        await service.update(old, name: name, note: note, interval: interval, dueDate: due);
-      } else if (!_unclear || !await _exists(name, note, interval, due)) {
-        await service.create(name: name, note: note, interval: interval, dueDate: due!);
+      // Anders als beim Erledigen gibt es beim Anlegen keine Vorgangsnummer. Nach einer
+      // verlorenen Antwort zeigt erst die Liste, ob die Aufgabe schon da ist.
+      final old = _old ?? (_tried.isEmpty ? null : (await service.getTasks()).where(_isTried).firstOrNull);
+      sending = true;
+      var saved = old == null
+          ? await service.create(name: name, note: note, interval: interval, dueDate: due!)
+          : await update(old, due);
+      // Hat sie gerade jemand erledigt, zählt der neue Abstand ab diesem Tag.
+      final last = saved.lastDoneOn;
+      if (_old != null && _chosen == null && due != _old.dueDate && last != null && last != _last) {
+        saved = await update(saved, interval?.after(last));
       }
       MaintenanceService.changed.value++;
       if (!mounted) return;
-      showNote(messenger, old == null ? '„$name“ angelegt.' : '„$name“ gespeichert.');
+      showNote(
+          messenger,
+          !saved.active
+              ? '„$name“ wurde inzwischen entfernt.'
+              : _old == null
+                  ? '„$name“ angelegt.'
+                  : '„$name“ gespeichert.');
       Navigator.pop(context);
-    } on FoodStockApiException catch (e) {
+    } catch (e) {
+      final problem = e is FoodStockApiException ? e : null;
+      final open = sending && (problem == null || problem.isOffline || problem.statusCode >= 500 && problem.statusCode != 503);
+      if (open) {
+        _tried.add(MaintenanceTask(id: _old?.id ?? 0, name: name, note: note, interval: interval, dueDate: due));
+        // Nach „Zurück“ soll die Liste zeigen, was wirklich gilt.
+        MaintenanceService.changed.value++;
+      }
       if (!mounted) return;
-      final open = e.isOffline || e.statusCode >= 500 && e.statusCode != 503;
+      final message = problem?.message ?? 'Unerwartete Antwort. Ist das die FoodStock-Adresse?';
       setState(() {
         _saving = false;
-        _unclear = _unclear || open;
-        _error = open ? '${e.message}\nOb es angekommen ist, ist offen. Du kannst noch einmal speichern.' : e.message;
+        _error = open ? '$message\nOb es angekommen ist, ist offen. Du kannst noch einmal speichern.' : message;
       });
     }
   }
 
-  /// Anders als beim Erledigen gibt es beim Anlegen keine Vorgangsnummer. Nach einer
-  /// verlorenen Antwort zeigt erst die Liste, ob die Aufgabe schon da ist.
-  Future<bool> _exists(String name, String? note, MaintenanceInterval? interval, DateTime? due) async =>
-      (await MaintenanceService().getTasks()).any((t) =>
-          t.name == name && t.note == note && t.interval == interval && t.dueDate == due && t.lastDoneOn == null);
+  bool _isTried(MaintenanceTask t) =>
+      t.lastDoneOn == null &&
+      _tried.any((a) => t.name == a.name && t.note == a.note && t.interval == a.interval && t.dueDate == a.dueDate);
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(_old == null ? 'Neue Aufgabe' : 'Aufgabe bearbeiten')),
         body: PopScope(
-          canPop: !_saving,
+          canPop: !_saving && _entered == _start,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (!didPop && !_saving && await confirmLeaving(context) && context.mounted) Navigator.pop(context);
+          },
           child: AbsorbPointer(
             absorbing: _saving,
             child: SingleChildScrollView(
@@ -160,6 +188,7 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
                     maxLines: 5,
                     inputFormatters: [LengthLimitingTextInputFormatter(1000)],
                     textCapitalization: TextCapitalization.sentences,
+                    onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
                       labelText: 'Hinweis (freiwillig)',
                       border: OutlineInputBorder(),

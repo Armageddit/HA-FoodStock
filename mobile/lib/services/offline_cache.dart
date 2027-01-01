@@ -26,7 +26,10 @@ abstract final class OfflineCache {
   /// Lädt eine Liste vom Server und merkt sie sich.
   static Future<List<dynamic>> fetch(String path) async {
     final server = ApiConfig.baseUrl;
-    final list = await FoodStockApiClient().getJson(path) as List<dynamic>;
+    final list = await FoodStockApiClient().getJson(path);
+    if (list is! List<dynamic> || list.any((e) => e is! Map<String, dynamic>)) {
+      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+    }
     if (server == ApiConfig.baseUrl) await _write(path, server, DateTime.now(), list);
     return list;
   }
@@ -81,6 +84,19 @@ abstract final class OfflineCache {
     }
     final others = known.$1.where((p) => p['id'] != product.id);
     await _write(products, server, known.$2, [...others, now]);
+  }
+
+  /// Eine Wartungsaufgabe, wie der Server sie gerade genannt hat. Scheitert danach das
+  /// Neuladen, steht sonst noch der alte Termin da. Entfernte fallen weg.
+  static Future<void> rememberTask(Map<String, dynamic> task, String server) async {
+    final known = await _read(maintenance, server);
+    if (known == null) return;
+    // Sortiert wie beim Server, nach Termin und mit den erledigten am Ende.
+    String order(dynamic t) => '${t['due_date'] ?? '~'} ${t['name']}';
+    await _write(maintenance, server, known.$2, [
+      for (final t in known.$1) if (t['id'] != task['id']) t,
+      if (task['active'] != false) task,
+    ]..sort((a, b) => order(a).compareTo(order(b))));
   }
 
   /// Merkt sich den Bestand nach einer bestätigten Buchung von [b]. [total] ist

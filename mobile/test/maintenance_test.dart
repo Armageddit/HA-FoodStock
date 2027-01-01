@@ -235,6 +235,25 @@ void main() {
       expect(t.widget<SwitchListTile>(toggle).value, isTrue, reason: 'nach dem Update wieder da');
     });
 
+    testWidgets('ohne Verbindung gestartet, sind die gemerkten Aufgaben erreichbar', (t) async {
+      backend.addTask(filter, due: 2, every: (4, 'week'));
+      await MaintenanceSetting.save(true);
+      await start(t);
+      await t.pumpWidget(const SizedBox());
+      backend.offline = true;
+      await start(t);
+      await press(t, find.text('Ohne Verbindung weiter'));
+      expect(field, findsNothing);
+      await press(t, find.widgetWithText(TextButton, 'Wartung'));
+      expect(find.text(filter), findsOneWidget);
+      await t.tap(find.byType(BackButton));
+      await settle(t);
+      await MaintenanceSetting.save(false);
+      await settle(t);
+      expect(find.text('Wartung'), findsNothing);
+      await t.pump(const Duration(seconds: 10));
+    });
+
     testWidgets('von „Start“ aus erledigen, und die Zahl stimmt danach', (t) async {
       backend.addTask(filter, due: -1, every: (4, 'week'));
       await MaintenanceSetting.save(true);
@@ -363,6 +382,27 @@ void main() {
       expect(doneButton('Feuerlöscher prüfen'), findsNothing);
     });
 
+    testWidgets('scheitert nach dem Erledigen das Neuladen, steht trotzdem der neue Termin da', (t) async {
+      backend
+        ..addTask(filter, due: 0, every: (4, 'week'))
+        ..addTask('Rauchmelder', due: 5);
+      await show(t, const MaintenancePage());
+      final hold = backend.hold = Completer<void>();
+      await t.tap(doneButton(filter));
+      await t.pump();
+      final slow = backend.slowReads['/maintenance'] = Completer<void>();
+      hold.complete();
+      await t.pumpAndSettle();
+      backend.offline = true;
+      slow.complete();
+      await t.pumpAndSettle();
+      expect(find.textContaining('Keine Verbindung. Stand von heute'), findsOneWidget);
+      expect(find.textContaining(shown(28)), findsWidgets);
+      expect(enabled(t, doneButton(filter, 'Heute erledigt')), isFalse);
+      // Auch die Reihenfolge stimmt, sonst stünde „Später“ vor „Demnächst“.
+      expect(t.getTopLeft(find.text('Demnächst')).dy, lessThan(t.getTopLeft(find.text('Später')).dy));
+    });
+
     testWidgets('ohne Verbindung steht der letzte Stand da', (t) async {
       backend.addTask(filter, due: 0, every: (4, 'week'));
       await show(t, const MaintenancePage());
@@ -451,6 +491,67 @@ void main() {
       await tap(t, find.text('Rückgängig'));
       expect(body('PATCH', '/maintenance/1'), {'active': true});
       expect(find.text(filter), findsOneWidget);
+    });
+
+    testWidgets('scheitert das Zurückholen, lässt es sich noch einmal antippen', (t) async {
+      backend.addTask(filter, due: 3, every: (4, 'week'));
+      await show(t, const MaintenancePage());
+      await tap(t, find.text(filter));
+      await tap(t, find.text('Entfernen'));
+      await tap(t, find.widgetWithText(FilledButton, 'Entfernen'));
+      backend.failFor = '/maintenance/1';
+      await tap(t, find.text('Rückgängig'));
+      expect(find.textContaining('„$filter“ ist noch entfernt.'), findsOneWidget);
+      await tap(t, find.text('Rückgängig'));
+      expect(find.text('„$filter“ ist wieder da.'), findsOneWidget);
+      expect(backend.tasks.single['active'], isTrue);
+    });
+
+    testWidgets('„Zurück“, während das Entfernen läuft, schließt nur diese Seite', (t) async {
+      backend.addTask(filter, due: 3, every: (4, 'week'));
+      await show(t, const Scaffold(body: Text('Start')));
+      final navigator = t.state<NavigatorState>(find.byType(Navigator));
+      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const MaintenancePage())));
+      await t.pumpAndSettle();
+      await tap(t, find.text(filter));
+      await tap(t, find.text('Entfernen'));
+      final hold = backend.hold = Completer<void>();
+      await t.tap(find.widgetWithText(FilledButton, 'Entfernen'));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.byType(BackButton).last);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      hold.complete();
+      await t.pumpAndSettle();
+      expect(backend.tasks.single['active'], isFalse);
+      expect(find.byType(MaintenancePage), findsOneWidget);
+    });
+
+    testWidgets('verlorene Antwort für einen anderen Tag, dann „Erledigt“: nur ein Eintrag', (t) async {
+      backend.addTask(filter, due: 0, every: (4, 'week'));
+      await show(t, const MaintenanceTaskPage(1));
+      backend
+        ..loseAnswerFor = '/maintenance/1/done'
+        ..answers['/maintenance'] = (500, {'detail': 'Interner Fehler'});
+      await tap(t, find.text('An einem anderen Tag erledigt'));
+      await enterDate(t, shown(-2));
+      backend.answers.clear();
+      await tap(t, find.widgetWithText(FilledButton, 'Erledigt'));
+      expect([for (final e in backend.done) e['done_on']], [day(-2)]);
+      expect(find.textContaining('hat sich inzwischen geändert'), findsOneWidget);
+      expect(find.textContaining(shown(26)), findsWidgets);
+    });
+
+    testWidgets('kam der Versuch für einen anderen Tag nicht an, zählt „Erledigt“ für heute', (t) async {
+      backend.addTask(filter, due: 0, every: (4, 'week'));
+      await show(t, const MaintenanceTaskPage(1));
+      backend.failFor = '/maintenance/1/done';
+      await tap(t, find.text('An einem anderen Tag erledigt'));
+      await enterDate(t, shown(-2));
+      expect(backend.done, isEmpty);
+      await tap(t, find.widgetWithText(FilledButton, 'Erledigt'));
+      expect([for (final e in backend.done) e['done_on']], [day(0)]);
     });
 
     testWidgets('wer kein Administrator ist, erledigt und nimmt nur Eigenes zurück', (t) async {
@@ -559,6 +660,75 @@ void main() {
       expect(find.text('„$filter“ angelegt.'), findsOneWidget);
     });
 
+    testWidgets('nach verlorener Antwort geändert: es bleibt bei einer Aufgabe', (t) async {
+      await show(t, const MaintenancePage());
+      await tap(t, find.text('Neue Aufgabe'));
+      await enter(t, name, filter);
+      for (final number in ['4', '5']) {
+        await enter(t, count, number);
+        backend.loseAnswerFor = number == '4' ? '/maintenance' : '/maintenance/1';
+        await tap(t, find.text('Anlegen'));
+      }
+      await enter(t, count, '4');
+      await tap(t, find.text('Anlegen'));
+      expect([for (final x in backend.tasks) (x['name'], x['interval_count'])], [(filter, 4)]);
+      expect(find.text('„$filter“ angelegt.'), findsOneWidget);
+    });
+
+    testWidgets('nach verlorener Antwort und „Zurück“ steht in der Liste, was gilt', (t) async {
+      await show(t, const MaintenancePage());
+      await tap(t, find.text('Neue Aufgabe'));
+      await enter(t, name, filter);
+      backend.loseAnswerFor = '/maintenance';
+      await tap(t, find.text('Anlegen'));
+      await tap(t, find.byType(BackButton));
+      await tap(t, find.text('Verwerfen'));
+      expect(find.text(filter), findsOneWidget);
+
+      await tap(t, find.text(filter));
+      await tap(t, find.text('Bearbeiten'));
+      await enter(t, name, 'Neu');
+      backend.loseAnswerFor = '/maintenance/1';
+      await tap(t, find.text('Speichern'));
+      await tap(t, find.byType(BackButton));
+      await tap(t, find.text('Verwerfen'));
+      expect(find.text('Neu'), findsOneWidget);
+      expect(find.text(filter), findsNothing);
+    });
+
+    testWidgets('„Zurück“ verwirft Eingaben nicht ohne Rückfrage', (t) async {
+      await show(t, const MaintenancePage());
+      await tap(t, find.text('Neue Aufgabe'));
+      await tap(t, find.byType(BackButton));
+      expect(find.byType(MaintenanceFormPage), findsNothing, reason: 'nichts eingegeben');
+      await tap(t, find.text('Neue Aufgabe'));
+      await enter(t, find.widgetWithText(TextField, 'Hinweis (freiwillig)'), 'Typ 7');
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await tap(t, find.text('Weiter bearbeiten'));
+      expect(find.text('Typ 7'), findsOneWidget);
+      await tap(t, find.byType(BackButton));
+      await tap(t, find.text('Verwerfen'));
+      expect(find.byType(MaintenanceFormPage), findsNothing);
+    });
+
+    testWidgets('eine fremde Antwort beim Nachsehen hält das Formular nicht fest', (t) async {
+      await show(t, const MaintenancePage());
+      await tap(t, find.text('Neue Aufgabe'));
+      await enter(t, name, filter);
+      backend.failFor = '/maintenance';
+      await tap(t, find.text('Anlegen'));
+      for (final strange in <Object>[{'login': 'Hotel'}, ['Hotel'], [<String, dynamic>{}]]) {
+        backend.answers['/maintenance'] = (200, strange);
+        await tap(t, find.text('Anlegen'));
+        expect(find.textContaining('Unerwartete Antwort'), findsOneWidget);
+      }
+      backend.answers.clear();
+      await tap(t, find.text('Anlegen'));
+      expect(backend.tasks, hasLength(1));
+      expect(find.byType(MaintenanceFormPage), findsNothing);
+    });
+
     testWidgets('kam die Anfrage nicht an, legt der zweite Versuch an', (t) async {
       await show(t, const MaintenanceFormPage());
       await enter(t, name, filter);
@@ -585,6 +755,38 @@ void main() {
       expect(body('PATCH', '/maintenance/1'), {'name': 'Filter'});
       expect(backend.tasks.single['due_date'], day(28));
       expect(find.text('Filter'), findsOneWidget);
+    });
+
+    testWidgets('nach verlorener Antwort zurückgeändert, wird auch das gespeichert', (t) async {
+      backend.addTask(filter, due: 3, every: (4, 'week'));
+      await edit(t);
+      await enter(t, name, 'Neu');
+      backend.loseAnswerFor = '/maintenance/1';
+      await tap(t, find.text('Speichern'));
+      await enter(t, name, filter);
+      await tap(t, find.text('Speichern'));
+      expect(backend.tasks.single['name'], filter);
+      expect(body('PATCH', '/maintenance/1'), {'name': filter});
+    });
+
+    testWidgets('inzwischen entfernt: das wird gesagt', (t) async {
+      backend.addTask(filter, due: 3, every: (4, 'week'));
+      await edit(t);
+      backend.tasks.single['active'] = false;
+      await enter(t, name, 'Neu');
+      await tap(t, find.text('Speichern'));
+      expect(find.text('„Neu“ wurde inzwischen entfernt.'), findsOneWidget);
+      expect(find.text('Diese Aufgabe gibt es nicht mehr.'), findsOneWidget);
+    });
+
+    testWidgets('erledigt es gerade jemand, zählt der neue Abstand ab diesem Tag', (t) async {
+      backend.addTask(filter, due: 0, every: (4, 'week'), doneOn: -28);
+      await edit(t);
+      backend.done.add({...backend.done.single, 'id': 2, 'done_on': day(0), 'username': 'oma', 'after': day(28)});
+      backend.tasks.single['due_date'] = day(28);
+      await enter(t, count, '5');
+      await tap(t, find.text('Speichern'));
+      expect(backend.tasks.single['due_date'], day(35));
     });
 
     testWidgets('ein neuer Abstand rechnet vom letzten Mal', (t) async {
