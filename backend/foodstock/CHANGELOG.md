@@ -12,6 +12,7 @@
 ### Gut zu wissen
 
 - Beim ersten Start legt FoodStock zwei Tabellen für die Wartung an. Produkte, Bestand und Verlauf bleiben unverändert.
+- In der Weboberfläche ist nach dem Update einmal eine neue Anmeldung nötig. Die App bleibt angemeldet.
 
 ## 1.0.5
 
