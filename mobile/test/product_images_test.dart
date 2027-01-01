@@ -24,6 +24,7 @@ import 'package:foodstockmobile/services/scan_service.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:foodstockmobile/ui/widgets/server_address.dart' show SmallSpinner;
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
 import 'package:foodstockmobile/ui/widgets/waiting_images.dart';
 import 'package:http/http.dart' as http;
@@ -331,8 +332,10 @@ void main() {
     Future<void> settle(WidgetTester t) async {
       bool busy() =>
           PaintingBinding.instance.imageCache.pendingImageCount > 0 ||
-          (backend.hold?.isCompleted ?? true) && find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
-      for (var i = 0; i < 25 || (busy() && i < 1000); i++) {
+          (backend.hold?.isCompleted ?? true) && [LinearProgressIndicator, SmallSpinner].any((w) => find.byType(w).evaluate().isNotEmpty);
+      // Erst wenn eine Weile nichts mehr läuft. Auf einer beschäftigten Platte dauert ein Foto länger.
+      for (var i = 0, quiet = 0; quiet < 25 && i < 1000; i++) {
+        quiet = busy() ? 0 : quiet + 1;
         await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 4)));
         await t.pump(const Duration(milliseconds: 50));
       }
