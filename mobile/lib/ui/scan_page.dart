@@ -118,7 +118,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Bilder nimmt der Server erst ab 1.0.4 und nur von Administratoren. Ist das
   /// Produkt inzwischen doch bekannt, soll ein schon gemachtes Foto nicht verfallen.
   bool get _asksForPicture =>
-      AuthService.isAdmin &&
+      AuthService.isProbablyAdmin &&
       ServerVersion.isRecent &&
       (_lookup != _Lookup.known || _photo != null && _product?.imageVersion == null);
 
@@ -611,6 +611,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Foto vom neuen Produkt, mit der Kamera-App wie auf der Produktseite.
   Future<void> _takePicture() async {
+    if (_phoneCamera) return; // Zweimal getippt, bevor der Knopf gesperrt war.
     final run = _run;
     // Im Formular ist die Kamera der App schon aus, und so bleibt sie es auch.
     setState(() {
@@ -666,6 +667,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   bool get _canStore =>
       !_busy &&
+      !_phoneCamera &&
       _lookup != _Lookup.loading &&
       _lookup != _Lookup.none &&
       _missing.isEmpty;
@@ -716,6 +718,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Der Server bestätigt die Buchung, oder sie wartet auf dem Handy. Lehnt er
   /// sie ab, bleiben alle Eingaben stehen.
   Future<void> _book(PendingBooking booking, String done) async {
+    if (_busy) return; // Zweimal getippt, bevor der Knopf gesperrt war.
     final run = _run;
     setState(() {
       _busy = true;
@@ -1260,7 +1263,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     Widget option(_Picture picture, String label, IconData icon, {VoidCallback? action}) => ChoiceChip(
           avatar: Icon(icon),
           showCheckmark: false,
-          label: Text(label),
+          label: Text(label, softWrap: true, maxLines: 9), // Von sich aus bricht ein Chip nicht um.
           selected: _picture == picture,
           onSelected: enabled ? (_) => action == null ? setState(() => _chosenPicture = picture) : action() : null,
         );
@@ -1365,10 +1368,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         _quantityChosen = _byHand = true;
       });
 
-  void _addPackages(int packages) => setState(() {
-        _quantity += packages * _size;
-        _quantityChosen = true;
-      });
+  /// Zwei schnelle Tipps können kommen, bevor der Knopf gesperrt ist.
+  void _addPackages(int packages) {
+    final quantity = _quantity + packages * _size;
+    if (quantity < 1 || quantity > maxQuantity) return;
+    setState(() {
+      _quantity = quantity;
+      _quantityChosen = true;
+    });
+  }
 
   void _setSize(int size) => setState(() {
         _quantity = quantityForSize(_quantity, from: _size, to: size, byHand: _byHand);
@@ -1415,6 +1423,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               ),
           ],
         ),
+      if (_lookup == _Lookup.known && size != _savedSize && _savedSize > 1)
+        NoteBox('Bisher gemerkt: $_savedSize Stück pro Packung.', icon: Icons.inventory_2_outlined),
       if (hint != null) ...[
         NoteBox(
           _lookup == _Lookup.known

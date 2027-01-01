@@ -8,6 +8,7 @@ import '../models/storage_location.dart';
 import '../services/api_config.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
+import '../services/new_product_images.dart';
 import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/server_version.dart';
@@ -39,6 +40,7 @@ typedef _Stock = (
 
 class _InventoryListPageState extends State<InventoryListPage> {
   final _outbox = Outbox();
+  late final _changes = Listenable.merge([_outbox.changed, ImageQueue().changed]);
   String _search = '';
 
   /// Gilt, solange die App läuft. Gespeichert könnte er später Packungen verstecken.
@@ -136,7 +138,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
               active: widget.active,
               load: _load,
               offline: _offline,
-              reloadOn: _outbox.changed,
+              reloadOn: _changes,
               builder: (context, data, reload) {
                 if (!identical(data.$1, _stock.$1)) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {

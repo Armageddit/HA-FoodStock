@@ -20,11 +20,21 @@ class SessionCheck {
 class AuthService {
   static const _tokenKey = 'foodstock_access_token';
   static const _serverKey = 'foodstock_token_server';
+  static const _roleKey = 'foodstock_last_role';
   static const otherServer = 'Unter dieser Adresse bist du noch nicht angemeldet. Bitte neu anmelden.';
 
   /// Wer angemeldet ist, null solange unbekannt.
   static final user = ValueNotifier<User?>(null);
   static bool get isAdmin => user.value?.role == 'admin';
+
+  /// Rolle, die der Server zur gespeicherten Anmeldung zuletzt genannt hat.
+  static String? _lastRole;
+
+  /// Ob angemeldet ist, wer zuletzt Administrator war. Gilt auch nach einem Start
+  /// ohne Verbindung, aber nur für die Bildauswahl beim Einlagern: Was daraus
+  /// wird, entscheidet ohnehin erst der Server. Für alles andere zählt [isAdmin].
+  static bool get isProbablyAdmin =>
+      user.value == null ? _lastRole == 'admin' && FoodStockApiClient().hasToken : isAdmin;
 
   final FoodStockApiClient _api = FoodStockApiClient();
 
@@ -42,12 +52,14 @@ class AuthService {
       server = ApiConfig.baseUrl;
       await secureStorage.write(key: _serverKey, value: server);
     }
+    _lastRole = await secureStorage.read(key: _roleKey);
     _api.setAccessToken(token, server: server);
   }
 
   Future<void> logout() async {
     _api.clearAccessToken();
-    user.value = null;
+    user.value = _lastRole = null;
+    await secureStorage.delete(key: _roleKey);
     await secureStorage.delete(key: _tokenKey);
     await secureStorage.delete(key: _serverKey);
   }
@@ -55,7 +67,7 @@ class AuthService {
   /// Meldet an und speichert den Token. Wirft [FoodStockApiException].
   Future<void> login(String username, String password) async {
     _api.clearAccessToken();
-    user.value = null;
+    user.value = _lastRole = null;
     final server = ApiConfig.baseUrl; // Kann sich ändern, bis die Antwort da ist.
     final data = await _api.login(username, password);
     final token = data is Map ? data['access_token'] : null;
@@ -64,6 +76,7 @@ class AuthService {
     }
     // In dieser Reihenfolge gehört auch nach einem Abbruch nie ein Token zur falschen Adresse.
     await secureStorage.delete(key: _tokenKey);
+    await secureStorage.delete(key: _roleKey);
     await secureStorage.write(key: _serverKey, value: server);
     await secureStorage.write(key: _tokenKey, value: token);
     _api.setAccessToken(token, server: server);
@@ -80,7 +93,15 @@ class AuthService {
     final loaded = User.fromJson(await _api.getJson('/auth/me') as Map<String, dynamic>);
     // Nach dem Abmelden oder einem Serverwechsel gilt die Rolle von vorhin nicht mehr.
     if (!hasToken || token != _api.accessToken) throw const FoodStockApiException(401, 'Bitte neu anmelden.');
-    return user.value = loaded;
+    user.value = loaded;
+    if (loaded.role != _lastRole) {
+      _lastRole = loaded.role;
+      // Nebenher, darauf muss die Anmeldung nicht warten.
+      secureStorage
+          .write(key: _roleKey, value: loaded.role)
+          .catchError((Object e) => debugPrint('Rolle nicht gespeichert: $e'));
+    }
+    return loaded;
   }
 
   /// Für alles, was nur Administratoren dürfen. Lehnt der Server es ab, stimmt
