@@ -30,6 +30,8 @@ android {
         // Gerätetests laufen als eigene App (-P appIdSuffix=.test), damit sie die
         // installierte App und ihre Anmeldung nicht berühren.
         applicationIdSuffix = project.findProperty("appIdSuffix") as String?
+        // Auf dem Handy heißt sie anders, damit man beide unterscheiden kann.
+        manifestPlaceholders["appLabel"] = if (applicationIdSuffix.isNullOrEmpty()) "FoodStock" else "FoodStock Test"
     }
 
     // Bibliotheken in der APK komprimieren: halb so großer Download, passt so in

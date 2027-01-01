@@ -6,7 +6,7 @@
     <!-- Keine Sicherung: Adresse und Anmeldung bleiben auf dem Gerät. Ab Android 12
          gilt für die Übertragung auf ein neues Handy nur dataExtractionRules. -->
     <application
-        android:label="FoodStock"
+        android:label="${appLabel}"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true"

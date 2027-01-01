@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/inventory_service.dart' show isoDate;
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/server_version.dart';
@@ -15,6 +16,7 @@ import 'package:http/testing.dart';
 /// Kleines Backend im Speicher, mit den Antwortformaten von FoodStock 1.0.3.
 /// Mit [version] 1.0.4 beachtet es die gewählten Packungen, liefert Bilder,
 /// trägt beim Korrigieren Packungen aus und beendet Anmeldungen nach einem neuen Passwort.
+/// Mit 1.0.6 kennt es Wartungsaufgaben.
 ///
 /// Es antwortet unter jeder Adresse. Nach jedem Test prüft es, dass kein Token
 /// an einen anderen Server ging als den, der ihn zuerst bekommen hat.
@@ -32,6 +34,11 @@ class FakeBackend {
 
   String version = '1.0.3';
   bool get _recent => version != '1.0.3';
+  bool get _since105 => ServerVersion.isAtLeast(version, '1.0.5');
+
+  /// Wartungsaufgaben und ihr Verlauf, ab [version] 1.0.6.
+  final tasks = <Map<String, dynamic>>[];
+  final done = <Map<String, dynamic>>[];
 
   /// Bilder nach Produktnummer, und was Open Food Facts zu einem Barcode hätte.
   final images = <int, Uint8List>{};
@@ -100,7 +107,7 @@ class FakeBackend {
     final p = {
       'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
       'unit': 'Stück', 'image_path': null, 'default_storage_location_id': location, 'minimum_stock': 0,
-      'ideal_stock': null, if (version == '1.0.5') 'package_size': packageSize, 'active': true, 'updated_at': '2026-01-01T00:00:00',
+      'ideal_stock': null, if (_since105) 'package_size': packageSize, 'active': true, 'updated_at': '2026-01-01T00:00:00',
     };
     products.add(p);
     return p;
@@ -121,7 +128,7 @@ class FakeBackend {
         'product_name': products.firstWhere((p) => p['id'] == productId)['name'], 'unit': 'Stück', //
         'manufacturer': products.firstWhere((p) => p['id'] == productId)['manufacturer'],
         'quantity': quantity, 'expiration_date': date, 'storage_location_id': location, 'status': 'active',
-        if (version == '1.0.5') 'added_at': added,
+        if (_since105) 'added_at': added,
       });
 
   /// Packungen, deren MHD in [from] bis [to] Tagen ist.
@@ -142,7 +149,7 @@ class FakeBackend {
         'name': products.firstWhere((p) => p['id'] == productId)['name'],
         'username': user ?? 'test',
         if (_recent) 'expiration_date': until,
-        if (version == '1.0.5') 'undone': event == 'consumed' ? undone : null,
+        if (_since105) 'undone': event == 'consumed' ? undone : null,
       });
 
   /// Wie im Backend: Fehlmengen zählen gegen den Bestand, die Packungen bleiben.
@@ -231,8 +238,10 @@ class FakeBackend {
         'inventory_units': inventory.length,
         'expiring': {'expired': _expiring(null, -1), 'urgent': _expiring(0, 3), 'soon': _expiring(4, 7), 'upcoming': 0},
         'shopping_items': shopping.length,
+        if (_maintained) 'maintenance': {'due': _dueWithin(null, 0), 'soon': _dueWithin(1, 7)},
       });
     }
+    if (_maintained && path.startsWith('/maintenance')) return _maintenance(r, path);
     if (path == '/storage-locations') {
       if (r.method == 'POST') {
         locations.add({'id': locations.length + 1, 'name': body()['name'], 'parent_id': null, 'active': true});
@@ -344,6 +353,123 @@ class FakeBackend {
     return (404, {'detail': 'Not Found'});
   }
 
+  bool get _maintained => ServerVersion.isAtLeast(version, '1.0.6');
+
+  /// [due] und [doneOn] in Tagen ab heute. [every] zum Beispiel `(4, 'week')`.
+  Map<String, dynamic> addTask(String name, {int? due, (int, String)? every, String? note, int? doneOn, String? by}) {
+    final task = <String, dynamic>{
+      'id': tasks.length + 1, 'name': name, 'note': note, 'interval_count': every?.$1, 'interval_unit': every?.$2, //
+      'due_date': due == null ? null : day(due), 'active': true,
+    };
+    tasks.add(task);
+    if (doneOn != null) {
+      _complete(task, day(doneOn), by ?? 'test', due: task['due_date'] as String?);
+      done.last['recorded_at'] = '${day(doneOn)}T12:00:00';
+    }
+    return task;
+  }
+
+  static String day(int fromToday) {
+    final now = DateTime.now();
+    return isoDate(DateTime(now.year, now.month, now.day + fromToday));
+  }
+
+  int _dueWithin(int? from, int to) => tasks.where((t) {
+        if (t['active'] != true || t['due_date'] == null) return false;
+        final days = daysUntil(DateTime.parse(t['due_date'] as String));
+        return days <= to && (from == null || days >= from);
+      }).length;
+
+  /// Trägt ein. [due] ist der neue Termin, sonst wird er nicht angefasst.
+  Map<String, dynamic> _complete(Map<String, dynamic> task, String on, String who, {required String? due}) {
+    done.add({
+      'id': done.length + 1, 'task': task['id'], 'done_on': on, 'username': who, 'undone': false, //
+      'recorded_at': DateTime.now().toUtc().toIso8601String(), 'before': task['due_date'], 'after': due,
+    });
+    task['due_date'] = due;
+    return done.last;
+  }
+
+  /// Die Rechenregel steht hier noch einmal, damit ein Fehler in der App auffällt.
+  static String? _next(String on, int? count, String? unit) {
+    if (count == null) return null;
+    final d = DateTime.parse(on);
+    if (unit == 'day' || unit == 'week') return isoDate(DateTime(d.year, d.month, d.day + count * (unit == 'week' ? 7 : 1)));
+    final month = d.month - 1 + count * (unit == 'year' ? 12 : 1);
+    final year = d.year + month ~/ 12, length = DateTime(year, month % 12 + 2, 0).day;
+    return isoDate(DateTime(year, month % 12 + 1, min(d.day, length)));
+  }
+
+  (int, Object) _maintenance(http.Request r, String path) {
+    final match = RegExp(r'^/maintenance(?:/(\d+)(?:/(done|history)(?:/(\d+)/undo)?)?)?$').firstMatch(path)!;
+    final id = int.tryParse(match[1] ?? ''), part = match[2], entry = int.tryParse(match[3] ?? '');
+    Iterable<Map<String, dynamic>> valid(int task) => done.where((e) => e['task'] == task && e['undone'] == false);
+    Map<String, dynamic> out(Map<String, dynamic> t) {
+      final last = valid(t['id'] as int).lastOrNull;
+      return {...t, 'last_done_on': last?['done_on'], 'last_done_by': last?['username']};
+    }
+
+    Map<String, dynamic> body() => jsonDecode(r.body) as Map<String, dynamic>;
+    const refused = (403, {'detail': 'Administratorrechte erforderlich'});
+    if (id == null) {
+      if (r.method == 'GET') {
+        final shown = tasks.where((t) => t['active'] == true).toList()
+          ..sort((a, b) => (a['due_date'] as String? ?? '9999').compareTo(b['due_date'] as String? ?? '9999'));
+        return (200, shown.map(out).toList());
+      }
+      if (!admin) return refused;
+      final b = body();
+      tasks.add({'id': tasks.length + 1, 'note': null, 'interval_count': null, 'interval_unit': null, ...b, 'active': true});
+      return (201, out(tasks.last));
+    }
+    final task = tasks.where((t) => t['id'] == id).firstOrNull;
+    if (task == null || task['active'] != true && r.method != 'PATCH') {
+      return (404, {'detail': 'Diese Aufgabe gibt es nicht'});
+    }
+    if (part == null) {
+      if (!admin) return refused;
+      if (r.method == 'PATCH') return (200, out(task..addAll(body())));
+      task['active'] = false;
+      return (200, {'status': 'deactivated', 'id': id});
+    }
+    if (part == 'done') {
+      final b = body(), on = b['done_on'] as String? ?? day(0), operation = b['client_operation_id'] as String;
+      (int, Object) answer(String status, Object? entry) =>
+          (200, {'status': status, 'completion_id': entry, 'task': out(task)});
+      if (_applied.contains(operation)) {
+        return answer('already_applied', done.firstWhere((e) => e['operation'] == operation)['id']);
+      }
+      if (task['due_date'] == null) return (409, {'detail': 'Diese Aufgabe ist schon erledigt'});
+      if (on.compareTo(day(0)) > 0) return (422, {'detail': 'Das Datum liegt in der Zukunft'});
+      if (valid(id).lastOrNull case final last? when on.compareTo(last['done_on'] as String) <= 0) {
+        return (409, {'detail': 'Für diesen Tag oder später gibt es schon einen Eintrag'});
+      }
+      _applied.add(operation);
+      final entry = _complete(task, on, users.first['username'] as String,
+          due: _next(on, task['interval_count'] as int?, task['interval_unit'] as String?));
+      entry['operation'] = operation;
+      return answer('done', entry['id']);
+    }
+    bool mine(Map<String, dynamic> e) => admin || e['username'] == users.first['username'];
+    final last = valid(id).lastOrNull;
+    if (entry == null) {
+      return (200, [
+        for (final e in done.reversed.where((e) => e['task'] == id))
+          {
+            for (final k in ['id', 'done_on', 'username', 'recorded_at', 'undone']) k: e[k],
+            'can_undo': identical(e, last) && mine(e),
+          },
+      ]);
+    }
+    final e = done.firstWhere((e) => e['id'] == entry);
+    if (e['undone'] == true) return (200, {'status': 'already_applied', 'completion_id': entry, 'task': out(task)});
+    if (!mine(e)) return refused;
+    if (!identical(e, last)) return (409, {'detail': 'Nur der letzte Eintrag lässt sich zurücknehmen'});
+    e['undone'] = true;
+    if (task['due_date'] == e['after']) task['due_date'] = e['before'];
+    return (200, {'status': 'undone', 'completion_id': entry, 'task': out(task)});
+  }
+
   /// 1.0.3 nimmt Bilder nur an. Alles andere kennt es nicht.
   (int, Object) _image(http.Request r, int id, Map<String, dynamic> Function(Map<String, dynamic>) withStock,
       {required bool external}) {
@@ -443,7 +569,7 @@ class FakeBackend {
       return (200, {'status': 'deactivated', 'id': id!});
     }
     if (match[3] == '/undo') {
-      if (version != '1.0.5') return (404, {'detail': 'Not Found'});
+      if (!_since105) return (404, {'detail': 'Not Found'});
       final line = transactions.firstWhere((t) => t['Transaction']['id'] == id);
       final lines = transactions.where((t) =>
           t['undone'] != null &&

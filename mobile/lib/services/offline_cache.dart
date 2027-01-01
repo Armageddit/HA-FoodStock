@@ -5,18 +5,20 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/inventory_entry.dart';
+import '../models/maintenance_task.dart';
 import '../models/pending_booking.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
 import '../scan/fefo.dart';
 import 'api_config.dart';
 import 'foodstock_api_client.dart';
+import 'maintenance_setting.dart';
 import 'server_version.dart';
 
-/// Zuletzt geladene Produkte, Lagerorte und Bestände, für die Zeit ohne
+/// Zuletzt geladene Produkte, Lagerorte, Bestände und Wartungsaufgaben, für die Zeit ohne
 /// Verbindung. Gespeichert ist nur der Stand des eingestellten Servers.
 abstract final class OfflineCache {
-  static const inventory = '/inventory', locations = '/storage-locations';
+  static const inventory = '/inventory', locations = '/storage-locations', maintenance = '/maintenance';
 
   /// Mit den entfernten, von denen noch etwas eingelagert sein kann.
   static const products = '/products?include_inactive=true';
@@ -32,8 +34,10 @@ abstract final class OfflineCache {
   /// Holt alles neu, solange der Server da ist.
   static Future<void> refresh() async {
     await ServerVersion.refresh();
+    await MaintenanceSetting.load();
+    final withTasks = MaintenanceSetting.enabled.value && ServerVersion.hasMaintenance;
     try {
-      for (final path in [locations, products, inventory]) {
+      for (final path in [locations, products, inventory, if (withTasks) maintenance]) {
         await fetch(path);
       }
     } on FoodStockApiException catch (e) {
@@ -43,6 +47,9 @@ abstract final class OfflineCache {
 
   static Future<(List<InventoryEntry>, DateTime)?> readInventory() async =>
       _parse(await _read(inventory), InventoryEntry.fromJson);
+
+  static Future<(List<MaintenanceTask>, DateTime)?> readMaintenance() async =>
+      _parse(await _read(maintenance), MaintenanceTask.fromJson);
 
   /// null, wenn sie noch nie geladen wurden.
   static Future<List<StorageLocation>?> readLocations() async =>

@@ -8,6 +8,7 @@ import 'dart:math';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/models/inventory_entry.dart';
+import 'package:foodstockmobile/models/maintenance_task.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/models/product.dart';
 import 'package:foodstockmobile/services/api_config.dart';
@@ -16,6 +17,7 @@ import 'package:foodstockmobile/services/connection_check.dart';
 import 'package:foodstockmobile/services/dashboard_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
+import 'package:foodstockmobile/services/maintenance_service.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
@@ -392,5 +394,108 @@ void main() {
       await expectLater(auth.login('niemand-$barcode', 'falsch'), failsWith(401, 'ungültig'));
     }
     await expectLater(auth.login('niemand-$barcode', 'falsch'), failsWith(429, 'Sekunden noch einmal versuchen'));
+  }, skip: skip);
+
+  test('Wartungsaufgaben passen zum echten Backend', () async {
+    final auth = AuthService(), service = MaintenanceService(), users = UserService();
+    await auth.login(user!, password!);
+    await ServerVersion.refresh();
+    final before = await DashboardService().loadMetrics();
+    if (!ServerVersion.hasMaintenance) {
+      expect(before.maintenance, isNull);
+      return markTestSkipped('braucht Backend 1.0.6');
+    }
+    final now = DateTime.now(), run = '${now.millisecondsSinceEpoch}';
+    DateTime day(int days) => DateTime(now.year, now.month, now.day + days);
+    Future<MaintenanceTask?> find(int id) async => (await service.getTasks()).where((t) => t.id == id).firstOrNull;
+    (MaintenanceInterval?, DateTime?, DateTime?, String?) facts(MaintenanceTask t) =>
+        (t.interval, t.dueDate, t.lastDoneOn, t.lastDoneBy);
+
+    const fourWeeks = MaintenanceInterval(4, IntervalUnit.week);
+    final filter =
+        await service.create(name: 'Filter $run', note: 'Keller', interval: fourWeeks, dueDate: day(-3));
+    final once = await service.create(name: 'Löscher $run', dueDate: day(7));
+    final melder = await service.create(name: 'Melder $run', interval: fourWeeks, dueDate: day(8));
+    expect((filter.name, filter.note), ('Filter $run', 'Keller'));
+    expect(facts(filter), (fourWeeks, day(-3), null, null));
+    expect(facts(once), (null, day(7), null, null));
+    final ids = [for (final t in await service.getTasks()) t.id];
+    expect(ids.indexOf(filter.id) < ids.indexOf(once.id) && ids.indexOf(once.id) < ids.indexOf(melder.id), isTrue);
+    final counted = (await DashboardService().loadMetrics()).maintenance!;
+    expect((counted.due - before.maintenance!.due, counted.soon - before.maintenance!.soon), (1, 1));
+
+    // Die App schlägt im Formular denselben Termin vor, den der Server ausrechnet.
+    for (final (unit, count) in [(IntervalUnit.day, 30), (IntervalUnit.month, 1), (IntervalUnit.year, 1)]) {
+      final interval = MaintenanceInterval(count, unit);
+      for (final on in [DateTime(2024, 1, 31), DateTime(2024, 2, 29), DateTime(2026, 12, 31)]) {
+        final task = await service.create(name: '${unit.name} $on $run', interval: interval, dueDate: day(0));
+        expect((await service.complete(task, day: on)).task.dueDate, interval.after(on), reason: '$on, ${interval.text}');
+        await service.remove(task.id);
+      }
+    }
+
+    // Erledigen, auch für einen früheren Tag, und die Ablehnungen dazu.
+    final early = await service.complete(filter, day: day(-2));
+    expect(facts(early.task), (fourWeeks, day(26), day(-2), user));
+    await expectLater(service.complete(early.task, day: day(-2)), failsWith(409, ''));
+    await expectLater(service.complete(early.task, day: day(1)), failsWith(422, ''));
+    final today = await service.complete(early.task);
+    expect(facts(today.task), (fourWeeks, day(28), day(0), user));
+    final finished = await service.complete(once);
+    expect(facts(finished.task), (null, null, day(0), user));
+    await expectLater(service.complete(finished.task), failsWith(409, ''));
+    expect((await service.getTasks()).last.dueDate, isNull, reason: 'ohne Termin am Ende');
+
+    // Zurück geht nur der letzte Eintrag, und der zweite Versuch ändert nichts.
+    await expectLater(service.undo(filter.id, early.entryId), failsWith(409, ''));
+    for (var i = 0; i < 2; i++) {
+      expect(facts((await service.undo(filter.id, today.entryId)).task), facts(early.task));
+    }
+    final history = await service.getHistory(filter.id);
+    expect([for (final e in history) (e.id, e.doneOn, e.username, e.undone, e.canUndo)], [
+      (today.entryId, day(0), user, true, false),
+      (early.entryId, day(-2), user, false, true),
+    ]);
+    expect(DateTime.now().difference(history.first.recordedAt).inMinutes.abs(), lessThan(5));
+
+    // Dieselbe Vorgangsnummer zählt einmal. Die App schickt sie nach einer verlorenen Antwort wieder.
+    final operation = id();
+    final answers = [
+      for (var i = 0; i < 2; i++)
+        await FoodStockApiClient().postJson('/maintenance/${filter.id}/done', {'client_operation_id': operation}) as Map,
+    ];
+    expect([for (final a in answers) a['status']], ['done', 'already_applied']);
+    expect(answers.last['completion_id'], answers.first['completion_id']);
+
+    // Ändern, entfernen, zurückholen.
+    final edited = await service.update((await find(filter.id))!, name: 'Filter neu $run', dueDate: day(40));
+    expect((edited.name, edited.note), ('Filter neu $run', null));
+    expect(facts(edited), (null, day(40), day(0), user));
+    await service.remove(filter.id);
+    expect(await find(filter.id), isNull);
+    await expectLater(service.complete(edited), failsWith(404, ''));
+    await service.restore(filter.id);
+    expect(facts((await find(filter.id))!), facts(edited));
+
+    // Ohne Adminrechte: erledigen und Eigenes zurücknehmen, sonst nichts.
+    final name = 'wartung-$run', secret = id();
+    await users.create(username: name, password: secret, admin: false);
+    final others = await service.complete(melder, day: day(-1));
+    await auth.login(name, secret);
+    for (final attempt in <Future<void> Function()>[
+      () => service.create(name: 'Versuch', dueDate: day(1)),
+      () => service.update(edited, name: 'Versuch', dueDate: day(40)),
+      () => service.remove(filter.id),
+      () => service.restore(filter.id),
+    ]) {
+      await expectLater(attempt(), failsWith(403, 'Das dürfen nur Administratoren.'));
+    }
+    await expectLater(service.undo(melder.id, others.entryId), failsWith(403, ''));
+    expect((await service.getHistory(melder.id)).single.canUndo, isFalse);
+    final mine = await service.complete((await find(melder.id))!);
+    expect(mine.task.lastDoneBy, name);
+    expect((await service.getHistory(melder.id)).first.canUndo, isTrue);
+    await service.undo(melder.id, mine.entryId);
+    expect((await service.getHistory(melder.id)).map((e) => e.canUndo), [false, false], reason: 'der davor ist fremd');
   }, skip: skip);
 }

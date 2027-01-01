@@ -7,11 +7,14 @@ import '../models/recipe_needs.dart';
 import '../models/storage_location.dart';
 import '../services/dashboard_service.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/maintenance_service.dart';
+import '../services/maintenance_setting.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
 import '../services/storage_location_service.dart';
 import 'expiring_list.dart';
 import 'locations_page.dart';
+import 'maintenance_page.dart';
 import 'shopping_list.dart';
 import 'widgets/tab_loader.dart';
 import 'widgets/waiting_bookings.dart';
@@ -29,7 +32,7 @@ typedef _Overview = (DashboardMetrics, List<StorageLocation>?, RecipeNeeds);
 
 class _HomePageState extends State<HomePage> {
   final _returned = ValueNotifier(0);
-  late final _reloadOn = Listenable.merge([Outbox().changed, _returned]);
+  late final _reloadOn = Listenable.merge([Outbox().changed, MaintenanceService.changed, _returned]);
 
   @override
   void dispose() {
@@ -37,11 +40,10 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  Future<_Overview> _load() async => (
-        await DashboardService().loadMetrics(),
-        await _loadLocations(),
-        await RecipeNeeds.load(),
-      );
+  Future<_Overview> _load() async {
+    await MaintenanceSetting.load();
+    return (await DashboardService().loadMetrics(), await _loadLocations(), await RecipeNeeds.load());
+  }
 
   /// null, wenn nur sie nicht zu laden sind. Die anderen Felder bleiben dann nutzbar.
   Future<List<StorageLocation>?> _loadLocations() async {
@@ -105,6 +107,15 @@ class _HomePageState extends State<HomePage> {
         _field('Bald (4 bis 7 Tage)', m.expiring.soon, Icons.schedule, colors.soon, () => expiring(ExpiryRange.soon)),
         _field('Einkaufsliste', m.shoppingItems, Icons.shopping_cart, colors.good,
             () => _open(const ShoppingListPage())),
+        if (m.maintenance case final tasks?)
+          ValueListenableBuilder(
+            valueListenable: MaintenanceSetting.enabled,
+            builder: (_, shown, _) => shown
+                ? _field('Wartung', tasks.due, Icons.build_outlined, tasks.due > 0 ? colors.urgent : colors.good,
+                    () => _open(const MaintenancePage()),
+                    details: tasks.soon > 0 ? '${tasks.soon} in den nächsten 7 Tagen' : '')
+                : const SizedBox.shrink(),
+          ),
         _field('Lagerorte', locations?.length, Icons.location_on, Colors.blueGrey, () => _open(const LocationsPage()),
             details: locations?.map((l) => l.name).join(', ') ?? 'Nicht geladen'),
         Card(

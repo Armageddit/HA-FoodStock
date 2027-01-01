@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/main.dart';
+import 'package:foodstockmobile/models/maintenance_task.dart';
 import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
@@ -20,6 +21,8 @@ import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
+import 'package:foodstockmobile/services/maintenance_service.dart';
+import 'package:foodstockmobile/services/maintenance_setting.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
@@ -27,6 +30,7 @@ import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
+import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show formatDate;
 import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -806,6 +810,61 @@ void main() {
     await wait(t, () => show.evaluate().isEmpty, 'Filter geschlossen');
     await wait(t, () => find.textContaining('2 von 5 Stück').evaluate().length == 1, 'nach Datum');
     _log('Nach Ort und Ablauf gefiltert${dated ? ', dazu nach dem Tag des Einlagerns' : ''}');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('10 Wartungsaufgabe einschalten, anlegen, erledigen und zurücknehmen', (t) async {
+    await MaintenanceSetting.save(false);
+    addTearDown(() => MaintenanceSetting.save(false));
+    await startApp(t, _url);
+    await ServerVersion.refresh();
+    if (!ServerVersion.hasMaintenance) {
+      _log('Test 10 übersprungen, das Backend ist älter als 1.0.6');
+      return markTestSkipped('braucht Backend 1.0.6');
+    }
+    final name = 'Filter ${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+    final field = find.widgetWithText(ListTile, 'Wartung'), toggle = find.widgetWithText(SwitchListTile, 'Wartungsaufgaben');
+    await wait(t, () => sees('Lagerorte'), 'Start geladen');
+    expect(field, findsNothing, reason: 'anfangs aus');
+    await openTab(t, 'Optionen');
+    await wait(t, () => toggle.evaluate().isNotEmpty && t.widget<SwitchListTile>(toggle).onChanged != null, 'Schalter');
+    await tapOn(t, toggle);
+    await openTab(t, 'Start');
+    await wait(t, () => field.evaluate().isNotEmpty, 'Feld auf „Start“');
+    await tapOn(t, field);
+    await wait(t, () => sees('Neue Aufgabe'), 'Wartungsseite');
+    await tapOn(t, find.text('Neue Aufgabe'));
+    await wait(t, () => sees('Anlegen'), 'Formular');
+    await t.enterText(find.widgetWithText(TextField, 'Name'), name);
+    await t.enterText(find.widgetWithText(TextField, 'Alle'), '4');
+    await closeKeyboard(t);
+    await tapOn(t, find.byType(DropdownButtonFormField<IntervalUnit>));
+    await t.pump(const Duration(milliseconds: 700));
+    await tapOn(t, find.text('Wochen').last);
+    await t.pump(const Duration(milliseconds: 700));
+    await tapOn(t, find.text('Anlegen'));
+    await wait(t, () => sees(name), 'in der Liste');
+
+    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day);
+    Future<MaintenanceTask> onServer() async => (await MaintenanceService().getTasks()).firstWhere((t) => t.name == name);
+    final next = const MaintenanceInterval(4, IntervalUnit.week).after(today);
+    var task = await onServer();
+    expect((task.interval?.text, task.dueDate, task.lastDoneOn), ('alle 4 Wochen', next, null));
+    await tapOn(
+        t,
+        find.descendant(
+            of: find.ancestor(of: find.text(name), matching: find.byType(Column)).first,
+            matching: find.widgetWithText(FilledButton, 'Erledigt')));
+    await wait(t, () => sees('„$name“ erledigt. Nächstes Mal am ${formatDate(next)}.'), 'erledigt');
+    task = await onServer();
+    expect((task.dueDate, task.lastDoneOn, task.lastDoneBy), (next, today, _user));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.text('Rückgängig'));
+    await wait(t, () => seesPart('„$name“ ist wieder offen'), 'zurückgenommen');
+    expect((await onServer()).lastDoneOn, isNull);
+    expect([for (final e in await MaintenanceService().getHistory(task.id)) e.undone], [true]);
+    _log('Aufgabe angelegt, erledigt und zurückgenommen');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));
   });

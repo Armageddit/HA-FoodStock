@@ -8,7 +8,9 @@ import '../models/user.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/maintenance_setting.dart';
 import '../services/outbox.dart';
+import '../services/server_version.dart';
 import 'history_page.dart';
 import 'ocr_testbench_page.dart';
 import 'product_list.dart';
@@ -68,7 +70,7 @@ class _SettingsPageState extends State<SettingsPage> {
     await _load();
   }
 
-  Future<void> _load() => Future.wait([_loadUser(), _loadNeeds()]);
+  Future<void> _load() => Future.wait([_loadUser(), _loadNeeds(), _loadMaintenance()]);
 
   /// Die Rolle kann sich seit der Anmeldung geändert haben.
   Future<void> _loadUser() async {
@@ -82,6 +84,13 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadNeeds() async {
     final needs = await RecipeNeeds.load();
     if (mounted) setState(() => _needs = needs.summary);
+  }
+
+  /// Ob es den Schalter gibt, hängt von der Version auf dem Server ab.
+  Future<void> _loadMaintenance() async {
+    await MaintenanceSetting.load();
+    await ServerVersion.refresh();
+    if (mounted) setState(() {});
   }
 
   Future<void> _push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
@@ -146,6 +155,19 @@ class _SettingsPageState extends State<SettingsPage> {
               await _push(const RecipeNeedsPage());
               await _loadNeeds();
             },
+          ),
+          ValueListenableBuilder(
+            valueListenable: MaintenanceSetting.enabled,
+            builder: (_, shown, _) => SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.build_outlined),
+              title: const Text('Wartungsaufgaben'),
+              subtitle: Text(ServerVersion.hasMaintenance
+                  ? 'Zum Beispiel Wasserfilter wechseln. Was fällig ist, steht dann auf „Start“.'
+                  : ServerVersion.tooOld('Dafür', ServerVersion.maintenance)),
+              value: shown && ServerVersion.hasMaintenance,
+              onChanged: ServerVersion.hasMaintenance ? MaintenanceSetting.save : null,
+            ),
           ),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,

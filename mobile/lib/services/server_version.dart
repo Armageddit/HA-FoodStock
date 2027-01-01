@@ -11,7 +11,7 @@ import 'foodstock_api_client.dart';
 /// Packungswahl und Produktbilder brauchen [needed]. Ein älterer Server übersieht
 /// die gewählte Packung stillschweigend und bucht dann womöglich eine andere.
 abstract final class ServerVersion {
-  static const needed = '1.0.4';
+  static const needed = '1.0.4', maintenance = '1.0.6';
   static const _key = 'server_version';
 
   static String? _server, _version;
@@ -21,6 +21,9 @@ abstract final class ServerVersion {
 
   /// Ob der Server sich „Stück pro Packung“ merkt.
   static bool get hasPackageSize => _server == ApiConfig.baseUrl && isAtLeast(_version, '1.0.5');
+
+  /// Ob der Server Wartungsaufgaben kennt.
+  static bool get hasMaintenance => _server == ApiConfig.baseUrl && isAtLeast(_version, maintenance);
 
   /// Liest, was für die Zeit ohne Verbindung gemerkt ist.
   static Future<void> load() async {
@@ -58,7 +61,8 @@ abstract final class ServerVersion {
   }
 
   /// Hinweis, wenn der Server für [what] zu alt ist.
-  static String tooOld(String what) => '$what braucht der Server FoodStock $needed oder neuer.';
+  static String tooOld(String what, [String version = needed]) =>
+      '$what braucht der Server FoodStock $version oder neuer.';
 
   static Future<String?> _fetch() async {
     final server = ApiConfig.baseUrl;

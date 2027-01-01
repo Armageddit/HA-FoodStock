@@ -88,6 +88,18 @@ locations are alternatives, the different conditions must all be met. A product 
 packages, with the total next to it (`2 von 5 Stück`). Active filters stay visible above the list and are
 not saved when the app is closed. The day of storing needs FoodStock 1.0.5 (`added_at`).
 
+## Maintenance Tasks
+
+Maintenance tasks are hidden until the user switches them on in the options. The switch is stored on the phone
+and needs FoodStock 1.0.6. The start page then shows how many tasks are due, and opens the list: due, within the
+next 7 days, later, and finished one-time tasks.
+
+One tap completes a task. The backend calculates the next date, the app offers to undo it. A task can also be
+completed for an earlier day, and its history shows who completed it and when. Everybody can complete tasks and undo
+their own last entry, administrators also create, edit and remove tasks and undo the last entry of others.
+
+Completing needs a connection, it does not wait in the outbox. The last known list stays readable without one.
+
 ## Consumption
 
 The mobile client sends the product and the quantity. Without a package, the backend takes the packages that expire first (FEFO).
@@ -126,7 +138,7 @@ The app works without a connection for storing and consuming items. There is no 
 -   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
 -   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
 -   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
--   Administration, such as users, stock corrections and product images, needs a connection.
+-   Administration, such as users, stock corrections and product images, needs a connection, and so do maintenance tasks.
 
 ## Navigation
 

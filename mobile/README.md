@@ -120,6 +120,25 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   Differenz zum Gesamtbestand.
 - Ab 1.0.4 beendet ein neues Passwort alle Anmeldungen. Die App kündigt das an.
 
+- Wartungsaufgaben brauchen 1.0.6, siehe unten.
+
+### Wartungsaufgaben
+
+Wer sie nicht in den Optionen einschaltet (`MaintenanceSetting`, je Handy, anfangs aus), sieht nichts
+davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Feld auf „Start“.
+
+- Erledigen geht nicht über `Outbox`, sondern nur mit Verbindung. Kommt keine Antwort, behält
+  `MaintenanceService` die Vorgangsnummer, bis sich die Aufgabe ändert. Ein zweiter Versuch zählt
+  deshalb nicht doppelt.
+- Beim Anlegen gibt es keine Vorgangsnummer. Nach einer verlorenen Antwort sieht das Formular in der
+  Liste nach, bevor es noch einmal anlegt.
+- Beim Bearbeiten geht nur an den Server, was sich geändert hat. Ein neuer Name darf den Termin nicht
+  zurückdrehen, wenn jemand die Aufgabe gerade erledigt hat.
+- Den nächsten Termin rechnet der Server aus. `MaintenanceInterval.after` rechnet genauso und ist nur
+  für den Vorschlag im Formular da. Ein von Hand gewählter Termin bleibt stehen.
+- `MaintenanceService.changed` meldet jede Änderung, auch wenn „Rückgängig“ erst nach dem Verlassen
+  der Seite getippt wird.
+
 ### Produktbilder
 
 - `ProductImages` hält sie als Dateien auf dem Handy, höchstens 50 MB, je Serveradresse in einem
@@ -135,7 +154,7 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
 `test/backend_contract_test.dart` prüft alle Aufrufe der App gegen ein lokal gestartetes Backend
 mit leerer Testdatenbank, `test/outbox_contract_test.dart` die Warteschlange mit verlorenen
 Antworten. Ohne die Variablen werden sie übersprungen. Sie schreiben Testdaten und lehnen deshalb
-alles außer `localhost` ab. Beide laufen gegen 1.0.3 und 1.0.4.
+alles außer `localhost` ab. Beide laufen auch gegen ältere Server, was der nicht kann, wird ausgelassen.
 
 ```bash
 FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_PASSWORD=... \
@@ -147,9 +166,9 @@ FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_
 `integration_test/device_test.dart` prüft auf einem angeschlossenen Handy die echte Kamera, die
 Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend. Für
 die Buchungen ohne Verbindung steht ein kleiner Zwischenserver im Test, der die Verbindung kappt oder
-Antworten verschluckt. Der letzte Test braucht ein Backend ab 1.0.4, sonst überspringt er sich.
-Mit `-P appIdSuffix=.test` entsteht eine eigene App. Die installierte App und ihre Anmeldung
-bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
+Antworten verschluckt. Tests für neuere Server überspringen sich bei einem älteren.
+Mit `-P appIdSuffix=.test` entsteht eine eigene App namens „FoodStock Test“. Die installierte App und
+ihre Anmeldung bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
 deinstalliert am Ende die normale App.
 
 ```bash

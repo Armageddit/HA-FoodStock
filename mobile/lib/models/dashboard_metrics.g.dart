@@ -22,6 +22,15 @@ Map<String, dynamic> _$ExpiringMetricsToJson(ExpiringMetrics instance) =>
       'upcoming': instance.upcoming,
     };
 
+MaintenanceMetrics _$MaintenanceMetricsFromJson(Map<String, dynamic> json) =>
+    MaintenanceMetrics(
+      due: (json['due'] as num).toInt(),
+      soon: (json['soon'] as num).toInt(),
+    );
+
+Map<String, dynamic> _$MaintenanceMetricsToJson(MaintenanceMetrics instance) =>
+    <String, dynamic>{'due': instance.due, 'soon': instance.soon};
+
 DashboardMetrics _$DashboardMetricsFromJson(Map<String, dynamic> json) =>
     DashboardMetrics(
       inventoryUnits: (json['inventory_units'] as num).toInt(),
@@ -29,6 +38,11 @@ DashboardMetrics _$DashboardMetricsFromJson(Map<String, dynamic> json) =>
         json['expiring'] as Map<String, dynamic>,
       ),
       shoppingItems: (json['shopping_items'] as num).toInt(),
+      maintenance: json['maintenance'] == null
+          ? null
+          : MaintenanceMetrics.fromJson(
+              json['maintenance'] as Map<String, dynamic>,
+            ),
     );
 
 Map<String, dynamic> _$DashboardMetricsToJson(DashboardMetrics instance) =>
@@ -36,4 +50,5 @@ Map<String, dynamic> _$DashboardMetricsToJson(DashboardMetrics instance) =>
       'inventory_units': instance.inventoryUnits,
       'expiring': instance.expiring,
       'shopping_items': instance.shoppingItems,
+      'maintenance': instance.maintenance,
     };
