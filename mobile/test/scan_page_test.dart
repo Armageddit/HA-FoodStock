@@ -940,36 +940,40 @@ void main() {
       await close(t);
     });
 
-    testWidgets('verschwindet der Lagerort hinter der Frage, wird nicht woanders eingelagert', (t) async {
-      missing(3);
-      await open(t);
-      ocr.nextBarcode = milk;
-      await run(t);
-      ocr.nextBarcode = null;
-      await tap(t, 'Ohne MHD');
-      await t.ensureVisible(find.byType(DropdownButton<int>));
-      await t.tap(find.byType(DropdownButton<int>));
-      await run(t, 5);
-      await tap(t, 'Keller');
-      await tap(t, 'Einlagern');
-      expect(find.text(question), findsOneWidget);
-      backend.locations.first['active'] = false;
-      for (final state in [
-        AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
-        AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
-      ]) {
-        t.binding.handleAppLifecycleStateChanged(state);
-      }
-      await run(t, 10);
-      await tap(t, 'Nein, es ist 1');
-      await run(t, 5);
-      expect(backend.sent('POST', '/inventory'), isEmpty);
-      expect(find.textContaining('Den gewählten Lagerort gibt es nicht mehr'), findsOneWidget);
-      await tap(t, 'Einlagern');
-      await tap(t, 'Nein, es ist 1');
-      expect(bodyOf(backend.sent('POST', '/inventory').single)['storage_location_id'], 2);
-      await close(t);
-    });
+    for (final (what, left) in [('', 3), (', auch wenn zugleich weniger fehlt', 2)]) {
+      testWidgets('verschwindet der Lagerort hinter der Frage, wird nicht woanders eingelagert$what', (t) async {
+        missing(3);
+        await open(t);
+        ocr.nextBarcode = milk;
+        await run(t);
+        ocr.nextBarcode = null;
+        await tap(t, 'Ohne MHD');
+        await t.ensureVisible(find.byType(DropdownButton<int>));
+        await t.tap(find.byType(DropdownButton<int>));
+        await run(t, 5);
+        await tap(t, 'Keller');
+        await tap(t, 'Einlagern');
+        expect(find.text(question), findsOneWidget);
+        backend.locations.first['active'] = false;
+        backend.inventory.last['quantity'] = left;
+        for (final state in [
+          AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, //
+          AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+        ]) {
+          t.binding.handleAppLifecycleStateChanged(state);
+        }
+        await run(t, 10);
+        await tap(t, 'Nein, es ist 1');
+        await run(t, 5);
+        expect(backend.sent('POST', '/inventory'), isEmpty);
+        expect(find.textContaining('Den gewählten Lagerort gibt es nicht mehr'), findsOneWidget);
+        await tap(t, 'Einlagern');
+        expect(find.textContaining('$left Stück wurden schon vorher entnommen.'), findsOneWidget);
+        await tap(t, 'Nein, es ist 1');
+        expect(bodyOf(backend.sent('POST', '/inventory').single)['storage_location_id'], 2);
+        await close(t);
+      });
+    }
 
     for (final (gap, quantity, text, answer, settle, left, stock, done) in [
       (2, 6, '2 Stück wurden schon vorher entnommen. Waren sie aus diesen 6?', 'Ja, dann sind es noch 4', true, [4], 4,
