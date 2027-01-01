@@ -2,8 +2,8 @@ import logging
 import os
 from time import monotonic, sleep
 
-from sqlalchemy import create_engine
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -21,12 +21,12 @@ class Base(DeclarativeBase):
     pass
 
 
-def without_secrets(text: str) -> str:
+def without_secrets(message: str) -> str:
     """The driver's message on one line, without user name and password."""
-    text = " ".join(text.split())
+    message = " ".join(message.split())
     for secret in (engine.url.password, engine.url.username):
-        if secret: text = text.replace(str(secret), "***")
-    return text
+        if secret: message = message.replace(str(secret), "***")
+    return message
 
 
 def wait_until_ready():
@@ -48,3 +48,24 @@ def wait_until_ready():
         if not waiting: log.warning("Datenbank: noch nicht bereit, neuer Versuch alle %s Sekunden, höchstens %s Sekunden lang", RETRY_SECONDS, WAIT_SECONDS)
         waiting = True
         sleep(RETRY_SECONDS)
+
+
+def add_new_columns():
+    """Add what create_all() leaves out, because it only creates whole tables.
+
+    The default fills existing rows. It also keeps the table usable for an older version after a downgrade.
+    """
+    try:
+        with engine.begin() as db:
+            if "package_size" in {column["name"] for column in inspect(db).get_columns("products")}: return
+            # Without a limit, a forgotten transaction in another program would block the start without any message.
+            if db.dialect.name == "postgresql": db.execute(text("SET LOCAL lock_timeout = '30s'"))
+            db.execute(text("ALTER TABLE products ADD COLUMN package_size INTEGER NOT NULL DEFAULT 1"))
+        log.info("Datenbank: Spalte package_size in products ergänzt"); return
+    except DBAPIError as error:
+        match getattr(error.orig, "sqlstate", None):
+            case "42701": return  # duplicate_column: another start was faster.
+            case "55P03": problem = "Ein anderes Programm blockiert die Tabelle products. Bitte Programme wie pgAdmin schließen und das Add-on neu starten."
+            case "42501": problem = "Die Tabelle products muss dem Datenbankbenutzer aus der Add-on-Konfiguration gehören (ALTER TABLE products OWNER TO …)."
+            case _: raise
+    raise RuntimeError(f"Das Update der Datenbank ist nicht möglich, es wurde nichts geändert. {problem}")

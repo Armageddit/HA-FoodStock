@@ -88,6 +88,19 @@ class AtTheSameTime(unittest.TestCase):
                 self.assertEqual((self.stock(p), self.shopping(p)), (expected, 9 - expected), (path, body))
         self.assertEqual(total, {"201 created": ROUNDS, "201 already_applied": 3 * ROUNDS, "200 consumed": 3 * ROUNDS, "200 corrected": 2 * ROUNDS, "200 already_applied": 15 * ROUNDS})
 
+    def test_a_withdrawal_is_undone_once(self):
+        """Also if different lines of it are sent, and while something else is taken."""
+        total = Counter()
+        for _ in range(ROUNDS):
+            p = self.product(minimum_stock=9); packages = [self.add(p, 2) for _ in range(3)]
+            self.send("POST", f"/products/{p}/consume", {"quantity": 5})
+            lines = [t["Transaction"]["id"] for t in self.http.get("/transactions").json() if t["Transaction"]["product_id"] == p and t["Transaction"]["event"] == "consumed"]
+            self.assertEqual(len(lines), 3)
+            total += self.together(*[("POST", f"/transactions/{line}/undo", None) for line in lines + lines[:2]], ("POST", f"/products/{p}/consume", {"quantity": 1}))
+            self.assertEqual((self.stock(p), self.shopping(p)), (5, 4))
+            self.assertEqual(sum(i["quantity"] for i in self.http.get("/inventory").json() if i["id"] in packages), 5)
+        self.assertEqual(total, {"200 undone": ROUNDS, "200 already_applied": 4 * ROUNDS, "200 consumed": ROUNDS})
+
     def test_one_operation_number_for_different_products_is_booked_once(self):
         total = Counter()
         for _ in range(ROUNDS):

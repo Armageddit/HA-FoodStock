@@ -20,7 +20,7 @@ from threading import Condition
 from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import quote
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
 import jwt
@@ -37,11 +37,11 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
-from app.database import Base, SessionLocal, engine, wait_until_ready
+from app.database import Base, SessionLocal, add_new_columns, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 
-API_VERSION = "1.0.4"
+API_VERSION = "1.0.5"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -65,7 +65,7 @@ DB = Annotated[Session, Depends(db_session)]
 
 FIELD_NAMES = {
     "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
-    "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
+    "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "package_size": "Stück pro Packung", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
     "product_id": "Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
 }
 PROBLEMS = {
@@ -88,6 +88,11 @@ def without_nul(text: str) -> str:
     if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")  # PostgreSQL cannot store it.
     return text
 Text = Annotated[str, AfterValidator(without_nul)]
+def not_reserved(operation_id: UUID) -> UUID:
+    """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
+    if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
+    return operation_id
+OperationId = Annotated[UUID, AfterValidator(not_reserved)]
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
@@ -119,6 +124,7 @@ class ProductIn(BaseModel):
     default_storage_location_id: int | None = None
     minimum_stock: int = Field(default=0, ge=0, le=MAX_STOCK_TARGET)
     ideal_stock: int | None = Field(default=None, ge=0, le=MAX_STOCK_TARGET)
+    package_size: int = Field(default=1, ge=1, le=1000, description="Pieces in one package, 10 for a carton of eggs. Clients suggest it as the quantity to store, all quantities stay in pieces")
 
     @field_validator("barcode")
     @classmethod
@@ -130,23 +136,23 @@ class ProductOut(BaseModel):
     """Has no limits on purpose: values stored by older versions must stay readable."""
     model_config = ConfigDict(from_attributes=True)
     barcode: str | None; name: str; manufacturer: str | None; category: str | None; unit: str
-    default_storage_location_id: int | None; minimum_stock: int; ideal_stock: int | None
+    default_storage_location_id: int | None; minimum_stock: int; ideal_stock: int | None; package_size: int
     id: int; image_path: str | None; active: bool; created_at: datetime; updated_at: datetime
     stock: int = 0
     surplus: int = Field(default=0, description="By how much the packages in `GET /inventory` exceed `stock`. Only possible with data from before 1.0.4, a correction resolves it")
 class InventoryIn(BaseModel):
     product_id: int; quantity: int = Field(default=1, ge=1, le=1000)
     expiration_date: date | None = None; storage_location_id: int | None = None
-    save_expiration_image: bool = False; client_operation_id: UUID | None = None
+    save_expiration_image: bool = False; client_operation_id: OperationId | None = None
     settle_missing: bool = Field(default=False, description="What is missing was taken from this new package. Has no effect if nothing is missing or other packages are listed")
 class ConsumeIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
-    inventory_id: int | None = None; client_operation_id: UUID | None = None
+    inventory_id: int | None = None; client_operation_id: OperationId | None = None
 class PackageIn(BaseModel): inventory_id: int; quantity: int = Field(ge=1)
 class CorrectIn(BaseModel):
     quantity_delta: int = Field(ge=-1000, le=1000); reason: Text = Field(min_length=3, max_length=1000)
     packages: list[PackageIn] | None = Field(default=None, description="The packages that are gone. Required if it is not clear which ones")
-    client_operation_id: UUID | None = None
+    client_operation_id: OperationId | None = None
 
     @field_validator("packages")
     @classmethod
@@ -156,19 +162,19 @@ class CorrectIn(BaseModel):
 class ShoppingUpdate(BaseModel): status: ShoppingStatus
 class BookingOut(BaseModel):
     """`already_applied` means that the same `client_operation_id` was booked before and nothing has changed now."""
-    status: Literal["created", "consumed", "corrected", "already_applied"]
+    status: Literal["created", "consumed", "corrected", "undone", "already_applied"]
     inventory_id: int = Field(default=None, description="Only for `created`")
     stock: int
 class InventoryOut(BaseModel):
     id: int; product_id: int; product_name: str; manufacturer: str | None; unit: str; quantity: int
-    expiration_date: date | None; storage_location_id: int | None; status: InventoryStatus
+    expiration_date: date | None; storage_location_id: int | None; status: InventoryStatus; added_at: datetime
 class ShoppingOut(BaseModel): product_id: int; name: str; manufacturer: str | None; unit: str; quantity: int; status: ShoppingStatus
 class ShoppingStatusOut(BaseModel): status: ShoppingStatus
 class TransactionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int; product_id: int; inventory_id: int | None; user_id: int; event: str; quantity_delta: int
     reason: str | None; client_operation_id: UUID | None; created_at: datetime
-class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str; expiration_date: date | None = Field(description="Expiration date of the package that was changed")
+class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str; expiration_date: date | None = Field(description="Expiration date of the package that was changed"); undone: bool | None = Field(description="Whether this withdrawal was undone. Null for everything that is not a withdrawal and cannot be undone")
 class ExpiringCounts(BaseModel): expired: int; urgent: int; soon: int; upcoming: int
 class DashboardOut(BaseModel): inventory_units: int; expiring: ExpiringCounts; shopping_items: int
 class PromptOut(BaseModel): prompt: str
@@ -339,6 +345,9 @@ def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
 def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int, operation_id: UUID | None, reason: str | None, inventory_id: int | None = None):
     db.add(Transaction(product_id=product_id, user_id=user_id, inventory_id=inventory_id, event=event, quantity_delta=delta, reason=reason, client_operation_id=operation_id))
+def undo_id(transaction_id: int) -> UUID:
+    """The operation number of the booking that undoes a line of history. It is unique, so each line is undone only once."""
+    return uuid5(NAMESPACE_URL, f"foodstock/transactions/{transaction_id}/undo")
 def book(db: Session, product_id: int, user: User, operation_id: UUID | None, booking: Callable[[Product], dict]) -> dict:
     """Run a booking and update the shopping list. The same operation is booked once, however often and fast it is sent."""
     with locked(db, product_id) as p:
@@ -381,7 +390,7 @@ def startup():
         raise RuntimeError("JWT_SECRET muss ein eigener geheimer Wert mit mindestens 32 Zeichen sein.")
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
     wait_until_ready()
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(engine); add_new_columns()
     username, password = os.getenv("INITIAL_ADMIN_USERNAME"), os.getenv("INITIAL_ADMIN_PASSWORD")
     with SessionLocal() as db:
         has_users = db.scalar(select(User.id).limit(1)) is not None
@@ -772,7 +781,7 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
 def inventory_rows(db: Session, *conditions) -> list[dict]:
     """Inventory entries with their product data, earliest expiration date first."""
     rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at, Inventory.id)).all()
-    return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status} for i, name, manufacturer, unit in rows]
+    return [{"id": i.id, "product_id": i.product_id, "product_name": name, "manufacturer": manufacturer, "unit": unit, "quantity": i.quantity, "expiration_date": i.expiration_date, "storage_location_id": i.storage_location_id, "status": i.status, "added_at": i.added_at} for i, name, manufacturer, unit in rows]
 
 @app.get("/inventory", response_model=list[InventoryOut], tags=["inventory"])
 def inventory(_: CurrentUser, db: DB, status_filter: InventoryStatus = InventoryStatus.ACTIVE):
@@ -793,7 +802,44 @@ def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db
         item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": data.status}
 @app.get("/transactions", response_model=list[TransactionRow], tags=["audit"])
 def transactions(_: Admin, db: DB, limit: int = Query(default=100, ge=1, le=500)):
-    return [dict(row) for row in db.execute(select(Transaction, Product.name, User.username, Inventory.expiration_date).join(Product, Transaction.product_id == Product.id).join(User, Transaction.user_id == User.id).outerjoin(Inventory, Transaction.inventory_id == Inventory.id).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)).mappings()]
+    rows = db.execute(select(Transaction, Product.name, User.username, Inventory.expiration_date).join(Product, Transaction.product_id == Product.id).join(User, Transaction.user_id == User.id).outerjoin(Inventory, Transaction.inventory_id == Inventory.id).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)).mappings().all()
+    undo = {row["Transaction"].id: undo_id(row["Transaction"].id) for row in rows if row["Transaction"].event == "consumed"}
+    done = set(db.scalars(select(Transaction.client_operation_id).where(Transaction.client_operation_id.in_(undo.values()))))
+    return [{**row, "undone": undo[row["Transaction"].id] in done if row["Transaction"].id in undo else None} for row in rows]
+@app.post("/transactions/{transaction_id}/undo", response_model=BookingOut, response_model_exclude_unset=True, tags=["audit"], responses=problems({404: "Unknown transaction", 409: "Not a withdrawal, or its missing stock was settled in the meantime. Nothing is booked", **BUSY}))
+def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
+    """Put back what was taken by mistake, into the same packages with their date and location.
+
+    One withdrawal can have several lines of history, one for each package. They are undone together,
+    whichever of them is given. The history keeps them and gets a line `corrected` for each.
+    """
+    chosen = db.get(Transaction, transaction_id)
+    if not chosen: raise HTTPException(404, "Diese Buchung gibt es nicht")
+    if chosen.event != "consumed": raise HTTPException(409, "Nur Auslagerungen lassen sich rückgängig machen")
+    # All lines of a booking are written in one database transaction and have its start as their time.
+    # The database compares it with itself, because SQLite stores it in another format than Python sends.
+    time = select(Transaction.created_at).where(Transaction.id == chosen.id).scalar_subquery()
+    lines = list(db.scalars(select(Transaction).where(Transaction.product_id == chosen.product_id, Transaction.user_id == chosen.user_id, Transaction.event == "consumed", Transaction.created_at == time).order_by(Transaction.id)))
+    taken = [(line.id, line.inventory_id, -line.quantity_delta) for line in lines]
+    def put_back(p: Product) -> dict:
+        listed, _ = amounts(db, p.id); restored = []
+        for line_id, inventory_id, quantity in taken:
+            entry = db.get(Inventory, inventory_id, populate_existing=True)
+            if entry.status in (InventoryStatus.MISSING, InventoryStatus.DELETED):
+                if entry.quantity < quantity: raise HTTPException(409, "Die Fehlmenge aus dieser Auslagerung ist inzwischen ausgeglichen. Bitte stattdessen den Bestand korrigieren")
+                entry.quantity -= quantity
+                if entry.quantity == 0: entry.status = InventoryStatus.DELETED
+            else:
+                entry.quantity += quantity; entry.status, entry.consumed_at = InventoryStatus.ACTIVE, None; restored.append((entry, quantity))
+            add_audit(db, p.id, user.id, "corrected", quantity, undo_id(line_id), "Auslagerung rückgängig gemacht", inventory_id); db.flush()
+        _, missing = amounts(db, p.id)
+        # Taken after this withdrawal, when nothing was listed any more: it came from the packages that are back now.
+        if restored and missing and not listed:
+            parts = earliest([entry for entry, _ in restored], missing); used = sum(quantity for _, quantity in parts)
+            record(db, p, user, "corrected", take(db, p, user, parts, 0), "danach schon entnommen", None)
+            record(db, p, user, "corrected", settle_missing(db, p, used), "Fehlmenge mit der zurückgelegten Packung verrechnet", None)
+        return {"status": "undone"}
+    return book(db, chosen.product_id, user, undo_id(taken[0][0]), put_back)
 
 def openapi() -> dict:
     """FastAPI's description of the API, completed by the answers it cannot know: missing login, missing rights, invalid input."""

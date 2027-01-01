@@ -64,6 +64,7 @@ class Product(Base):
     default_storage_location_id: Mapped[int | None] = mapped_column(ForeignKey("storage_locations.id"))
     minimum_stock: Mapped[int] = mapped_column(Integer, default=0)
     ideal_stock: Mapped[int | None] = mapped_column(Integer)
+    package_size: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # Since 1.0.5, see add_new_columns().
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
