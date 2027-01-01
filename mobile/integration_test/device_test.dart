@@ -770,5 +770,45 @@ void main() {
     await t.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('9 Bestand nach Ort und Datum filtern', (t) async {
+    await startApp(t, _url);
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, name = 'Filter $run';
+    final inventory = InventoryService(), locations = StorageLocationService();
+    final cold = await locations.create('Kalt $run'), dry = await locations.create('Trocken $run');
+    final id = (await ProductService().createProduct(barcode: _ean(run, 9), name: name)).id;
+    final soon = DateUtils.dateOnly(DateTime.now()).add(const Duration(days: 5, hours: 12));
+    for (final (place, until, quantity) in [(cold, soon, 2), (dry, DateTime(2033, 1, 20), 3)]) {
+      await inventory.add(
+          productId: id, quantity: quantity, expirationDate: until, storageLocationId: place.id, operationId: const Uuid().v4());
+    }
+
+    await openTab(t, 'Bestand');
+    await t.enterText(find.widgetWithText(TextField, 'Suchen'), name);
+    await closeKeyboard(t);
+    await wait(t, () => find.textContaining('5 Stück').evaluate().length == 1, 'beide Packungen');
+    final open = find.byTooltip('Filtern und sortieren'), show = find.text('1 Produkt anzeigen');
+    await tapOn(t, open);
+    await wait(t, () => sees('Lagerort'), 'Filter offen');
+    await t.pump(const Duration(milliseconds: 500));
+    await tapOn(t, find.text('Trocken $run'));
+    await tapOn(t, show);
+    await wait(t, () => show.evaluate().isEmpty, 'Filter geschlossen');
+    await wait(t, () => find.textContaining('3 von 5 Stück').evaluate().length == 1, 'nur ein Ort');
+    await tapOn(t, find.byTooltip('Filter aufheben'));
+    await wait(t, () => find.textContaining('von 5').evaluate().isEmpty, 'Filter aufgehoben');
+    await tapOn(t, open);
+    await wait(t, () => sees('Ablaufdatum'), 'Filter wieder offen');
+    await t.pump(const Duration(milliseconds: 500));
+    await tapOn(t, find.text('Nächste 7 Tage'));
+    final dated = (await inventory.getInventoryForProduct(id)).first.added != null;
+    if (dated) await tapOn(t, find.text('Heute'));
+    await tapOn(t, show);
+    await wait(t, () => show.evaluate().isEmpty, 'Filter geschlossen');
+    await wait(t, () => find.textContaining('2 von 5 Stück').evaluate().length == 1, 'nach Datum');
+    _log('Nach Ort und Ablauf gefiltert${dated ? ', dazu nach dem Tag des Einlagerns' : ''}');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
   tearDownAll(() => _log('FERTIG'));
 }

@@ -114,11 +114,14 @@ class FakeBackend {
       ..['updated_at'] = '2026-01-02T00:00:${'${++_changes}'.padLeft(2, '0')}';
   }
 
-  void stockUp(int productId, int quantity, String? date, {int? location}) => inventory.add({
+  /// [added] ist UTC ohne Zeitzone wie bei [log].
+  void stockUp(int productId, int quantity, String? date, {int? location, String added = '2026-01-01T12:00:00'}) =>
+      inventory.add({
         'id': inventory.length + 1, 'product_id': productId, //
         'product_name': products.firstWhere((p) => p['id'] == productId)['name'], 'unit': 'Stück', //
         'manufacturer': products.firstWhere((p) => p['id'] == productId)['manufacturer'],
         'quantity': quantity, 'expiration_date': date, 'storage_location_id': location, 'status': 'active',
+        if (version == '1.0.5') 'added_at': added,
       });
 
   /// Packungen, deren MHD in [from] bis [to] Tagen ist.

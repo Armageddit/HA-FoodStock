@@ -12,7 +12,9 @@ import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
+import 'stock_filter.dart';
 import 'widgets/product_image.dart';
+import 'widgets/stock_filter_sheet.dart';
 import 'widgets/tab_loader.dart';
 import 'widgets/waiting_bookings.dart';
 
@@ -38,6 +40,10 @@ typedef _Stock = (
 class _InventoryListPageState extends State<InventoryListPage> {
   final _outbox = Outbox();
   String _search = '';
+
+  /// Gilt, solange die App läuft. Gespeichert könnte er später Packungen verstecken.
+  StockFilter _filter = const StockFilter();
+  _Stock _stock = const ([], [], {}, {}); // was gerade zu sehen ist
   final _booking = <int>{};
 
   Future<_Stock> _load() async {
@@ -103,7 +109,14 @@ class _InventoryListPageState extends State<InventoryListPage> {
       appBar: AppBar(title: const Text('Bestand')),
       body: Column(
         children: [
-          SearchField(onChanged: (v) => setState(() => _search = v)),
+          SearchField(
+            onChanged: (v) => setState(() => _search = v),
+            action: IconButton(
+              tooltip: 'Filtern und sortieren',
+              onPressed: _openFilter,
+              icon: const Icon(Icons.filter_list),
+            ),
+          ),
           const WaitingBookings(),
           Expanded(
             child: TabLoader(
@@ -111,7 +124,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
               load: _load,
               offline: _offline,
               reloadOn: _outbox.changed,
-              builder: (context, data, reload) => _list(data, reload),
+              builder: (context, data, reload) => _list(_stock = data, reload),
             ),
           ),
         ],
@@ -120,27 +133,70 @@ class _InventoryListPageState extends State<InventoryListPage> {
   }
 
   static String _title(InventoryEntry e) => brandedName(e.productName, e.manufacturer);
+  static Map<int, String> _names(_Stock stock) => {for (final l in stock.$2) l.id: l.name};
+
+  Future<void> _openFilter() {
+    FocusScope.of(context).unfocus();
+    return showStockFilter(
+      context,
+      filter: _filter.known(_names(_stock)),
+      places: _names(_stock),
+      hasAdded: _stock.$1.any((e) => e.isStored && e.added != null),
+      count: (filter) => filter.apply(_stock.$1, _names(_stock), _search).length,
+      onChanged: (filter) => setState(() => _filter = filter),
+    );
+  }
+
+  /// Was gerade gefiltert ist. So fällt auf, dass etwas fehlt, und es lässt sich einzeln aufheben.
+  Widget _activeFilters(StockFilter filter, Map<int, String> names) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            for (final (text, without) in [
+              if (filter.places.isNotEmpty)
+                (filter.places.map((p) => names[p] ?? 'Ohne Lagerort').join(', '), filter.withPlaces(const {})),
+              if (filter.expiry case final rule?) ('MHD: ${rule.label}', filter.withExpiry(null)),
+              if (filter.added case final rule?) ('Eingelagert: ${rule.label}', filter.withAdded(null)),
+            ])
+              InputChip(
+                label: Text(text),
+                deleteButtonTooltipMessage: 'Filter aufheben',
+                onPressed: _openFilter,
+                onDeleted: () => setState(() => _filter = without),
+              ),
+          ],
+        ),
+      );
 
   Widget _list(_Stock stock, Future<void> Function() reload) {
-    final (entries, locations, images, barcodes) = stock;
-    final names = {for (final l in locations) l.id: l.name};
+    final (entries, _, images, barcodes) = stock;
+    final names = _names(stock), filter = _filter.known(names);
     final choice = ServerVersion.isRecent;
-    final groups = <int, List<InventoryEntry>>{};
-    for (final e in entries) {
-      if (_title(e).toLowerCase().contains(_search)) groups.putIfAbsent(e.productId, () => []).add(e);
-    }
-    if (groups.isEmpty) return EmptyHint(_search.isEmpty ? 'Noch nichts eingelagert.' : 'Kein Treffer.');
-    final products = groups.values.toList()
-      ..sort((a, b) => _title(a.first).toLowerCase().compareTo(_title(b.first).toLowerCase()));
+    final products = filter.apply(entries, names, _search);
+    final Widget list = products.isEmpty
+        ? EmptyHint(entries.isEmpty ? 'Noch nichts eingelagert.' : 'Kein Treffer.')
+        : _products(products, names, images, barcodes, choice, reload);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (filter.count > 0) _activeFilters(filter, names),
+        Expanded(key: const ValueKey('list'), child: list), // behält beim Filtern seine Stelle
+      ],
+    );
+  }
 
+  Widget _products(List<({List<InventoryEntry> shown, List<InventoryEntry> all})> products, Map<int, String> names,
+      Map<int, String> images, Map<int, String> barcodes, bool choice, Future<void> Function() reload) {
+    int sum(List<InventoryEntry> batches) => batches.fold(0, (sum, e) => sum + e.quantity);
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       itemCount: products.length,
       itemBuilder: (context, i) {
-        final batches = products[i];
+        final (shown: batches, :all) = products[i];
         final first = batches.first; // frühestes MHD, das Backend sortiert danach
         final barcode = barcodes[first.productId];
-        final total = batches.fold(0, (sum, e) => sum + e.quantity);
+        final amount = batches.length == all.length ? '${sum(all)}' : '${sum(batches)} von ${sum(all)}';
         return ExpansionTile(
           key: PageStorageKey(first.productId),
           leading: Row(
@@ -152,12 +208,13 @@ class _InventoryListPageState extends State<InventoryListPage> {
             ],
           ),
           title: Text(_title(first)),
-          subtitle: Text('$total ${first.unit}, ${expiryText(first.expirationDate)}'),
+          subtitle: Text('$amount ${first.unit}, ${expiryText(first.expirationDate)}'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: [
             for (final e in batches)
-              _batch(e, names[e.storageLocationId], barcode, choice ? reload : null, first: e == first),
-            if (!choice)
+              _batch(e, names[e.storageLocationId], barcode, choice ? reload : null, first: e == all.first),
+            // Ein älterer Server nimmt immer die zuerst ablaufende, auch wenn sie ausgeblendet ist.
+            if (!choice && first == all.first)
               Align(
                 alignment: Alignment.centerRight,
                 child: FilledButton.tonalIcon(
@@ -187,7 +244,9 @@ class _InventoryListPageState extends State<InventoryListPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('${e.quantity} × ${expiryText(e.expirationDate)}'),
-                  if (place != null) Text(place, style: Theme.of(context).textTheme.bodySmall),
+                  if (place != null || e.added != null)
+                    Text([?place, if (e.added case final day?) 'eingelagert am ${formatDate(day)}'].join(', '),
+                        style: Theme.of(context).textTheme.bodySmall),
                 ],
               ),
             ),
@@ -208,18 +267,26 @@ class _InventoryListPageState extends State<InventoryListPage> {
 
 class SearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
-  const SearchField({super.key, required this.onChanged});
+  final Widget? action; // Knopf rechts daneben
+  const SearchField({super.key, required this.onChanged, this.action});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: TextField(
-          onChanged: (v) => onChanged(v.trim().toLowerCase()),
-          decoration: const InputDecoration(
-            hintText: 'Suchen',
-            prefixIcon: Icon(Icons.search),
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
+        padding: EdgeInsets.fromLTRB(16, 0, action == null ? 16 : 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                onChanged: (v) => onChanged(v.trim().toLowerCase()),
+                decoration: const InputDecoration(
+                  hintText: 'Suchen',
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            ?action,
+          ],
         ),
       );
 }

@@ -263,12 +263,14 @@ void main() {
     Future<List<(DateTime?, int)>> packages() async =>
         [for (final e in await inventory.getInventoryForProduct(product.id)) (e.expirationDate, e.quantity)];
     final before = await packages();
+    final added = (await inventory.getInventoryForProduct(product.id)).map((e) => e.added?.difference(DateTime.now()).inMinutes);
     expect(await inventory.consume(productId: product.id, quantity: 3, operationId: id()), 1);
 
     final taken = (await history.getTransactions()).where((t) => t.productId == product.id && t.event == 'consumed');
     expect(taken, hasLength(2));
     expect(taken.first.sameBooking(taken.last), isTrue);
     if (taken.first.undone == null) return; // Ein älterer Server kennt das nicht, dann fehlt der Knopf.
+    expect(added, [0, 0], reason: 'Zeitpunkt des Einlagerns in Ortszeit');
     for (var i = 0; i < 2; i++) {
       expect(await history.undo(taken.first), 4);
     }

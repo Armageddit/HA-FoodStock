@@ -80,6 +80,14 @@ suggests 10 as the quantity and offers a button for each further package. Consum
 a new product, the user can have the entered quantity remembered as its package size. Administrators can change it
 on the product page.
 
+## Finding Stock
+
+The stock page can be filtered by storage location, by expiration date and by the day of storing, each with
+presets or a range of days. It can be sorted by name, expiration date or the latest intake. Several
+locations are alternatives, the different conditions must all be met. A product shows only its matching
+packages, with the total next to it (`2 von 5 Stück`). Active filters stay visible above the list and are
+not saved when the app is closed. The day of storing needs FoodStock 1.0.5 (`added_at`).
+
 ## Consumption
 
 The mobile client sends the product and the quantity. Without a package, the backend takes the packages that expire first (FEFO).

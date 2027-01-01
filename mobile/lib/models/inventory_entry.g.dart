@@ -19,6 +19,7 @@ InventoryEntry _$InventoryEntryFromJson(Map<String, dynamic> json) =>
           : DateTime.parse(json['expiration_date'] as String),
       storageLocationId: (json['storage_location_id'] as num?)?.toInt(),
       status: json['status'] as String,
+      addedAt: json['added_at'] as String?,
     );
 
 Map<String, dynamic> _$InventoryEntryToJson(InventoryEntry instance) =>
@@ -32,4 +33,5 @@ Map<String, dynamic> _$InventoryEntryToJson(InventoryEntry instance) =>
       'expiration_date': instance.expirationDate?.toIso8601String(),
       'storage_location_id': instance.storageLocationId,
       'status': instance.status,
+      'added_at': instance.addedAt,
     };

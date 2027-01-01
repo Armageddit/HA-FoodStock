@@ -1,5 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import 'transaction.dart' show localTime;
+
 part 'inventory_entry.g.dart';
 
 /// Eine Charge aus `GET /inventory`.
@@ -14,6 +16,7 @@ class InventoryEntry {
   final DateTime? expirationDate;
   final int? storageLocationId;
   final String status; // active, consumed, missing, deleted
+  final String? addedAt; // Text vom Server, ab 1.0.5
 
   InventoryEntry({
     required this.id,
@@ -25,7 +28,11 @@ class InventoryEntry {
     this.expirationDate,
     this.storageLocationId,
     required this.status,
+    this.addedAt,
   });
+
+  /// Wann die Packung eingelagert wurde, in Ortszeit.
+  late final DateTime? added = addedAt == null ? null : localTime(addedAt!);
 
   /// false bei einer Packung, deren Einlagern noch auf den Server wartet. Erst
   /// er vergibt die Nummer, mit der man sie gezielt auslagern kann.

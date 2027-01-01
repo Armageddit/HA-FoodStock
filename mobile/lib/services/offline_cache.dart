@@ -173,6 +173,7 @@ List<InventoryEntry> stockAfterAdding(List<InventoryEntry> stock, PendingBooking
         quantity: left,
         expirationDate: date,
         storageLocationId: b.locationId,
+        addedAt: b.createdAt.toUtc().toIso8601String(),
         status: 'active',
       ),
     );
