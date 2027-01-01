@@ -731,6 +731,9 @@ void main() {
       await press(t, find.byType(DropdownButton<int>));
       await run(t, 5);
       await tap(t, 'Kühlschrank');
+      await press(t, find.text('Packung'));
+      expect(find.text('12'), findsOneWidget);
+      expect(find.text('Eine Packung hat 6 Stück'), findsOneWidget, reason: 'mehr Packungen machen sie nicht größer');
       backend.offline = true;
       await tap(t, 'Einlagern');
       await run(t, 20);
@@ -744,7 +747,57 @@ void main() {
       await Outbox().flush();
       await run(t, 5);
       expect(backend.products.single, containsPair('package_size', 6));
-      expect(backend.inventory.single, containsPair('quantity', 6));
+      expect(backend.inventory.single, containsPair('quantity', 12));
+      await close(t);
+    });
+
+    testWidgets('eine von Hand gewählte Menge ändert der Server nicht mehr', (t) async {
+      for (final byHand in [false, true]) {
+        SharedPreferences.setMockInitialValues({});
+        backend = FakeBackend()..version = '1.0.5';
+        backend
+          ..addProduct(eggs, 'Eier', location: 2, packageSize: 10)
+          ..offline = true;
+        await open(t);
+        await scan(t);
+        await run(t, 20);
+        await tap(t, 'Ohne MHD');
+        if (byHand) {
+          await press(t, find.byTooltip('Mehr'));
+          await press(t, find.byTooltip('Weniger'));
+        }
+        expect(find.text('1'), findsOneWidget);
+        backend.offline = false;
+        await tap(t, 'Produkt erneut suchen');
+        await run(t, 20);
+        expect(find.text('Eine Packung hat 10 Stück'), findsOneWidget);
+        expect(find.text(byHand ? '1' : '10'), findsOneWidget);
+        await close(t);
+      }
+    });
+
+    testWidgets('die Zahl lässt sich auch eintippen, mit großer Schrift in einer Zeile', (t) async {
+      backend.addProduct(eggs, 'Eier', location: 2, packageSize: 10);
+      await open(t);
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      await tap(t, '10');
+      final field = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
+      for (final wrong in ['', '0', '1001']) {
+        await t.enterText(field, wrong);
+        await t.pump();
+        expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'OK')).onPressed, isNull, reason: wrong);
+      }
+      await t.enterText(field, '240');
+      await t.pump();
+      await tap(t, 'OK');
+      expect(find.text('240'), findsOneWidget);
+      final low = t.getSize(find.text('240')).height;
+      t.platformDispatcher.textScaleFactorTestValue = 1.9;
+      await t.pump();
+      expect(t.getSize(find.text('240')).height, lessThan(low * 1.9), reason: 'eine Zeile');
+      await tap(t, 'Einlagern');
+      expect(backend.inventory.single['quantity'], 240);
       await close(t);
     });
 
