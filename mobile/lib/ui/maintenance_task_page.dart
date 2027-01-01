@@ -101,11 +101,11 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
   }
 
   static Future<void> _restore(ScaffoldMessengerState messenger, MaintenanceTask t) async {
+    final server = ApiConfig.baseUrl;
     try {
       await MaintenanceService().restore(t.id);
       showNote(messenger, '„${t.name}“ ist wieder da.');
     } on FoodStockApiException catch (e) {
-      final server = ApiConfig.baseUrl;
       showNote(messenger, '„${t.name}“ ist noch entfernt. ${e.message}',
           undo: () => server == ApiConfig.baseUrl ? _restore(messenger, t) : null);
     }

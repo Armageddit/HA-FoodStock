@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/maintenance_task.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/maintenance_service.dart';
+import '../services/offline_cache.dart';
 import 'widgets/completes_tasks.dart' show showNote;
 import 'widgets/dialogs.dart' show confirmLeaving;
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
@@ -34,6 +35,9 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
 
   /// Versuche ohne Antwort. Vielleicht ist einer davon angekommen.
   final _tried = <MaintenanceTask>[];
+
+  /// Gab es schon vorher. Eine gleiche darunter ist nicht die eigene.
+  late final Future<Set<int>> _before;
   String? _error;
   late final Object _start;
 
@@ -43,6 +47,7 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
     // Weicht der Termin vom ausgerechneten ab, hat ihn schon jemand von Hand gewählt.
     if (_last == null || _proposal != _old?.dueDate) _chosen = _old?.dueDate;
     _start = _entered;
+    _before = OfflineCache.readMaintenance().then((saved) => {...?saved?.$1.map((t) => t.id)});
   }
 
   Object get _entered => (_name.text, _note.text, _count.text, _unit, _repeats, _last, _chosen);
@@ -106,23 +111,28 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
     });
     final messenger = ScaffoldMessenger.of(context);
     final name = _name.text.trim(), text = _note.text.trim(), note = text.isEmpty ? null : text;
-    final interval = _interval, due = _due, service = MaintenanceService();
-    Future<MaintenanceTask> update(MaintenanceTask old, DateTime? due) =>
-        service.update(old, name: name, note: note, interval: interval, dueDate: due, tried: _tried);
-    var sending = false;
+    final interval = _interval, service = MaintenanceService();
+    var due = _due, sending = false;
+    MaintenanceTask entered(DateTime? due) =>
+        MaintenanceTask(id: _old?.id ?? 0, name: name, note: note, interval: interval, dueDate: due);
     try {
       // Anders als beim Erledigen gibt es beim Anlegen keine Vorgangsnummer. Nach einer
       // verlorenen Antwort zeigt erst die Liste, ob die Aufgabe schon da ist.
-      final old = _old ?? (_tried.isEmpty ? null : (await service.getTasks()).where(_isTried).firstOrNull);
-      sending = true;
-      var saved = old == null
-          ? await service.create(name: name, note: note, interval: interval, dueDate: due!)
-          : await update(old, due);
-      // Hat sie gerade jemand erledigt, zählt der neue Abstand ab diesem Tag.
-      final last = saved.lastDoneOn;
-      if (_old != null && _chosen == null && due != _old.dueDate && last != null && last != _last) {
-        saved = await update(saved, interval?.after(last));
+      final before = await _before;
+      final old = _old ?? (_tried.isEmpty ? null : (await service.getTasks()).where((t) => _isTried(t, before)).firstOrNull);
+      final tried = [..._tried];
+      if (_old != null && _chosen == null && due != _old.dueDate) {
+        // Hat sie gerade jemand erledigt oder das zurückgenommen, zählt der neue Abstand ab dem richtigen Tag.
+        final now = (await service.getTasks()).where((t) => t.id == _old.id).firstOrNull;
+        if (now != null && now.lastDoneOn != _last) {
+          due = now.lastDoneOn == null ? now.dueDate : interval?.after(now.lastDoneOn!);
+          tried.add(entered(now.dueDate));
+        }
       }
+      sending = true;
+      final saved = old == null
+          ? await service.create(name: name, note: note, interval: interval, dueDate: due!)
+          : await service.update(old, name: name, note: note, interval: interval, dueDate: due, tried: tried);
       MaintenanceService.changed.value++;
       if (!mounted) return;
       showNote(
@@ -137,7 +147,7 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
       final problem = e is FoodStockApiException ? e : null;
       final open = sending && (problem == null || problem.isOffline || problem.statusCode >= 500 && problem.statusCode != 503);
       if (open) {
-        _tried.add(MaintenanceTask(id: _old?.id ?? 0, name: name, note: note, interval: interval, dueDate: due));
+        _tried.add(entered(due));
         // Nach „Zurück“ soll die Liste zeigen, was wirklich gilt.
         MaintenanceService.changed.value++;
       }
@@ -150,8 +160,9 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
     }
   }
 
-  bool _isTried(MaintenanceTask t) =>
+  bool _isTried(MaintenanceTask t, Set<int> before) =>
       t.lastDoneOn == null &&
+      !before.contains(t.id) &&
       _tried.any((a) => t.name == a.name && t.note == a.note && t.interval == a.interval && t.dueDate == a.dueDate);
 
   @override

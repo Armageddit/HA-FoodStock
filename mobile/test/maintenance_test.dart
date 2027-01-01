@@ -11,6 +11,7 @@ import 'package:foodstockmobile/models/dashboard_metrics.dart';
 import 'package:foodstockmobile/models/maintenance_task.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/inventory_service.dart' show isoDate;
 import 'package:foodstockmobile/services/maintenance_service.dart';
 import 'package:foodstockmobile/services/maintenance_setting.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
@@ -19,7 +20,7 @@ import 'package:foodstockmobile/ui/maintenance_form_page.dart';
 import 'package:foodstockmobile/ui/maintenance_page.dart';
 import 'package:foodstockmobile/ui/maintenance_task_page.dart';
 import 'package:foodstockmobile/ui/widgets/completes_tasks.dart';
-import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show formatDate;
+import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show daysUntil, formatDate;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
@@ -729,6 +730,20 @@ void main() {
       expect(find.byType(MaintenanceFormPage), findsNothing);
     });
 
+    testWidgets('eine ältere gleiche Aufgabe gilt nicht als der eigene Versuch', (t) async {
+      final month = const MaintenanceInterval(1, IntervalUnit.month).after(DateTime.parse(day(0)));
+      backend.addTask(filter, due: daysUntil(month), every: (1, 'month'));
+      expect(backend.tasks.single['due_date'], isoDate(month));
+      await show(t, const MaintenancePage());
+      await tap(t, find.text('Neue Aufgabe'));
+      await enter(t, name, filter);
+      backend.failFor = '/maintenance';
+      await tap(t, find.text('Anlegen'));
+      await enter(t, name, 'Filter Küche');
+      await tap(t, find.text('Anlegen'));
+      expect([for (final x in backend.tasks) x['name']], [filter, 'Filter Küche']);
+    });
+
     testWidgets('kam die Anfrage nicht an, legt der zweite Versuch an', (t) async {
       await show(t, const MaintenanceFormPage());
       await enter(t, name, filter);
@@ -787,6 +802,16 @@ void main() {
       await enter(t, count, '5');
       await tap(t, find.text('Speichern'));
       expect(backend.tasks.single['due_date'], day(35));
+      expect(backend.sent('PATCH', '/maintenance/1'), hasLength(1));
+    });
+
+    testWidgets('nimmt es gerade jemand zurück, bleibt die Aufgabe fällig', (t) async {
+      backend.addTask(filter, due: 0, every: (4, 'week'), doneOn: 0);
+      await edit(t);
+      await MaintenanceService().undo(1, 1);
+      await enter(t, count, '5');
+      await tap(t, find.text('Speichern'));
+      expect((backend.tasks.single['interval_count'], backend.tasks.single['due_date']), (5, day(0)));
     });
 
     testWidgets('ein neuer Abstand rechnet vom letzten Mal', (t) async {
