@@ -825,7 +825,7 @@ void main() {
     }
     final name = 'Filter ${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
     final field = find.widgetWithText(ListTile, 'Wartung'), toggle = find.widgetWithText(SwitchListTile, 'Wartungsaufgaben');
-    await wait(t, () => sees('Lagerorte'), 'Start geladen');
+    await wait(t, () => sees('Lebensmittel gesamt'), 'Start geladen');
     expect(field, findsNothing, reason: 'anfangs aus');
     await openTab(t, 'Optionen');
     await wait(t, () => toggle.evaluate().isNotEmpty && t.widget<SwitchListTile>(toggle).onChanged != null, 'Schalter');

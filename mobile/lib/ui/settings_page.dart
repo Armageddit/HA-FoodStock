@@ -131,104 +131,108 @@ class _SettingsPageState extends State<SettingsPage> {
     final titles = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
       appBar: AppBar(title: const Text('Einstellungen')),
-      body: ListView(
+      // Kein ListView: Der vergisst den aufgeklappten Server, sobald er aus dem Bild ist.
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: [
-          ..._account(user),
-          const Divider(height: 40),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.category_outlined),
-            title: const Text('Produkte'),
-            subtitle: const Text('Alles, was schon gescannt wurde, auch ohne Bestand'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _push(const ProductListPage()),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.restaurant_menu),
-            title: const Text('Rezeptvorschläge'),
-            subtitle: Text(_needs.isEmpty ? 'Ernährung und Allergien angeben' : _needs,
-                maxLines: 2, overflow: TextOverflow.ellipsis),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              await _push(const RecipeNeedsPage());
-              await _loadNeeds();
-            },
-          ),
-          ValueListenableBuilder(
-            valueListenable: MaintenanceSetting.enabled,
-            builder: (_, shown, _) => SwitchListTile(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ..._account(user),
+            const Divider(height: 40),
+            ListTile(
               contentPadding: EdgeInsets.zero,
-              secondary: const Icon(Icons.build_outlined),
-              title: const Text('Wartungsaufgaben'),
-              subtitle: Text(ServerVersion.hasMaintenance
-                  ? 'Zum Beispiel Wasserfilter wechseln. Was fällig ist, steht dann auf „Start“.'
-                  : ServerVersion.tooOld('Dafür', ServerVersion.maintenance)),
-              value: shown && ServerVersion.hasMaintenance,
-              onChanged: ServerVersion.hasMaintenance ? MaintenanceSetting.save : null,
+              leading: const Icon(Icons.category_outlined),
+              title: const Text('Produkte'),
+              subtitle: const Text('Alles, was schon gescannt wurde, auch ohne Bestand'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _push(const ProductListPage()),
             ),
-          ),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(top: 8, bottom: 8),
-            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-            shape: const Border(),
-            leading: const Icon(Icons.dns_outlined),
-            title: const Text('Server'),
-            subtitle: Text(ApiConfig.baseUrl),
-            children: [
-              Form(key: _form, child: ServerAddress(controller: _url)),
-              const SizedBox(height: 8),
-              FilledButton(onPressed: _saveUrl, child: const Text('Adresse speichern')),
-            ],
-          ),
-          const Divider(height: 40),
-          Text('Darstellung', style: titles),
-          const SizedBox(height: 12),
-          ValueListenableBuilder(
-            valueListenable: AppTheme.mode,
-            builder: (_, mode, _) => SegmentedButton<ThemeMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
-                ButtonSegment(value: ThemeMode.light, label: Text('Hell'), icon: Icon(Icons.light_mode)),
-                ButtonSegment(value: ThemeMode.dark, label: Text('Dunkel'), icon: Icon(Icons.dark_mode)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.restaurant_menu),
+              title: const Text('Rezeptvorschläge'),
+              subtitle: Text(_needs.isEmpty ? 'Ernährung und Allergien angeben' : _needs,
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                await _push(const RecipeNeedsPage());
+                await _loadNeeds();
+              },
+            ),
+            ValueListenableBuilder(
+              valueListenable: MaintenanceSetting.enabled,
+              builder: (_, shown, _) => SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.build_outlined),
+                title: const Text('Wartungsaufgaben'),
+                subtitle: Text(ServerVersion.hasMaintenance
+                    ? 'Zum Beispiel Filter wechseln. Fälliges steht auf „Start“.'
+                    : ServerVersion.tooOld('Dafür', ServerVersion.maintenance)),
+                value: shown && ServerVersion.hasMaintenance,
+                onChanged: ServerVersion.hasMaintenance ? MaintenanceSetting.save : null,
+              ),
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(top: 8, bottom: 8),
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              shape: const Border(),
+              leading: const Icon(Icons.dns_outlined),
+              title: const Text('Server'),
+              subtitle: Text(ApiConfig.baseUrl),
+              children: [
+                Form(key: _form, child: ServerAddress(controller: _url)),
+                const SizedBox(height: 8),
+                FilledButton(onPressed: _saveUrl, child: const Text('Adresse speichern')),
               ],
-              selected: {mode},
-              onSelectionChanged: (s) => AppTheme.save(s.first),
             ),
-          ),
-          const Divider(height: 40),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('OCR-Rohtext anzeigen'),
-            subtitle: const Text('Zeigt beim MHD-Scan, was die Erkennung liest.'),
-            value: _debug,
-            onChanged: (value) async {
-              await (await SharedPreferences.getInstance()).setBool('show_ocr_debug', value);
-              if (mounted) setState(() => _debug = value);
-            },
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('OCR-Testlabor'),
-            subtitle: const Text('MHD-Erkennung ausprobieren, ohne etwas zu buchen.'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _push(const OcrTestbenchPage()),
-          ),
-          const Divider(height: 40),
-          OutlinedButton.icon(
-            onPressed: () async {
-              final text = ['Du kommst zurück zur Anmeldung.', keptBookings(Outbox().waiting.length)].join('\n\n');
-              if (await confirm(context, 'Abmelden?', text.trim(), 'Abmelden')) widget.onLogout();
-            },
-            icon: const Icon(Icons.logout),
-            label: const Text('Abmelden'),
-          ),
-          const SizedBox(height: 16),
-          const Text('Version $appVersion', textAlign: TextAlign.center),
-        ],
+            const Divider(height: 40),
+            Text('Darstellung', style: titles),
+            const SizedBox(height: 12),
+            ValueListenableBuilder(
+              valueListenable: AppTheme.mode,
+              builder: (_, mode, _) => SegmentedButton<ThemeMode>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
+                  ButtonSegment(value: ThemeMode.light, label: Text('Hell'), icon: Icon(Icons.light_mode)),
+                  ButtonSegment(value: ThemeMode.dark, label: Text('Dunkel'), icon: Icon(Icons.dark_mode)),
+                ],
+                selected: {mode},
+                onSelectionChanged: (s) => AppTheme.save(s.first),
+              ),
+            ),
+            const Divider(height: 40),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('OCR-Rohtext anzeigen'),
+              subtitle: const Text('Zeigt beim MHD-Scan, was die Erkennung liest.'),
+              value: _debug,
+              onChanged: (value) async {
+                await (await SharedPreferences.getInstance()).setBool('show_ocr_debug', value);
+                if (mounted) setState(() => _debug = value);
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('OCR-Testlabor'),
+              subtitle: const Text('MHD-Erkennung ausprobieren, ohne etwas zu buchen.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _push(const OcrTestbenchPage()),
+            ),
+            const Divider(height: 40),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final text = ['Du kommst zurück zur Anmeldung.', keptBookings(Outbox().waiting.length)].join('\n\n');
+                if (await confirm(context, 'Abmelden?', text.trim(), 'Abmelden')) widget.onLogout();
+              },
+              icon: const Icon(Icons.logout),
+              label: const Text('Abmelden'),
+            ),
+            const SizedBox(height: 16),
+            const Text('Version $appVersion', textAlign: TextAlign.center),
+          ],
+        ),
       ),
     );
   }
