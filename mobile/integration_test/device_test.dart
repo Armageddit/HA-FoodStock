@@ -24,6 +24,7 @@ import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
+import 'package:foodstockmobile/services/transaction_service.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
 import 'package:http/http.dart' as http;
@@ -706,6 +707,40 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     await wait(t, () => shows(find.widgetWithText(ListTile, name)), 'Bild in der Produktliste', 30);
     _log('Packung gewählt, Bestand verringert, Bild angezeigt');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('7 Auslagerung im Verlauf rückgängig machen', (t) async {
+    await startApp(t, _url);
+    final inventory = InventoryService();
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, name = 'Rückgängig $run';
+    final id = (await ProductService().createProduct(barcode: _ean(run, 7), name: name)).id;
+    for (final until in [DateTime(2031, 5, 10), DateTime(2032, 1, 20)]) {
+      await inventory.add(productId: id, quantity: 2, expirationDate: until, operationId: const Uuid().v4());
+    }
+    Future<List<(int, DateTime?)>> packages() async =>
+        [for (final e in await inventory.getInventoryForProduct(id)) (e.quantity, e.expirationDate)];
+    final before = await packages();
+    await inventory.consume(productId: id, quantity: 3, operationId: const Uuid().v4());
+    if ((await TransactionService().getTransactions()).every((b) => b.undone == null)) {
+      _log('Test 7 übersprungen, das Backend ist älter als 1.0.5');
+      return markTestSkipped('braucht Backend 1.0.5');
+    }
+
+    await openTab(t, 'Optionen');
+    await tapOn(t, find.text('Änderungsverlauf'));
+    await wait(t, () => find.widgetWithText(TextField, 'Suchen').evaluate().isNotEmpty, 'Verlauf');
+    await t.enterText(find.widgetWithText(TextField, 'Suchen'), name);
+    await closeKeyboard(t);
+    await wait(t, () => find.text('Rückgängig').evaluate().length == 1, 'ein Knopf für beide Packungen');
+    await tapOn(t, find.text('Rückgängig'));
+    await wait(t, () => find.textContaining('von 1 auf 4 Stück').evaluate().isNotEmpty, 'Rückfrage');
+    await tapOn(t, find.text('Zurücklegen'));
+    await wait(t, () => sees('$name zurückgelegt. Bestand: 4 Stück'), 'zurückgelegt');
+    await wait(t, () => find.text('Rückgängig').evaluate().isEmpty, 'kein Knopf mehr');
+    expect(await packages(), before);
+    _log('Auslagerung aus zwei Packungen zurückgenommen');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));
   });
