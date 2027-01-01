@@ -79,6 +79,13 @@ class Undo(unittest.TestCase):
         self.assertEqual(self.entries(pid, "consumed"), {})
         self.assertEqual(self.changes(pid, 1), [(package, 2, UNDONE)])
 
+    def test_with_the_time_as_the_database_stores_it(self):
+        pid, package = self.product((5, 30))
+        self.http.post(f"/products/{pid}/consume", json={"quantity": 2})
+        for status in ("undone", "already_applied"):
+            self.assertEqual(self.http.post(f"/transactions/{self.taken(pid)[0]}/undo").json(), {"status": status, "stock": 5})
+        self.assertEqual(self.entries(pid), {package: 5})
+
     def test_only_the_chosen_withdrawal_is_undone(self):
         pid, package = self.product((5, 30))
         self.consume(pid, 1); self.consume(pid, 3)

@@ -811,7 +811,9 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
     if not chosen: raise HTTPException(404, "Diese Buchung gibt es nicht")
     if chosen.event != "consumed": raise HTTPException(409, "Nur Auslagerungen lassen sich rückgängig machen")
     # All lines of a booking are written in one database transaction and have its start as their time.
-    lines = list(db.scalars(select(Transaction).where(Transaction.product_id == chosen.product_id, Transaction.user_id == chosen.user_id, Transaction.event == "consumed", Transaction.created_at == chosen.created_at).order_by(Transaction.id)))
+    # The database compares it with itself, because SQLite stores it in another format than Python sends.
+    time = select(Transaction.created_at).where(Transaction.id == chosen.id).scalar_subquery()
+    lines = list(db.scalars(select(Transaction).where(Transaction.product_id == chosen.product_id, Transaction.user_id == chosen.user_id, Transaction.event == "consumed", Transaction.created_at == time).order_by(Transaction.id)))
     taken = [(line.id, line.inventory_id, -line.quantity_delta) for line in lines]
     def put_back(p: Product) -> dict:
         listed, _ = amounts(db, p.id); restored = []
