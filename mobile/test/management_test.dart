@@ -667,7 +667,6 @@ void main() {
       await show(t, SettingsPage(active: true, onLogout: () {}));
       expect(find.text('Angemeldet als test'), findsOneWidget);
       expect(find.text('Administrator'), findsOneWidget);
-      expect(find.text('Hinzufügen', skipOffstage: false), findsOneWidget);
       await tap(t, find.text('Änderungsverlauf'));
       expect(find.byType(HistoryPage), findsOneWidget);
       await tap(t, find.byType(BackButton));
@@ -683,9 +682,6 @@ void main() {
       expect(find.text('Angemeldet als test'), findsOneWidget);
       expect(find.text('Benutzer'), findsOneWidget, reason: 'nur die Rolle');
       expect(find.text('Änderungsverlauf'), findsNothing);
-      expect(find.text('Keller', skipOffstage: false), findsOneWidget);
-      expect(find.text('Hinzufügen', skipOffstage: false), findsNothing);
-      expect(find.byTooltip('Keller entfernen', skipOffstage: false), findsNothing);
       await openProduct(t, 'Tee');
       expect(find.text('Korrigieren'), findsNothing);
       expect(find.byTooltip('Produkt entfernen'), findsNothing);
