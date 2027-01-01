@@ -13,7 +13,6 @@ import 'services/outbox.dart';
 import 'ui/home_page.dart';
 import 'ui/inventory_list.dart';
 import 'ui/login_page.dart';
-import 'ui/product_list.dart';
 import 'ui/scan_page.dart';
 import 'ui/settings_page.dart';
 
@@ -199,7 +198,6 @@ class _MainNavigationState extends State<MainNavigation> {
     (Icons.home_outlined, 'Start'),
     (Icons.qr_code_scanner, 'Scannen'),
     (Icons.inventory_2_outlined, 'Bestand'),
-    (Icons.category_outlined, 'Produkte'),
     (Icons.settings_outlined, 'Optionen'),
   ];
 
@@ -210,10 +208,9 @@ class _MainNavigationState extends State<MainNavigation> {
   Widget _page(int i) {
     final active = i == _index;
     return switch (i) {
-      0 => HomePage(active: active, onScan: () => _open(1), onStock: () => _open(2)),
+      0 => HomePage(active: active, onStock: () => _open(2)),
       1 => ScanPage(active: active, onNavigateToHome: () => _open(0)),
       2 => InventoryListPage(active: active),
-      3 => ProductListPage(active: active),
       _ => SettingsPage(active: active, onLogout: widget.onLogout),
     };
   }

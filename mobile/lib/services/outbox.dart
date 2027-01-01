@@ -274,7 +274,7 @@ class Outbox extends ChangeNotifier {
     if (b.takeId == null && !product!.active) {
       throw const FoodStockApiException(
           409,
-          'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Produkte“ im Menü '
+          'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Optionen → Produkte“ im Menü '
           '„Entfernte Produkte“ zurückholen, danach geht das Einlagern.');
     }
     for (final other in _all) {

@@ -47,13 +47,14 @@ class MlKitRecognizer implements FrameRecognizer {
   @override
   Future<({String text, List<Spot> spots})> text(CameraFrame frame) async {
     final sideways = frame.rotation % 180 != 0;
+    final grow = Offset(1 / frame.scaleX, 1 / frame.scaleY);
     final size = Size(
-      (sideways ? frame.height : frame.width).toDouble(),
-      (sideways ? frame.width : frame.height).toDouble(),
+      (sideways ? frame.height : frame.width) * grow.dx,
+      (sideways ? frame.width : frame.height) * grow.dy,
     );
     final read = await _text.processImage(_input(frame));
     final lines = [for (final block in read.blocks) ...block.lines];
-    return (text: joinLines(lines, size), spots: spots(lines, size));
+    return (text: joinLines(lines, size, grow: grow), spots: spots(lines, size, grow: grow));
   }
 
   @override
@@ -66,18 +67,21 @@ class MlKitRecognizer implements FrameRecognizer {
     await _text.close();
   }
 
-  static List<Spot> spots(List<TextLine> lines, Size image) => [
+  static List<Spot> spots(List<TextLine> lines, Size image, {Offset grow = const Offset(1, 1)}) => [
         for (final line in lines)
-          for (final e in line.elements) (text: e.text, at: e.boundingBox.center / image.longestSide),
+          for (final e in line.elements)
+            (text: e.text, at: e.boundingBox.center.scale(grow.dx, grow.dy) / image.longestSide),
       ];
 
-  /// Text und Lage der erkannten Zeilen, wie [joinWords] sie braucht.
-  static String joinLines(List<TextLine> lines, Size image) {
+  /// Text und Lage der erkannten Zeilen, wie [joinWords] sie braucht. [grow]
+  /// rechnet die Lage in einem gefilterten Bild auf die Größe [image] zurück.
+  static String joinLines(List<TextLine> lines, Size image, {Offset grow = const Offset(1, 1)}) {
+    Rect real(Rect r) => Rect.fromLTRB(r.left * grow.dx, r.top * grow.dy, r.right * grow.dx, r.bottom * grow.dy);
     final filled = [for (final line in lines) if (line.elements.isNotEmpty) line];
     final words = [
-      for (final line in filled) [for (final e in line.elements) (text: e.text, box: e.boundingBox)],
+      for (final line in filled) [for (final e in line.elements) (text: e.text, box: real(e.boundingBox))],
     ];
-    final turns = [for (final line in filled) quarterTurns(_direction(line))];
+    final turns = [for (final line in filled) quarterTurns(_direction(line).scale(grow.dx, grow.dy))];
     // „4.“ ist fast so hoch wie breit und scheint deshalb schräg zu laufen. Bei
     // so kurzen Zeilen zählt die Richtung der nächsten längeren.
     bool short(int i) => words[i].fold(0, (sum, w) => sum + w.text.length) < 4;

@@ -71,11 +71,25 @@ void main() {
       ..stockUp(10, 1, null);
   }
 
-  testWidgets('die Leiste hat fünf Ziele, Ablauf und Einkauf stehen auf „Start“', (t) async {
+  testWidgets('die Leiste hat vier Ziele, und nichts schwebt über den Feldern', (t) async {
     await start(t);
+    expect(find.byType(FloatingActionButton), findsNothing);
     final bar = t.widget<NavigationBar>(find.byType(NavigationBar));
     expect([for (final d in bar.destinations) (d as NavigationDestination).label],
-        ['Start', 'Scannen', 'Bestand', 'Produkte', 'Optionen']);
+        ['Start', 'Scannen', 'Bestand', 'Optionen']);
+  });
+
+  testWidgets('die Produkte stehen in den Optionen, auch ohne Bestand', (t) async {
+    backend.addProduct('96385074', 'Reis');
+    await start(t);
+    await tap(t, find.text('Optionen'));
+    await tap(t, find.text('Produkte'));
+    await tap(t, find.text('Reis'));
+    expect(find.text('Produkt bearbeiten'), findsOneWidget);
+    await tap(t, find.byType(BackButton));
+    expect(find.text('Reis'), findsOneWidget);
+    await tap(t, find.byType(BackButton));
+    expect(find.text('Einstellungen'), findsOneWidget);
   });
 
   group('jedes Feld auf „Start“ führt zu seiner Liste', () {

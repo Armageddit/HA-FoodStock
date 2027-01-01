@@ -43,7 +43,7 @@ void main() {
   }
 
   Future<void> openProduct(WidgetTester t, String name) async {
-    await show(t, const ProductListPage(active: true));
+    await show(t, const ProductListPage());
     await tap(t, find.text(name));
     expect(find.text('Produkt bearbeiten'), findsOneWidget);
   }
@@ -391,14 +391,15 @@ void main() {
       return null;
     });
     addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    await show(t, HomePage(active: true, onScan: () {}, onStock: () {}));
+    await show(t, HomePage(active: true, onStock: () {}));
     await tap(t, find.text('Rezeptideen'));
     expect(copied, 'Erstelle 3 Rezeptvorschläge');
     expect(find.text('Kopiert. Jetzt in eine KI deiner Wahl einfügen.'), findsOneWidget);
-    backend.offline = true;
-    await tap(t, find.text('Rezeptideen'));
+    // Die Meldung liegt auf diesem kleinen Bildschirm über dem Feld.
     await t.pump(const Duration(seconds: 5));
     await t.pumpAndSettle();
+    backend.offline = true;
+    await tap(t, find.text('Rezeptideen'));
     expect(find.textContaining('nicht erreichbar'), findsOneWidget);
   });
 }

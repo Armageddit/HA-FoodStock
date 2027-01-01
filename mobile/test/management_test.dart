@@ -53,7 +53,7 @@ void main() {
   }
 
   Future<void> openProduct(WidgetTester t, String name) async {
-    await show(t, const ProductListPage(active: true));
+    await show(t, const ProductListPage());
     await tap(t, find.text(name));
     expect(find.text('Produkt bearbeiten'), findsOneWidget);
   }
@@ -253,7 +253,7 @@ void main() {
       });
 
       testWidgets('lässt es sich mit derselben Menge richtigstellen', (t) async {
-        await show(t, const ProductListPage(active: true));
+        await show(t, const ProductListPage());
         expect(find.textContaining('Unter „Bestand“ stehen 2 Stück zu viel. Bitte korrigieren.'), findsOneWidget);
         await openProduct(t, 'Hof Butter');
         expect(find.text('Aktuell 3 Stück im Bestand'), findsOneWidget);

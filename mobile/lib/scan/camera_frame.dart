@@ -13,7 +13,36 @@ class CameraFrame {
   /// Drehung im Uhrzeigersinn (0, 90, 180, 270), nach der das Bild aufrecht steht.
   final int rotation;
 
-  const CameraFrame({required this.nv21, required this.width, required this.height, required this.rotation});
+  /// Größe des aufrechten Bildes im Verhältnis zur Aufnahme.
+  final double scaleX, scaleY;
+
+  const CameraFrame({
+    required this.nv21,
+    required this.width,
+    required this.height,
+    required this.rotation,
+    this.scaleX = 1,
+    this.scaleY = 1,
+  });
+
+  /// Liest ein Foto in Graustufen, verkleinert auf höchstens [maxWidth].
+  static Future<CameraFrame> fromPhoto(Uint8List bytes, {int maxWidth = 1300}) async {
+    final buffer = await ImmutableBuffer.fromUint8List(bytes);
+    final codec = await instantiateImageCodecWithSize(buffer,
+        getTargetSize: (w, h) => TargetImageSize(width: math.min(w, maxWidth)));
+    final image = (await codec.getNextFrame()).image;
+    final rgba = (await image.toByteData())!.buffer.asUint8List(), row = image.width;
+    final width = row & ~1, height = image.height & ~1;
+    codec.dispose();
+    image.dispose();
+    final nv21 = Uint8List(width * height * 3 ~/ 2)..fillRange(width * height, width * height * 3 ~/ 2, 128);
+    for (var y = 0, to = 0; y < height; y++) {
+      for (var x = 0, from = y * row * 4; x < width; x++, from += 4) {
+        nv21[to++] = (rgba[from] * 77 + rgba[from + 1] * 151 + rgba[from + 2] * 28) >> 8;
+      }
+    }
+    return CameraFrame(nv21: nv21, width: width, height: height, rotation: 0);
+  }
 
   /// Schneidet [area] aus. [area] ist im aufrechten Bild angegeben, von 0 bis 1.
   CameraFrame crop(Rect area) {

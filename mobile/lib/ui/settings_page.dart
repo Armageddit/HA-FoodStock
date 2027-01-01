@@ -11,6 +11,7 @@ import '../services/foodstock_api_client.dart';
 import '../services/outbox.dart';
 import 'history_page.dart';
 import 'ocr_testbench_page.dart';
+import 'product_list.dart';
 import 'recipe_needs_page.dart';
 import 'users_page.dart';
 import 'widgets/dialogs.dart';
@@ -126,6 +127,14 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           ..._account(user),
           const Divider(height: 40),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.category_outlined),
+            title: const Text('Produkte'),
+            subtitle: const Text('Alles, was schon gescannt wurde, auch ohne Bestand'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _push(const ProductListPage()),
+          ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.restaurant_menu),

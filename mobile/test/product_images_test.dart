@@ -334,7 +334,7 @@ void main() {
     }
 
     Future<void> openProduct(WidgetTester t) async {
-      await show(t, const ProductListPage(active: true));
+      await show(t, const ProductListPage());
       await tap(t, 'Tee');
       expect(find.text('Produkt bearbeiten'), findsOneWidget);
     }
@@ -361,7 +361,7 @@ void main() {
         backend.addProduct('$i', 'Ware ${'$i'.padLeft(2, '0')}');
         if (i != 2) backend.setImage(i, jpeg(100));
       }
-      await show(t, const ProductListPage(active: true));
+      await show(t, const ProductListPage());
       expect(find.text('Tee'), findsOneWidget);
       expect(pictures(t).first, (192, 144), reason: '48 Punkte hoch bei dreifacher Auflösung');
       expect(asked(2), isEmpty, reason: 'ohne Bild keine Anfrage');

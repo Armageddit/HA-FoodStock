@@ -282,6 +282,7 @@ void main() {
       ..nextText = 'unleserlich';
     await run(t);
     await tap(t, 'Foto auswerten');
+    await run(t);
     expect(find.text('Kein Datum erkannt.'), findsOneWidget);
     for (final day in ['11', '12', '13']) {
       ocr.nextText = 'MHD $day.05.2031';
@@ -296,6 +297,24 @@ void main() {
     await run(t, 15);
     expect(find.text('14.05.2031'), findsOneWidget);
     expect(find.text('Milch'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('MHD ohne Jahr: erst bei ruhigem Bild, und das ergänzte Jahr steht dabei', (t) async {
+    backend.addProduct(milk, 'Eier', location: 1);
+    final soon = DateTime.now().add(const Duration(days: 12));
+    String two(int n) => '$n'.padLeft(2, '0');
+    await open(t);
+    ocr
+      ..nextBarcode = milk
+      ..nextText = 'mindestens\nhaltbar bis:\n${two(soon.day)}.${two(soon.month)}\nDE-140003';
+    await run(t, 10);
+    expect(find.text('Ruhig halten'), findsOneWidget);
+    expect(find.text('Erkanntes Datum'), findsNothing);
+    await run(t, 15);
+    expect(find.text('${two(soon.day)}.${two(soon.month)}.${soon.year}'), findsOneWidget);
+    expect(find.textContaining('Kein Jahr gelesen, deshalb ist ${soon.year} ergänzt.'), findsOneWidget);
+    await tap(t, 'Übernehmen');
     await close(t);
   });
 

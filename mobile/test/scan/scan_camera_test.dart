@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/scan/date_parser.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
 
@@ -189,6 +190,38 @@ void main() {
       ocr.hang = false;
       await pass(t, const Duration(seconds: 5), frames: true);
       expect(seen, '4006381333931');
+      await finish(t);
+    });
+
+    testWidgets('Punktschrift, die nur gefiltert lesbar ist, wird erkannt und lässt keinen Hinweis flackern', (t) async {
+      camera.start();
+      DateCapture? result;
+      engine
+        ..onDate = ((c) => result = c)
+        ..target = ScanTarget.date;
+      final hints = <DateHint>[];
+      engine.dateHint.addListener(() => hints.add(engine.dateHint.value));
+      ocr
+        ..nextText = '12:31 L1'
+        ..filteredText = 'LK 016 … …';
+      await pass(t, const Duration(seconds: 1), frames: true);
+      expect(hints, isEmpty);
+      ocr.filteredText = 'LK 016 19:23\nR1 12/2031';
+      await pass(t, const Duration(seconds: 2), frames: true);
+      expect(result!.reading!.date, DateTime(2031, 12, 31));
+      await finish(t);
+    });
+
+    testWidgets('Auslöser nimmt das vollständigste Datum aus allen Filtern', (t) async {
+      camera.start();
+      await pass(t, const Duration(milliseconds: 300));
+      ocr
+        ..nextText = 'MHD 05/2031'
+        ..filteredText = 'MHD 12.05.2031';
+      DateCapture? shot;
+      engine.captureDate().then((c) => shot = c);
+      await pass(t, const Duration(seconds: 1), frames: true);
+      expect(shot!.reading, DateReading(DateTime(2031, 5, 12), confidence: 2));
       await finish(t);
     });
 

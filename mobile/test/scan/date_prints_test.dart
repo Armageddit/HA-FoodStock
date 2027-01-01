@@ -2,13 +2,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
 
 /// Aufdrucke, wie sie auf Lebensmitteln stehen, zusammengestellt bei der
-/// unabhängigen Prüfung. „-“ heißt: Hier darf kein Datum herauskommen.
+/// unabhängigen Prüfung. „-“ heißt: Hier darf kein Datum herauskommen. „?“
+/// davor heißt: Vielleicht fehlt etwas, es zählt erst bei ruhigem Bild.
 void main() {
   final now = DateTime(2026, 12, 31);
   void prints(String title, Map<String, String> cases) => group(title, () {
         cases.forEach((text, expected) => test(text.replaceAll('\n', ' / '), () {
               final reading = parseBestBefore(text, now: now);
-              expect(reading?.date.toIso8601String().substring(0, 10) ?? '-', expected);
+              final mark = reading?.incomplete ?? false ? '?' : '';
+              expect('$mark${reading?.date.toIso8601String().substring(0, 10) ?? '-'}', expected);
             }));
       });
 
@@ -375,7 +377,7 @@ void main() {
     'Haltbar bis 19.08.27 (ungeöffnet)': '2027-08-19',
     'ungeöffnet mindestens haltbar bis 19/08/27': '2027-08-19',
     'Zu verbr. bis: 09.01.2027': '2027-01-09',
-    'ZU VERBRAUCHEN BIS 09.01.': '-',
+    'ZU VERBRAUCHEN BIS 09.01.': '?2027-01-09',
     '19.08.2027 S2 04:17': '2027-08-19',
     '19.08.2027 04:17 S2': '2027-08-19',
     '19.08.27 4 L6231': '2027-08-19',
@@ -709,7 +711,7 @@ void main() {
     'MHD .08.2027': '-',
     'MHD: -08-2027': '-',
     'MHD ¹9.08.2027': '-',
-    'MHD E 08.2027': '-',
+    'MHD E 08.2027': '?2027-08-31',
     'E08.2027': '-',
     'T9.08.2027': '-',
     '19.08.2027B': '2027-08-19',
@@ -741,5 +743,82 @@ void main() {
     'haltbar bis: / L: 19.08.27': '-',
     'BEST BEFORE AUG 28 _2027': '-',
     'EXP 2027 08': '-',
+  });
+
+  prints('Packungen des Eigentümers, so wie ML Kit sie liest', const {
+    // Dose: Das Kürzel davor ist kein Tag, und der Schrägstrich geht oft verloren.
+    'LK 016 19:23\nR1 12/2027': '2027-12-31',
+    'LK 016 19:23\nR1 122027': '2027-12-31',
+    'L 01619:23\nR1 122027': '2027-12-31',
+    'LK 016 19 23\nR1 12/2027': '2027-12-31',
+    'RI 12/2027': '2027-12-31',
+    'LK 016 12/2027': '2027-12-31',
+    // Hier fehlt die 1 vor der 2.
+    'LK 016 19:23\n2/2027': '-',
+    // Eier: kein Jahr, und aus „haltbar“ wird in schmaler Schrift „hatbar“.
+    'mindestens\nhaltbar bis:\n13.01\nDE-140003\nGew kl. M\nEifrisch GmbH 49393 Lohne': '?2027-01-13',
+    'mindestens\nhatbar bis\n13.01\nDE-140003': '?2027-01-13',
+    'mindestens\nhaltbar bis:\n… 13.01\nDE-140003': '-',
+    'mindestens\nhaltbar bis:\n13.01 …\nDE-140003': '-',
+    // Tee: durchgestrichene Nullen werden zu 8 oder 9.
+    '11.2827\nL27LZ04:31D CH283629': '2027-11-30',
+    '11.2927\nL27LZ04:31D': '2027-11-30',
+    '112027\nL27LZ04:31D': '2027-11-30',
+    '1.2027\nL27LZ04:31D': '-',
+  });
+
+  prints('Kürzel vor Monat und Jahr', const {
+    'R1 11.2027': '2027-11-30',
+    'K12 11/2027': '2027-11-30',
+    'L1 11/2027': '2027-11-30',
+    'MHD R1 11/2027': '2027-11-30',
+    'A 1234 11.2027': '2027-11-30',
+    // Könnte die 14 sein, deren Punkt fehlt.
+    'T4 11.2027': '?2027-11-30',
+    'A4 11.2027': '?2027-11-30',
+    '14 11.2027': '2027-11-14',
+    'MHD14 11.2027': '2027-11-14',
+    '14 11/2027': '-',
+  });
+
+  prints('MHD ohne Jahr', const {
+    'MHD 13.01.': '?2027-01-13',
+    'haltbar bis: 28.03': '?2027-03-28',
+    'zu verbrauchen bis 30.12.': '?2026-12-30',
+    'MHD 13.01 Gew.Kl. M': '?2027-01-13',
+    // Ohne Schlüsselwort, zu weit weg oder mit einem Rest dahinter
+    '13.01': '-',
+    'Aktion gültig bis 13.01.': '-',
+    'verpackt am 13.01.': '-',
+    'MHD 13.07.': '-',
+    'MHD 13.01. …': '-',
+    'MHD 13.01.\n2028': '-',
+    'MHD 13.01\n28': '-',
+    'MHD 13.01.2?28': '-',
+    'MHD 13.01. Z8Z8': '-',
+    'MHD 13.01. 14:35': '-',
+    'MHD 31.02.': '-',
+  });
+
+  prints('Punktschrift: fehlende Trennzeichen und Nullen', const {
+    '1804.2029': '2029-04-18',
+    '05.102028\nL40C26 0851': '2028-10-05',
+    '21042027': '2027-04-21',
+    '27.88.2829': '2029-08-27',
+    '2784.2029': '2029-04-27',
+    'M8 84/2027': '2027-04-30',
+    '82.05.2827': '2027-05-02',
+    // Die 8 kann auch eine 3 sein, und die 18 eine 10.
+    '81.05.2827': '-',
+    '18.05.2827': '-',
+    '28.85.2027': '-',
+    // US-Schreibweise, Losnummern und andere Zahlen
+    '08/19/2027': '-',
+    'L 112027': '-',
+    'L112027': '-',
+    'Art. 4711 112027': '-',
+    '0112027': '-',
+    '1120271': '-',
+    '132027': '-',
   });
 }

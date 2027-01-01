@@ -14,8 +14,7 @@ import 'widgets/tab_loader.dart';
 
 /// Alle bekannten Produkte, auch solche ohne Bestand.
 class ProductListPage extends StatefulWidget {
-  final bool active;
-  const ProductListPage({super.key, required this.active});
+  const ProductListPage({super.key});
   @override
   State<ProductListPage> createState() => _ProductListPageState();
 }
@@ -61,7 +60,7 @@ class _ProductListPageState extends State<ProductListPage> {
           Expanded(
             child: TabLoader(
               key: ValueKey(_version),
-              active: widget.active,
+              active: true,
               load: ProductService().getProducts,
               reloadOn: Outbox().changed,
               builder: (context, all, reload) {

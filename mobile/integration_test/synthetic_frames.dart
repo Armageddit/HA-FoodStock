@@ -68,6 +68,42 @@ Future<CameraFrame> textFrame(String text, [PrintStyle style = const PrintStyle(
       painter.paint(canvas, Offset(shift - painter.width / 2, -painter.height / 2));
     }, style);
 
+// Zeichen aus 5 mal 7 Punkten, wie Tintendrucker sie auf Dosen und Kartons setzen.
+const _dots = {
+  '0': '01110 10001 10001 10001 10001 10001 01110', '1': '00100 01100 00100 00100 00100 00100 01110', //
+  '2': '01110 10001 00001 00110 01000 10000 11111', '3': '01110 10001 00001 00110 00001 10001 01110', //
+  '4': '00010 00110 01010 10010 11111 00010 00010', '5': '11111 10000 11110 00001 00001 10001 01110', //
+  '6': '00110 01000 10000 11110 10001 10001 01110', '7': '11111 00001 00010 00100 01000 01000 01000', //
+  '8': '01110 10001 10001 01110 10001 10001 01110', '9': '01110 10001 10001 01111 00001 00010 01100', //
+  '.': '0 0 0 0 0 0 1', ':': '0 0 1 0 1 0 0', '/': '00001 00001 00010 00100 01000 10000 10000', //
+  ' ': '000 000 000 000 000 000 000', 'L': '10000 10000 10000 10000 10000 10000 11111', //
+  'K': '10001 10010 10100 11000 10100 10010 10001', 'R': '11110 10001 10001 11110 10100 10010 10001', //
+};
+
+/// Punktschrift. [pitch] ist der Abstand der Punkte nebeneinander und
+/// übereinander, [lineGap] der Abstand der Zeilen in Punkten.
+Future<CameraFrame> dotFrame(String text, {required Offset pitch, double lineGap = 3, double shift = 0, //
+        PrintStyle style = const PrintStyle(ink: Color(0xFF303030), paper: Color(0xFFB0B0A0), blur: 0.8)}) =>
+    syntheticFrame((canvas) {
+      final lines = [for (final line in text.split('\n')) [for (final c in line.split('')) _dots[c]!.split(' ')]];
+      int width(List<List<String>> line) => line.fold(0, (sum, c) => sum + c.first.length + 1);
+      final left = -lines.map(width).reduce(math.max) * pitch.dx / 2 + shift;
+      final top = -lines.length * (7 + lineGap) * pitch.dy / 2;
+      for (final (row, line) in lines.indexed) {
+        var x = left;
+        for (final char in line) {
+          for (final (j, bits) in char.indexed) {
+            for (var i = 0; i < bits.length; i++) {
+              if (bits[i] == '0') continue;
+              canvas.drawCircle(Offset(x + i * pitch.dx, top + (row * (7 + lineGap) + j) * pitch.dy), pitch.dx * 0.5,
+                  Paint()..color = style.ink);
+            }
+          }
+          x += (char.first.length + 1) * pitch.dx;
+        }
+      }
+    }, style);
+
 /// Zeichnet einen EAN-13- oder EAN-8-Code. [module] ist die Breite des
 /// schmalsten Strichs in Pixeln.
 Future<CameraFrame> barcodeFrame(String code, {double module = 4, PrintStyle style = const PrintStyle()}) =>

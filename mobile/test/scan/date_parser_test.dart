@@ -127,8 +127,6 @@ void main() {
       'L 14 05/2027': '2027-05-31',
       '14:12 05/2027': '2027-05-31',
       '12.05.27/14:32': '2027-05-12',
-      // Das könnte auch die 14 sein.
-      'L4 05.2027': null,
       '6 x 12 05/2027': null,
       '6 x 12 MAI 2027': null,
       'L6 14\n05 2027': null,
@@ -265,6 +263,25 @@ void main() {
         reason: 'länger unlesbar, aber das Bild steht ruhig');
     expect(firstAt(old(MaybeMade.likely), instead: {600: best}), 2200, reason: 'ein anderes Datum');
     expect(firstAt(old(MaybeMade.likely), instead: {600: best, 700: best}), 700);
+  });
+
+  test('was unvollständig sein könnte, zählt erst bei ruhigem Bild', () {
+    final reading = parseBestBefore('L4 05.2027', now: now)!; // könnte auch die 14 sein
+    expect((reading.date, reading.maybeDay, reading.confidence), (DateTime(2027, 5, 31), true, 1));
+    int? firstAt(DateReading reading, {int stillFrom = 0}) {
+      final vote = DateVote();
+      for (var ms = 0; ms <= 4000; ms += 100) {
+        final still = Duration(milliseconds: math.max(0, ms - stillFrom));
+        final time = now.add(Duration(milliseconds: ms));
+        if (withClock(Clock.fixed(time), () => vote.add(reading, still: still)) != null) return ms;
+      }
+      return null;
+    }
+
+    expect(firstAt(reading), 1500);
+    expect(firstAt(reading, stillFrom: 1000), 2500);
+    expect(firstAt(parseBestBefore('MHD 13.01.', now: now)!), 1500);
+    expect(firstAt(parseBestBefore('112027', now: now)!), 400, reason: 'ergänzt, aber vollständig');
   });
 
   test('DateVote gibt eindeutige Daten nach zwei Bildern frei', () {

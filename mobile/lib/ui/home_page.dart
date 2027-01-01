@@ -19,8 +19,8 @@ import 'widgets/waiting_bookings.dart';
 /// Übersicht. Jedes Feld führt zu seiner Liste.
 class HomePage extends StatefulWidget {
   final bool active;
-  final VoidCallback onScan, onStock;
-  const HomePage({super.key, required this.active, required this.onScan, required this.onStock});
+  final VoidCallback onStock;
+  const HomePage({super.key, required this.active, required this.onStock});
   @override
   State<HomePage> createState() => _HomePageState();
 }
@@ -75,11 +75,6 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('FoodStock')),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: widget.onScan,
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('Scannen'),
-        ),
         body: Column(
           children: [
             const WaitingBookings(),
@@ -101,7 +96,7 @@ class _HomePageState extends State<HomePage> {
     void expiring(ExpiryRange range) => _open(ExpiringListPage(range: range));
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
         _field('Lebensmittel gesamt', m.inventoryUnits, Icons.inventory_2, Colors.blue, widget.onStock),
         _field('Abgelaufen', m.expiring.expired, Icons.warning, colors.expired, () => expiring(ExpiryRange.expired)),

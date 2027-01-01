@@ -18,12 +18,33 @@ class DateReading {
   /// Nur Monat und Jahr waren aufgedruckt, [date] ist dann der Monatsletzte.
   final bool monthOnly;
 
+  /// Nur Tag und Monat waren aufgedruckt, das Jahr ist ergänzt.
+  final bool yearAdded;
+
+  /// Davor steht etwas, das der falsch gelesene Tag sein könnte.
+  final bool maybeDay;
+
   /// Verlässlichkeit von 1 (mehrdeutig) bis 3 (Schlüsselwort oder volles Jahr).
   final int confidence;
 
   final MaybeMade maybeMade;
 
-  const DateReading(this.date, {this.monthOnly = false, required this.confidence, this.maybeMade = MaybeMade.no});
+  const DateReading(this.date,
+      {this.monthOnly = false,
+      this.yearAdded = false,
+      this.maybeDay = false,
+      required this.confidence,
+      this.maybeMade = MaybeMade.no});
+
+  /// Ob vom Datum etwas fehlen könnte. Dann zählt es erst, wenn das Bild ruhig steht.
+  bool get incomplete => yearAdded || maybeDay;
+
+  DateReading _with({required int confidence, MaybeMade? maybeMade}) => DateReading(date,
+      monthOnly: monthOnly, yearAdded: yearAdded, maybeDay: maybeDay, //
+      confidence: confidence, maybeMade: maybeMade ?? this.maybeMade);
+
+  /// Dasselbe Datum, höchstens so verlässlich wie [most].
+  DateReading limited(int most) => _with(confidence: math.min(confidence, most));
 
   @override
   bool operator ==(Object other) => other is DateReading && other.date == date && other.monthOnly == monthOnly;
@@ -43,12 +64,13 @@ final _monthStart = RegExp(_months.keys.map((name) => name.substring(0, 3)).toSe
 /// Voller Name oder Abkürzung ab drei Buchstaben. „Mais“ ist kein Mai.
 int? _month(String word) => _months.entries.where((e) => e.key.startsWith(word)).firstOrNull?.value;
 
-// Schlüsselwörter und wofür sie stehen. Ein bloßes „bis“ kann auch zu einer
+// Schlüsselwörter und wofür sie stehen. Aus „haltbar“ in schmaler Schrift macht
+// die OCR oft „hatbar“. Ein bloßes „bis“ kann auch zu einer
 // Aktion gehören und zählt deshalb weniger als „MHD“.
 const _bestBefore = 2, _until = 1, _produced = -1, _otherDate = -2;
 
 const _bestBeforeWords =
-    r'MHD|HALTB(?:AR)?|VERBR(?:AUCH(?!ER)|\b|(?=DAT))|MINDESTH\b|HOUDB(?:AAR)?|VERFALL|ABLAUFDAT(?:UM)?|BEST(?!E|\.|AND|IMM)|'
+    r'MHD|HA[LFIT1]?TB(?:AR)?|VERBR(?:AUCH(?!ER)|\b|(?=DAT))|MINDESTH\b|HOUDB(?:AAR)?|VERFALL|ABLAUFDAT(?:UM)?|BEST(?!E|\.|AND|IMM)|'
     r'BBE?\b|BBD|EXP(?![EOR])|USE BY|\bE:';
 // „edatum“ ist ein abgeschnittenes „Legedatum“, „sdatum“ könnte alles sein und
 // „HB-Datum“ ist das MHD.
@@ -127,6 +149,10 @@ final _my2 = RegExp('$_start(\\d{1,2})\\s*([./\\-])\\s*($_year2)$_end$_notCutAft
 // „MHD 05 2027“ und „2027/05“. Dahinter darf kein Tag mehr kommen.
 final _mSpaceY = RegExp('$_start(\\d{2})\\s+(20\\d{2})$_end$_notCutAfter');
 final _yM = RegExp('$_start(20\\d{2})\\s?[./\\-]\\s?(\\d{2})(?=\\s*\$|\\s+(?:#|[A-ZÄÖÜ]{3,}(?![\\d.])))');
+// „13.01“ auf Eiern: Was höchstens drei Monate hält, braucht kein Jahr. Dahinter
+// darf nichts stehen, das ein schlecht gelesenes Jahr sein könnte.
+final _dm = RegExp('$_start(\\d{2})\\s?\\.\\s?(\\d{2})\\.?(?=\\s*\$|\\s+[A-ZÄÖÜ][^\\d#$cutMark]*\$)$_noUnit');
+final _restYear = RegExp(r'^\s*[.,/\-]?\s*(?:20\d{2}(?!\d)|\d{2}\s*$)');
 // Bei „12 05 2027“ verschluckt die OCR oft eine Lücke oder macht zwei Zeilen daraus.
 final _gaps = RegExp('(?<!\\d)(\\d{2})(?:\\s+(\\d{2})\\s*|(\\d{2})\\s+)(20\\d{2})$_end');
 final _compact = RegExp('(?<!\\d)(\\d{2})(\\d{2})(20\\d{2}|$_year2)(?!\\d)');
@@ -135,6 +161,17 @@ final _compact = RegExp('(?<!\\d)(\\d{2})(\\d{2})(20\\d{2}|$_year2)(?!\\d)');
 // nichts, etwas schon Erkanntes, ein Schlüsselwort oder ein ganzes Wort.
 final _cleanBefore = RegExp(r'(?:^|#|\b(?:BBE?:?|BY:?|E:|DE:)|(?:MHD|EXP|BBD|BIS)[.\-]|[A-ZÄÖÜ]{3,}(?:[.\-](?=\s)|\s*:)?)'
     r'\s*(?:-\s+)?$');
+// „R1 12/2027“: ein Kürzel der Abfüllung, kein falsch gelesener Tag. Ein Punkt
+// geht beim Lesen leicht verloren, dann könnte „T4 02.2027“ der 14.02. sein. Dort
+// zählen nur Buchstaben, die keiner Ziffer ähneln, und längere Nummern.
+const _noDigit = '[HKMNPRVWX]';
+final _codeBeforeDot = RegExp('(?:^|[\\s#])(?:$_noDigit[A-Z\\d]|[A-ZÄÖÜ]{0,4}\\d{3,})\\s+\$');
+final _codeBeforeSlash =
+    RegExp('(?:^|[\\s#])(?!$_bestBeforeWords|BIS)(?:$_noDigit|[A-ZÄÖÜ][A-Z\\d]+|\\d{3,})\\s+\$');
+final _maybeDayBefore = RegExp(r'(?:^|[\s#])(?=\S*[A-Z])[A-Z\d]{1,2}\s+$');
+bool _codeBefore(String before, String date) =>
+    (date.contains('/') ? _codeBeforeSlash : _codeBeforeDot).hasMatch(before);
+
 final _onlyLabelBefore = RegExp('^\\s*\$|(?:$_bestBeforeWords|\\bBIS\\b)[^\\d#$cutMark]*\$');
 
 /// Direkt hinter dem Schlüsselwort, höchstens „Ende“ oder „Date“ dazwischen. Ein
@@ -189,6 +226,44 @@ final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)
 /// das Herstelldatum sein könnte, sagt [DateReading.maybeMade].
 DateReading? parseBestBefore(String text, {DateTime? now}) {
   final time = now ?? DateTime.now(), today = DateTime(time.year, time.month, time.day);
+  final reading = _parse(text, today);
+  if (reading != null) return reading;
+  final repaired = _repair(text);
+  return repaired == null ? null : _parse(repaired, today)?._with(confidence: 1);
+}
+
+// „112029“, „1804.2029“ und „27.88.2829“: Bei Punktschrift übersieht die OCR oft
+// ein Trennzeichen und liest eine durchgestrichene Null als 8 oder 9.
+final _looseDate = RegExp(r'(?<![A-ZÄÖÜ\d.,:/\-])(?:(\d{2})([./\-]?))?(\d{2})([./\-]?)(2[089]\d{2})(?!\d|[.,:/\-]\d)');
+
+/// Der Text mit ergänzten Trennzeichen und Nullen oder null, wenn nichts zu
+/// ergänzen ist. Was sich auf zwei Arten lesen lässt, bleibt stehen.
+String? _repair(String text) {
+  var changed = false;
+  final lines = [
+    for (final line in text.toUpperCase().split('\n'))
+      _fixDigits(line).replaceAllMapped(_looseDate, (m) {
+        final [day, sep1, month, sep2, year] = m.groups([1, 2, 3, 4, 5]);
+        // Ganz ohne Trennzeichen ist es auch leicht eine andere Nummer.
+        final bare = (sep1 ?? '').isEmpty && sep2!.isEmpty;
+        if (bare && RegExp(r'\d{3}').hasMatch(m.input.replaceRange(m.start, m.end, ''))) return m[0]!;
+        var d = day, mon = month!;
+        if (RegExp('[89]').hasMatch(mon[0])) mon = '0${mon[1]}';
+        // „81“ kann auch der 31. sein.
+        if (d != null && RegExp('[89][2-9]').hasMatch(d)) d = '0${d[1]}';
+        final y = '20${year!.substring(2)}';
+        // Dann könnte die 18 auch eine 10 sein.
+        if ((d != day || mon != month || y != year) && d != null && RegExp('[12][89]').hasMatch(d)) return m[0]!;
+        final sign = [sep1 ?? '', sep2!, '.'].firstWhere((s) => s.isNotEmpty);
+        final fixed = [?d, mon, y].join(sign);
+        changed |= fixed != m[0];
+        return fixed;
+      }),
+  ];
+  return changed ? lines.join('\n') : null;
+}
+
+DateReading? _parse(String text, DateTime today) {
   final readable = [
     for (final line in text.toUpperCase().split('\n'))
       if (line.trim().isNotEmpty) _fixDigits(line.replaceAllMapped(_gluedLetter, (m) => '${m[1]} ')),
@@ -252,7 +327,8 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       // mit einem ganzen Datum endet.
       final split = f.short && (dayNearby || own == null && dayBefore) ||
           i + 1 < lines.length && (f.next?.hasMatch(lines[i + 1]) ?? false) ||
-          f.next == _yearAtStart && yearAlone;
+          f.next == _yearAtStart && yearAlone ||
+          f.next == _restYear && lines.any(_restYear.hasMatch);
       if (split) {
         unsure |= label == _bestBefore;
         continue;
@@ -260,7 +336,8 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
       count += pair != null ? 2 : 1;
       // Bei „4.02.“ kann die OCR eine Ziffer übersehen haben. Das zeigt erst der
       // Vergleich mehrerer Bilder, auch mit Schlüsselwort.
-      final reading = f.reading, sure = label == _bestBefore && (reading.monthOnly || !f.short);
+      final reading = f.reading;
+      final sure = label == _bestBefore && !reading.incomplete && (reading.monthOnly || !f.short);
       // Ein altes Datum neben etwas, das ein neueres sein könnte
       final made = _reached(reading, today), behind = f.rest.substring(f.at);
       if (made && (_moreBehind.hasMatch(behind) || label == 0 && _maybeDate.hasMatch(f.rest))) {
@@ -277,8 +354,7 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
         _ => fromAbove && !openCut || pair != null ? MaybeMade.unlikely : MaybeMade.likely,
       };
       final candidate = (
-        reading: DateReading(reading.date,
-            monthOnly: reading.monthOnly, confidence: sure ? 3 : reading.confidence, maybeMade: maybeMade),
+        reading: reading._with(confidence: sure ? 3 : reading.confidence, maybeMade: maybeMade),
         label: label,
         rank: _recent(reading.date, today) ? f.rank : 0,
         beside: own != null,
@@ -348,7 +424,7 @@ DateReading? parseBestBefore(String text, {DateTime? now}) {
   if ((made || maybeLot) && other) return null;
   // „Abgefüllt/MHD“, darunter nur ein Datum: Das zweite ist vielleicht nicht im Bild.
   return best.maybeMade == MaybeMade.unlikely && count == 1 && lines.any(_madeBeside.hasMatch)
-      ? DateReading(best.date, monthOnly: best.monthOnly, confidence: best.confidence, maybeMade: MaybeMade.likely)
+      ? best._with(confidence: best.confidence, maybeMade: MaybeMade.likely)
       : best;
 }
 
@@ -473,8 +549,14 @@ List<_Found> _readLine(String line, List<({int at, int kind})> labels, List<int>
         reading: reading,
         rank: rank,
         short: pattern != _yM &&
+            !(pattern == _my4 && _codeBefore(before, m[0]!)) &&
             (reading.monthOnly || reading.confidence == 1 && m[pattern == _monDY ? 2 : 1]!.length == 1),
-        next: pattern == _yM ? _dayAtStart : (pattern == _monY && m[2]!.length == 2 ? _yearAtStart : null),
+        next: switch (pattern) {
+          _ when pattern == _yM => _dayAtStart,
+          _ when pattern == _monY && m[2]!.length == 2 => _yearAtStart,
+          _ when pattern == _dm => _restYear,
+          _ => null,
+        },
         rest: '',
       ));
       return _hide(m); // Verdecken, damit „05/27“ nicht erneut aus „12/05/27“ gelesen wird.
@@ -517,7 +599,9 @@ List<_Found> _readLine(String line, List<({int at, int kind})> labels, List<int>
     // „6 x 12 05/2027“ und „Linie 17 01.2029“ sind eine Zahl neben Monat und Jahr.
     if (first == ' ' && second != ' ' && (second != '.' || !alone && !direct(before))) return null;
     if (short && (spaced ? !keyword && !alone : first != second)) return null;
-    return full(_year(year), _int(m, 3), _int(m, 1), short && spaced || day.length == 1 ? 1 : (short ? 2 : 3));
+    // In „22.1.2027“ fehlt vielleicht die 0 der 10.
+    final doubtful = short && spaced || day.length == 1 || mon.length == 1;
+    return full(_year(year), _int(m, 3), _int(m, 1), doubtful ? 1 : (short ? 2 : 3));
   });
   collect(_yMonD, (m, before, _) {
     final mon = _month(m[2]!);
@@ -544,8 +628,17 @@ List<_Found> _readLine(String line, List<({int at, int kind})> labels, List<int>
   });
   collect(_yM, rank: 2, (m, before, alone) =>
       _startsClean(before, m[1]!) && (keyword || alone) ? month(_int(m, 1), _int(m, 2), 2) : null);
-  collect(_my4, rank: 2, (m, before, _) => _startsClean(before, m[1]!) ? month(_int(m, 2), _int(m, 1), 2) : null);
-  collect(_mSpaceY, rank: 2, (m, before, _) => direct(before) ? month(_int(m, 2), _int(m, 1), 2) : null);
+  collect(_my4, rank: 2, (m, before, _) {
+    // Vor „2/2027“ fehlt eher die 1, als dass die 0 nicht gedruckt ist.
+    if (m[1]!.length == 1 && !direct(before)) return null;
+    final reading = month(_int(m, 2), _int(m, 1), 2);
+    if (reading == null || _startsClean(before, m[1]!) || _codeBefore(before, m[0]!)) return reading;
+    if (!_maybeDayBefore.hasMatch(before)) return null;
+    return DateReading(reading.date, monthOnly: true, maybeDay: true, confidence: 1);
+  });
+  // Hinter „R1“ kann kein Tag fehlen, nur das Trennzeichen.
+  collect(_mSpaceY, rank: 2, (m, before, _) =>
+      direct(before) || _codeBefore(before, '') ? month(_int(m, 2), _int(m, 1), 1) : null);
   // Zwei kurze Zahlen sind auch oft ein Preis oder eine Uhrzeit.
   for (final sign in ['/', '-', '.']) {
     collect(_my2, rank: sign == '.' ? 1 : 2, (m, before, alone) {
@@ -555,6 +648,11 @@ List<_Found> _readLine(String line, List<({int at, int kind})> labels, List<int>
       return month(_year(m[3]!), _int(m, 1), 1);
     });
   }
+  collect(_dm, rank: 1, (m, before, _) {
+    if (!direct(before)) return null;
+    final date = _nearest(_int(m, 1), _int(m, 2), today);
+    return date == null ? null : DateReading(date, yearAdded: true, confidence: 1);
+  });
   return [
     for (final f in result..sort((a, b) => a.at.compareTo(b.at)))
       (at: f.at, reading: f.reading, rank: f.rank, short: f.short, next: f.next, rest: rest),
@@ -618,6 +716,12 @@ DateTime? _date(int y, int m, int d) {
   return date.day == d && date.month == m ? date : null;
 }
 
+/// Der Tag im passenden Jahr, höchstens drei Monate entfernt. Länger hält nichts,
+/// auf dem das Jahr fehlen darf.
+DateTime? _nearest(int day, int month, DateTime today) => [
+      for (final year in [today.year - 1, today.year, today.year + 1]) ?_date(year, month, day),
+    ].where((d) => d.difference(today).inDays.abs() <= 93).firstOrNull;
+
 /// Was auf Lebensmitteln stehen kann, auch wenn sie seit Jahren im Schrank sind.
 bool _plausible(DateTime date, DateTime today) =>
     date.isAfter(DateTime(today.year - 5, today.month, today.day)) &&
@@ -628,6 +732,9 @@ bool _recent(DateTime date, DateTime today) => date.isAfter(DateTime(today.year 
 
 /// Sammelt Lesungen aus mehreren Kamerabildern und gibt ein Datum erst frei,
 /// wenn genug davon übereinstimmen. Ein einzelner OCR-Fehler reicht so nicht.
+///
+/// Fehlt das Jahr oder vielleicht der Tag, muss das Bild [_incompleteFor] lang
+/// ruhig stehen: Meist hat die OCR sie dann nur noch nicht gelesen.
 ///
 /// Nur Monat und Jahr zählen erst, wenn sie [_monthOnlyFor] lang ohne Tag zu
 /// lesen waren, falls die OCR den Tag in einzelnen Bildern übersieht. Ein Tag
@@ -643,9 +750,10 @@ class DateVote {
     MaybeMade.likely: Duration(milliseconds: 1500),
   };
   static const _monthOnlyFor = Duration(milliseconds: 400);
+  static const _incompleteFor = Duration(milliseconds: 1500);
   static const _maxGap = Duration(milliseconds: 500);
   static const _needed = 5;
-  static const _window = 12;
+  static const _window = 16; // vier Bilder je Filter
   final List<DateReading?> _recent = [];
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);
@@ -656,7 +764,7 @@ class DateVote {
     if (_recent.length > _window) _recent.removeAt(0);
     if (reading == null) return null;
     final now = clock.now();
-    final hold = _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
+    final hold = reading.incomplete ? _incompleteFor : _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
     // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
     if (reading != _pending || gap > _maxGap && (hold == Duration.zero || still < gap)) {
       _pending = reading;

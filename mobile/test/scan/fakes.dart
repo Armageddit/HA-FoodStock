@@ -80,6 +80,7 @@ class FakeRecognizer implements FrameRecognizer {
   String? nextBarcode; // liegt in der Bildmitte
   List<BarcodeHit>? nextHits;
   String nextText = '';
+  String? filteredText; // was nur mit einem Filter für Punktschrift zu lesen ist
   List<Spot> nextSpots = const [];
   bool hang = false;
   int calls = 0;
@@ -93,7 +94,8 @@ class FakeRecognizer implements FrameRecognizer {
   Future<List<BarcodeHit>> barcodes(CameraFrame frame) => _answer(
       nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
   @override
-  Future<({String text, List<Spot> spots})> text(CameraFrame frame) => _answer((text: nextText, spots: nextSpots));
+  Future<({String text, List<Spot> spots})> text(CameraFrame frame) =>
+      _answer((text: frame.scaleY == 1 ? nextText : filteredText ?? nextText, spots: nextSpots));
   @override
   Future<String> textFromFile(String path) => _answer(nextText);
   @override

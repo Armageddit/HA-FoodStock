@@ -972,6 +972,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   'Dann bitte neu aufnehmen.',
                   textAlign: TextAlign.center,
                 ),
+              if (reading.yearAdded)
+                Text(
+                  'Kein Jahr gelesen, deshalb ist ${reading.date.year} ergänzt. Steht auf der Packung ein Jahr? '
+                  'Dann bitte neu aufnehmen.',
+                  textAlign: TextAlign.center,
+                ),
               if (daysUntil(reading.date) <= 0)
                 Text(expiryText(reading.date),
                     textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),

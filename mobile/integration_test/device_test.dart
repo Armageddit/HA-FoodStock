@@ -9,6 +9,7 @@ import 'package:foodstockmobile/main.dart';
 import 'package:foodstockmobile/scan/barcode_vote.dart';
 import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
+import 'package:foodstockmobile/scan/dot_print.dart';
 import 'package:foodstockmobile/scan/frame_recognizer.dart';
 import 'package:foodstockmobile/scan/plugin_camera_driver.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
@@ -253,6 +254,7 @@ void main() {
         if (date == null) missed.add(name);
       }
 
+      var filteredWrong = 0;
       // Schwenk über ein Datum: Teile davon dürfen nie als anderes Datum gelten.
       // Der Winkel dreht die Packung, geschoben wird immer in Schriftrichtung.
       for (final (text, size, angle) in [
@@ -270,6 +272,14 @@ void main() {
           seen[key] = (seen[key] ?? 0) + 1;
           if (reading != null && reading.date != wanted) _log('Schwenk $text, $angle Grad, bei $shift: "$raw" ergibt $key');
           if (reading != null && !reading.monthOnly) expect(reading.date, wanted, reason: '"$raw" bei $shift');
+          // Auch gefiltert gilt kein Teil als ganzes Datum.
+          for (final filter in dotFilters) {
+            final raw = (await kit.text(applyDotFilter(shifted, filter))).text;
+            final reading = parseBestBefore(raw);
+            if (reading == null || reading.date == wanted) continue;
+            _log('Schwenk gefiltert $text, $angle Grad, bei $shift: "$raw" ergibt $reading');
+            filteredWrong++;
+          }
         }
         _log('Schwenk über $text in Größe ${size.round()}, ${angle.round()} Grad: $seen');
         // Gedreht darf die Erkennung aufgeben, aber nie etwas Falsches liefern.
@@ -279,6 +289,38 @@ void main() {
         // „Nur Monat“ in einem einzelnen Bild fängt die Wartezeit von DateVote ab.
         expect(seen.entries.where((e) => e.key.contains('nur')).fold(0, (n, e) => n + e.value), lessThanOrEqualTo(2));
       }
+      _log('Schwenk gefiltert: $filteredWrong einzelne Bilder falsch');
+      expect(filteredWrong, lessThanOrEqualTo(4), reason: 'das fängt sonst auch die Abstimmung nicht ab');
+
+      // Punktschrift: Mindestens ein Filter muss lesen, was ohne kaum lesbar ist.
+      var dotsRead = 0, dotsRaw = 0;
+      final filterTimes = <int>[];
+      const prints = [
+        ('12.05.2027\nL231 14:35', Offset(5, 7)), ('LK 016 19:23\nR1 05/2027', Offset(4, 5.5)), //
+        ('05.2027\nL27 04:31', Offset(4.5, 8)), ('12.05.27', Offset(6, 8)), ('05/2027', Offset(5, 9)), //
+      ];
+      for (final (text, pitch) in prints) {
+        final cut = (await dotFrame(text, pitch: pitch)).crop(area);
+        final wanted = text.contains('12.05') ? day : DateTime(2027, 5, 31);
+        final found = <DateReading?>[parseBestBefore((await kit.text(cut)).text)];
+        for (final filter in dotFilters) {
+          final watch = Stopwatch()..start();
+          final filtered = applyDotFilter(cut, filter);
+          filterTimes.add(watch.elapsedMilliseconds);
+          found.add(parseBestBefore((await kit.text(filtered)).text));
+        }
+        _log('Punktschrift "${text.replaceAll('\n', ' | ')}": ohne Filter ${found.first}, mit ${found.skip(1).toList()}');
+        for (final reading in found.nonNulls) {
+          expect(reading.date, wanted, reason: text);
+        }
+        if (found.first != null) dotsRaw++;
+        if (found.any((r) => r != null)) dotsRead++;
+      }
+      filterTimes.sort();
+      _log('Punktschrift gelesen: $dotsRead von ${prints.length}, ohne Filter $dotsRaw. '
+          'Filter brauchen ${filterTimes.first} bis ${filterTimes.last} ms');
+      expect(dotsRead, greaterThanOrEqualTo(prints.length - 1));
+
       times.sort();
       _log('Erkennungszeit Median ${times[times.length ~/ 2]} ms, längste ${times.last} ms. Nicht gelesen: $missed');
       expect(missed.length, lessThanOrEqualTo(4), reason: 'zu viel nicht erkannt: $missed');
@@ -356,7 +398,7 @@ void main() {
     await wait(t, () => find.byType(NavigationBar).evaluate().isNotEmpty, 'Startseite');
     for (final (tab, title) in [
       ('Scannen', 'EAN von Hand eingeben'), ('Bestand', 'Suchen'), //
-      ('Produkte', 'Suchen'), ('Optionen', 'Rezeptvorschläge'), ('Start', 'Lebensmittel gesamt'),
+      ('Optionen', 'Rezeptvorschläge'), ('Start', 'Lebensmittel gesamt'),
     ]) {
       await t.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
       await wait(t, () => find.text(title).evaluate().isNotEmpty, tab);
@@ -582,7 +624,9 @@ void main() {
     expect(await packages(), [(2, DateTime(2031, 5, 10)), (1, DateTime(2032, 1, 20))]);
 
     // Eine weniger gezählt: Vorgeschlagen ist das früheste MHD, gefehlt hat die andere.
-    await openTab(t, 'Produkte');
+    await openTab(t, 'Optionen');
+    await tapOn(t, find.text('Produkte'));
+    await wait(t, () => find.widgetWithText(TextField, 'Suchen').evaluate().isNotEmpty, 'Produktliste');
     await t.enterText(find.widgetWithText(TextField, 'Suchen'), name);
     await closeKeyboard(t);
     await wait(t, () => find.widgetWithText(ListTile, name).evaluate().isNotEmpty, 'Produkt in der Liste');

@@ -103,6 +103,8 @@ OCR should run locally.
 
 A recognized date is only a candidate until the user confirms it.
 
+Dot matrix prints on cans and cartons are hard to read for ML Kit. The scanner therefore alternates between the plain camera image and two filtered versions of it (`lib/scan/dot_print.dart`). A date without a year, as on eggs, is accepted only directly after a keyword such as "haltbar bis". The app then adds the nearest matching year and says so before the user confirms.
+
 ## Offline Operation
 
 The app works without a connection for storing and consuming items. There is no `/sync` API:
@@ -115,7 +117,7 @@ The app works without a connection for storing and consuming items. There is no 
 
 ## Navigation
 
-The bottom bar has five targets: start, scan, stock, products and options. The start page shows the counts, and each of them opens its list. Expiring items, the shopping list and the storage locations are reached only from there.
+The bottom bar has four targets: start, scan, stock and options. The start page shows the counts, and each of them opens its list. Expiring items, the shopping list and the storage locations are reached only from there. The list of all products, including those without stock, is opened from the options.
 
 ## Recipe Suggestions
 

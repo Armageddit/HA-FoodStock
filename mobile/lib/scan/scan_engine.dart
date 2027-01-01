@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:clock/clock.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'barcode_vote.dart';
 import 'camera_frame.dart';
 import 'date_parser.dart';
+import 'dot_print.dart';
 import 'frame_recognizer.dart';
 import 'plugin_camera_driver.dart';
 import 'scan_camera.dart';
@@ -16,8 +18,8 @@ import 'text_layout.dart' show cutMark, sidewaysMark;
 enum ScanTarget { none, barcode, date }
 
 /// Warum es noch kein Ergebnis gibt: Am Bildrand könnte etwas fehlen, die Schrift
-/// läuft hochkant und passt nicht in den Rahmen, oder ein altes Datum ist
-/// gelesen und zählt erst, wenn das Bild ruhig steht.
+/// läuft hochkant und passt nicht in den Rahmen, oder ein altes oder
+/// vielleicht unvollständiges Datum ist gelesen und zählt erst, wenn das Bild ruhig steht.
 enum DateHint { none, nearEdge, sideways, holdStill }
 
 /// Ergebnis einer MHD-Erfassung. [reading] ist null, wenn kein Datum lesbar war.
@@ -64,6 +66,7 @@ class ScanEngine {
     _barcodeVote.reset();
     _vote.reset();
     _still.reset();
+    _turn = 0;
     rawText.value = '';
     dateHint.value = DateHint.none;
   }
@@ -74,6 +77,10 @@ class ScanEngine {
   DateTime _lastText = DateTime(0);
   final _barcodeVote = BarcodeVote();
   bool _busy = false;
+
+  /// Nacheinander das Bild, wie es ist, und mit jedem Filter für Punktschrift.
+  static const _filters = <DotFilter?>[null, ...dotFilters];
+  int _turn = 0;
   int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
   Completer<CameraFrame>? _nextFrame;
 
@@ -100,13 +107,18 @@ class ScanEngine {
       target = ScanTarget.none;
       decided.length == 1 ? onBarcode?.call(decided.single.value) : onBarcodeChoice?.call(decided);
     } else {
-      final (:text, :spots) = await _recognizer.text(cut).timeout(_recognitionTimeout);
+      final filter = _filters[_turn++ % _filters.length];
+      final (read, :text, :spots) = await _readDate(cut, filter);
       if (round != _round) return;
       rawText.value = text;
-      final read = parseBestBefore(text);
-      final reading = _vote.add(read, still: _still.add(spots));
-      if (text.isNotEmpty) {
+      // Gefiltert liest ML Kit andere Wörter. Ob das Bild ruhig steht und was am
+      // Rand fehlt, zeigt nur das unveränderte.
+      final reading = _vote.add(read, still: _still.add(filter == null ? spots : const []));
+      if (filter != null && read == null) {
+        // Der Hinweis bleibt stehen, sonst flackert er.
+      } else if (text.isNotEmpty) {
         dateHint.value = switch (read?.maybeMade) {
+          _ when read != null && read.incomplete => DateHint.holdStill,
           MaybeMade.no => DateHint.none,
           MaybeMade.unlikely || MaybeMade.likely => DateHint.holdStill,
           // Ein einzelnes unlesbares Bild lässt den Hinweis nicht flackern.
@@ -124,13 +136,29 @@ class ScanEngine {
     }
   }
 
+  Future<(DateReading?, {String text, List<Spot> spots})> _readDate(CameraFrame cut, DotFilter? filter) async {
+    final (:text, :spots) = await _recognizer
+        .text(filter == null ? cut : applyDotFilter(cut, filter))
+        .timeout(_recognitionTimeout);
+    return (parseBestBefore(text)?.limited(filter == null ? 3 : 2), text: text, spots: spots);
+  }
+
+  /// Wie vollständig ein Datum ist. Ein vollständiges beendet das Suchen.
+  static const _complete = 3;
+  static int _completeness(DateReading? r) => switch (r) {
+        null => 0,
+        _ when r.incomplete => 1,
+        _ when r.monthOnly => 2,
+        _ => _complete,
+      };
+
   /// Auslöser: wertet die nächsten Bilder sofort aus, ohne auf mehrere
   /// übereinstimmende Lesungen oder ein ruhiges Bild zu warten.
   Future<DateCapture> captureDate() async {
     target = ScanTarget.none;
     final round = _round;
-    late DateCapture last;
-    for (var i = 0; i < 3; i++) {
+    DateCapture? best;
+    for (var i = 0; i < 2 * _filters.length; i++) {
       final waiting = _nextFrame = Completer<CameraFrame>();
       final CameraFrame frame;
       try {
@@ -139,19 +167,26 @@ class ScanEngine {
         if (_nextFrame == waiting) _nextFrame = null;
       }
       final cut = frame.crop(area);
-      final (:text, spots: _) = await _recognizer.text(cut).timeout(_recognitionTimeout);
-      final reading = parseBestBefore(text);
-      // Ein früheres „Monat und Jahr“ nicht durch ein leeres Bild ersetzen.
-      if (i == 0 || reading != null) last = DateCapture(reading: reading, text: text, preview: cut.toPng());
-      if ((reading != null && !reading.monthOnly) || round != _round) break;
+      final (reading, :text, spots: _) = await _readDate(cut, _filters[i % _filters.length]);
+      if (best == null || _completeness(reading) > _completeness(best.reading)) {
+        best = DateCapture(reading: reading, text: text, preview: cut.toPng());
+      }
+      if (_completeness(reading) == _complete || round != _round) break;
     }
-    return last;
+    return best!;
   }
 
   /// Wertet ein Foto aus der Kamera-App des Handys aus.
   Future<DateCapture> readDateFromPhoto(String path) async {
     final text = await _recognizer.textFromFile(path).timeout(const Duration(seconds: 15));
-    return DateCapture(reading: parseBestBefore(text), text: text);
+    var best = DateCapture(reading: parseBestBefore(text), text: text);
+    if (best.reading != null) return best;
+    final photo = await CameraFrame.fromPhoto(await File(path).readAsBytes());
+    for (final filter in dotFilters) {
+      final (reading, :text, spots: _) = await _readDate(photo, filter);
+      if (_completeness(reading) > _completeness(best.reading)) best = DateCapture(reading: reading, text: text);
+    }
+    return best;
   }
 
   void dispose() {

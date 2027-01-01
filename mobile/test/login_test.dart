@@ -541,7 +541,7 @@ void main() {
       ..stockUp(1, 2, '2031-05-01', location: 1);
     await start(t);
     for (final (tab, expected) in [
-      ('Bestand', 'Reis'), ('Produkte', 'Reis'), ('Optionen', 'Angemeldet als test'), //
+      ('Bestand', 'Reis'), ('Optionen', 'Angemeldet als test'), //
     ]) {
       await tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
       expect(find.text(expected), findsWidgets, reason: tab);
@@ -649,21 +649,19 @@ void main() {
     await tap(t, find.text('Ohne Verbindung weiter'));
     Future<void> open(String tab) =>
         tap(t, find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
-    await open('Produkte');
-    final menu = find.byType(PopupMenuButton<void>);
-    expect(menu, findsNothing);
+    await open('Bestand');
+    expect(AuthService.user.value, isNull);
 
     // Der Server antwortet wieder, nur auf die Frage nach dem Benutzer noch nicht.
     backend
       ..offline = false
       ..meStatus = 500;
-    await open('Bestand');
-    await open('Produkte');
-    expect(menu, findsNothing);
+    await open('Start');
+    expect(AuthService.user.value, isNull);
     backend.meStatus = 200;
     await open('Bestand');
-    await open('Produkte');
-    expect(menu, findsOneWidget);
+    expect(AuthService.isAdmin, isTrue);
+    await open('Start');
     final asked = backend.sent('GET', '/auth/me').length;
     await open('Bestand');
     expect(backend.sent('GET', '/auth/me'), hasLength(asked), reason: 'einmal genügt');
