@@ -84,6 +84,17 @@ void main() {
       expect(result(StockFilter(places: const {2}, expiry: DateRule.expiry.last)), isEmpty);
     });
 
+    test('eine Packung mit altem Namen zählt trotzdem zum Produkt', () {
+      final renamed = [pack(8, 1, 'Vollmilch', until: 1), ...stock];
+      final found = const StockFilter().apply(renamed, places, 'mil').single;
+      expect([for (final e in found.shown) e.id], [8, 1, 3]);
+      final old = const StockFilter().apply(renamed, places, 'vollmilch').single;
+      expect([for (final e in old.shown) e.id], [8]);
+      expect(old.all, hasLength(3));
+      final now = const StockFilter().apply([pack(9, 1, 'Sahne', until: 1), ...stock], places, 'milch').single;
+      expect(now.all.first.id, 9, reason: 'die zuerst ablaufende, auch wenn sie anders heißt');
+    });
+
     test('sortieren, ohne Datum zuletzt', () {
       expect(result(const StockFilter(order: StockOrder.expiry)),
           ['Milch 1+3/2', 'Butter 2/1', 'apfel 5/1', 'Salz 4/1']);
@@ -225,6 +236,21 @@ void main() {
       expect(find.text('Eingelagert'), findsOneWidget);
     });
 
+    testWidgets('offene Auswahl: verschwindet der gewählte Ort, zeigen Zahl und Liste wieder alles', (t) async {
+      await show(t);
+      await tap(t, open);
+      await tap(t, find.text('Keller'));
+      expect(find.text('1 Produkt anzeigen'), findsOneWidget);
+      backend.locations.firstWhere((l) => l['name'] == 'Keller')['active'] = false;
+      Outbox().changed.value++;
+      await t.pumpAndSettle();
+      expect(find.text('Keller'), findsNothing);
+      await tap(t, find.text('2 Produkte anzeigen'));
+      expect(find.text('Salz'), findsOneWidget);
+      expect(find.byType(InputChip), findsNothing);
+      expect(find.descendant(of: open, matching: find.byType(Text)), findsNothing, reason: 'keine Anzahl am Knopf');
+    });
+
     testWidgets('kein Treffer, zurücksetzen und nach Ablaufdatum sortieren', (t) async {
       await show(t);
       await tap(t, open);
@@ -275,6 +301,9 @@ void main() {
       }
       await tap(t, find.textContaining('anzeigen'));
       expect(find.byTooltip('Filter aufheben'), findsNWidgets(3));
+      expect(find.text('3 Lagerorte'), findsOneWidget);
+      final count = t.getRect(find.descendant(of: open, matching: find.text('3')));
+      expect(count.right, lessThan(320), reason: 'die Anzahl ist immer zu sehen');
       expect(find.text('Milch'), findsOneWidget);
       // Ohne Verbindung steht noch ein Hinweis darüber, mit Tastatur bleibt trotzdem Platz.
       backend.offline = true;

@@ -272,6 +272,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _quantity = 1;
       _quantityChosen = false;
       _newPackageSize = null;
+      _stock = 0;
       _date = null;
       _noDate = false;
       _capture = null;
@@ -720,12 +721,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   Future<void> _store() async {
     _quantityChosen = true; // Was jetzt dasteht, gilt, auch wenn hinter der Frage nachgeladen wird.
-    final run = _run, missing = _missingStock;
+    final run = _run, missing = _missingStock, place = _locationId;
     int? already;
     if (missing > 0) {
       final fromHere = await askAlreadyTaken(context, missing: missing, quantity: _quantity);
       if (fromHere == null || !mounted || run != _run) return;
       if (missing != _missingStock) return _store(); // Inzwischen neu geladen, die Frage war eine andere.
+      if (place != _locationId) {
+        setState(() => _error = 'Den gewählten Lagerort gibt es nicht mehr. Bitte prüfen und noch einmal einlagern.');
+        return;
+      }
       already = fromHere ? min(missing, _quantity) : 0;
     }
     await _book(

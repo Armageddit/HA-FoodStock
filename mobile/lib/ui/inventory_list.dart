@@ -118,10 +118,16 @@ class _InventoryListPageState extends State<InventoryListPage> {
         children: [
           SearchField(
             onChanged: (v) => setState(() => _search = v),
-            action: IconButton(
-              tooltip: 'Filtern und sortieren',
-              onPressed: _openFilter,
-              icon: const Icon(Icons.filter_list),
+            action: ListenableBuilder(
+              listenable: _stockChanges,
+              builder: (context, _) {
+                final count = _filter.known(_names(_stock)).count;
+                return IconButton(
+                  tooltip: 'Filtern und sortieren',
+                  onPressed: _openFilter,
+                  icon: Badge(isLabelVisible: count > 0, label: Text('$count'), child: const Icon(Icons.filter_list)),
+                );
+              },
             ),
           ),
           const WaitingBookings(),
@@ -172,12 +178,19 @@ class _InventoryListPageState extends State<InventoryListPage> {
           children: [
             for (final (text, without) in [
               if (filter.places.isNotEmpty)
-                (filter.places.map((p) => names[p] ?? 'Ohne Lagerort').join(', '), filter.withPlaces(const {})),
+                (
+                  filter.places.length == 1 ? names[filter.places.single] ?? 'Ohne Lagerort' : '${filter.places.length} Lagerorte',
+                  filter.withPlaces(const {}),
+                ),
               if (filter.expiry case final rule?) ('MHD: ${rule.label}', filter.withExpiry(null)),
               if (filter.added case final rule?) ('Eingelagert: ${rule.label}', filter.withAdded(null)),
             ])
               InputChip(
-                label: Text(text),
+                // Ein langer Name soll die übrigen Filter nicht aus dem Bild schieben.
+                label: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.6),
+                  child: Text(text, overflow: TextOverflow.ellipsis),
+                ),
                 deleteButtonTooltipMessage: 'Filter aufheben',
                 onPressed: _openFilter,
                 onDeleted: () => setState(() => _filter = without),
