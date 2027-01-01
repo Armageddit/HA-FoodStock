@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:foodstockmobile/scan/dot_print.dart';
 import 'package:foodstockmobile/scan/frame_recognizer.dart';
 import 'package:foodstockmobile/scan/plugin_camera_driver.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
+import 'package:foodstockmobile/scan/still_watch.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
@@ -316,6 +318,19 @@ void main() {
         if (found.first != null) dotsRaw++;
         if (found.any((r) => r != null)) dotsRead++;
       }
+
+      // Ein ruhig gehaltenes Bild gilt auch im Wechsel der Filter als ruhig.
+      final watch = StillWatch(), start = DateTime(2027);
+      var still = Duration.zero;
+      for (var i = 0; i < 16; i++) {
+        final cut = (await textFrame('mindestens\nhaltbar bis:\n13.01\nDE-140003', const PrintStyle(size: 34), i % 3 * 6))
+            .crop(area);
+        final filter = [null, ...dotFilters][i % (dotFilters.length + 1)];
+        final (text: _, :spots) = await kit.text(filter == null ? cut : applyDotFilter(cut, filter));
+        withClock(Clock.fixed(start.add(Duration(milliseconds: 100 * i))), () => still = watch.add(spots));
+      }
+      _log('Ruhig seit $still');
+      expect(still, const Duration(milliseconds: 1500));
       filterTimes.sort();
       _log('Punktschrift gelesen: $dotsRead von ${prints.length}, ohne Filter $dotsRaw. '
           'Filter brauchen ${filterTimes.first} bis ${filterTimes.last} ms');

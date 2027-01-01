@@ -636,9 +636,11 @@ List<_Found> _readLine(String line, List<({int at, int kind})> labels, List<int>
     if (!_maybeDayBefore.hasMatch(before)) return null;
     return DateReading(reading.date, monthOnly: true, maybeDay: true, confidence: 1);
   });
-  // Hinter „R1“ kann kein Tag fehlen, nur das Trennzeichen.
+  // Hinter „R1“ kann kein Tag fehlen, nur das Trennzeichen. „MA 04 2027“ ist der 4. Mai.
   collect(_mSpaceY, rank: 2, (m, before, _) =>
-      direct(before) || _codeBefore(before, '') ? month(_int(m, 2), _int(m, 1), 1) : null);
+      direct(before) || _codeBefore(before, '') && RegExp(r'\d\s+$').hasMatch(before)
+          ? month(_int(m, 2), _int(m, 1), 1)
+          : null);
   // Zwei kurze Zahlen sind auch oft ein Preis oder eine Uhrzeit.
   for (final sign in ['/', '-', '.']) {
     collect(_my2, rank: sign == '.' ? 1 : 2, (m, before, alone) {

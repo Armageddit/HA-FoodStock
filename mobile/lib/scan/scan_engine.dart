@@ -111,11 +111,9 @@ class ScanEngine {
       final (read, :text, :spots) = await _readDate(cut, filter);
       if (round != _round) return;
       rawText.value = text;
-      // Gefiltert liest ML Kit andere Wörter. Ob das Bild ruhig steht und was am
-      // Rand fehlt, zeigt nur das unveränderte.
-      final reading = _vote.add(read, still: _still.add(filter == null ? spots : const []));
+      final reading = _vote.add(read, still: _still.add(spots));
       if (filter != null && read == null) {
-        // Der Hinweis bleibt stehen, sonst flackert er.
+        // Gefiltert liest ML Kit anderes. Der Hinweis bleibt stehen, sonst flackert er.
       } else if (text.isNotEmpty) {
         dateHint.value = switch (read?.maybeMade) {
           _ when read != null && read.incomplete => DateHint.holdStill,
