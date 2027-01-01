@@ -409,6 +409,8 @@ void main() {
       expect(enabled(t, find.widgetWithText(FilledButton, 'Heute erledigt')), isFalse);
       expect(enabled(t, find.widgetWithText(OutlinedButton, 'An einem anderen Tag erledigt')), isFalse);
 
+      await t.pump(const Duration(seconds: 9)); // Die Meldung verdeckt sonst den Verlauf.
+      await t.pumpAndSettle();
       final undo = find.widgetWithText(TextButton, 'Rückgängig');
       await tap(t, find.descendant(of: find.byType(SingleChildScrollView), matching: undo));
       expect(find.text('Eintrag vom ${shown(0)} zurücknehmen?'), findsOneWidget);
