@@ -20,7 +20,7 @@ from threading import Condition
 from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import quote
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
 import jwt
@@ -41,7 +41,7 @@ from app.database import Base, SessionLocal, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 
-API_VERSION = "1.0.4"
+API_VERSION = "1.0.5"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -156,7 +156,7 @@ class CorrectIn(BaseModel):
 class ShoppingUpdate(BaseModel): status: ShoppingStatus
 class BookingOut(BaseModel):
     """`already_applied` means that the same `client_operation_id` was booked before and nothing has changed now."""
-    status: Literal["created", "consumed", "corrected", "already_applied"]
+    status: Literal["created", "consumed", "corrected", "undone", "already_applied"]
     inventory_id: int = Field(default=None, description="Only for `created`")
     stock: int
 class InventoryOut(BaseModel):
@@ -168,7 +168,7 @@ class TransactionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int; product_id: int; inventory_id: int | None; user_id: int; event: str; quantity_delta: int
     reason: str | None; client_operation_id: UUID | None; created_at: datetime
-class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str; expiration_date: date | None = Field(description="Expiration date of the package that was changed")
+class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str; expiration_date: date | None = Field(description="Expiration date of the package that was changed"); undone: bool | None = Field(description="Whether this withdrawal was undone. Null for everything that is not a withdrawal and cannot be undone")
 class ExpiringCounts(BaseModel): expired: int; urgent: int; soon: int; upcoming: int
 class DashboardOut(BaseModel): inventory_units: int; expiring: ExpiringCounts; shopping_items: int
 class PromptOut(BaseModel): prompt: str
@@ -339,6 +339,9 @@ def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
 def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int, operation_id: UUID | None, reason: str | None, inventory_id: int | None = None):
     db.add(Transaction(product_id=product_id, user_id=user_id, inventory_id=inventory_id, event=event, quantity_delta=delta, reason=reason, client_operation_id=operation_id))
+def undo_id(transaction_id: int) -> UUID:
+    """The operation number of the booking that undoes a line of history. It is unique, so each line is undone only once."""
+    return uuid5(NAMESPACE_URL, f"foodstock/transactions/{transaction_id}/undo")
 def book(db: Session, product_id: int, user: User, operation_id: UUID | None, booking: Callable[[Product], dict]) -> dict:
     """Run a booking and update the shopping list. The same operation is booked once, however often and fast it is sent."""
     with locked(db, product_id) as p:
@@ -793,7 +796,42 @@ def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db
         item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": data.status}
 @app.get("/transactions", response_model=list[TransactionRow], tags=["audit"])
 def transactions(_: Admin, db: DB, limit: int = Query(default=100, ge=1, le=500)):
-    return [dict(row) for row in db.execute(select(Transaction, Product.name, User.username, Inventory.expiration_date).join(Product, Transaction.product_id == Product.id).join(User, Transaction.user_id == User.id).outerjoin(Inventory, Transaction.inventory_id == Inventory.id).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)).mappings()]
+    rows = db.execute(select(Transaction, Product.name, User.username, Inventory.expiration_date).join(Product, Transaction.product_id == Product.id).join(User, Transaction.user_id == User.id).outerjoin(Inventory, Transaction.inventory_id == Inventory.id).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)).mappings().all()
+    undo = {row["Transaction"].id: undo_id(row["Transaction"].id) for row in rows if row["Transaction"].event == "consumed"}
+    done = set(db.scalars(select(Transaction.client_operation_id).where(Transaction.client_operation_id.in_(undo.values()))))
+    return [{**row, "undone": undo[row["Transaction"].id] in done if row["Transaction"].id in undo else None} for row in rows]
+@app.post("/transactions/{transaction_id}/undo", response_model=BookingOut, response_model_exclude_unset=True, tags=["audit"], responses=problems({404: "Unknown transaction", 409: "Not a withdrawal, or its missing stock was settled in the meantime. Nothing is booked", **BUSY}))
+def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
+    """Put back what was taken by mistake, into the same packages with their date and location.
+
+    One withdrawal can have several lines of history, one for each package. They are undone together,
+    whichever of them is given. The history keeps them and gets a line `corrected` for each.
+    """
+    chosen = db.get(Transaction, transaction_id)
+    if not chosen: raise HTTPException(404, "Diese Buchung gibt es nicht")
+    if chosen.event != "consumed": raise HTTPException(409, "Nur Auslagerungen lassen sich rückgängig machen")
+    # All lines of a booking are written in one database transaction and have its start as their time.
+    lines = list(db.scalars(select(Transaction).where(Transaction.product_id == chosen.product_id, Transaction.user_id == chosen.user_id, Transaction.event == "consumed", Transaction.created_at == chosen.created_at).order_by(Transaction.id)))
+    taken = [(line.id, line.inventory_id, -line.quantity_delta) for line in lines]
+    def put_back(p: Product) -> dict:
+        listed, _ = amounts(db, p.id); restored = []
+        for line_id, inventory_id, quantity in taken:
+            entry = db.get(Inventory, inventory_id, populate_existing=True)
+            if entry.status in (InventoryStatus.MISSING, InventoryStatus.DELETED):
+                if entry.quantity < quantity: raise HTTPException(409, "Die Fehlmenge aus dieser Auslagerung ist inzwischen ausgeglichen. Bitte stattdessen den Bestand korrigieren")
+                entry.quantity -= quantity
+                if entry.quantity == 0: entry.status = InventoryStatus.DELETED
+            else:
+                entry.quantity += quantity; entry.status, entry.consumed_at = InventoryStatus.ACTIVE, None; restored.append((entry, quantity))
+            add_audit(db, p.id, user.id, "corrected", quantity, undo_id(line_id), "Auslagerung rückgängig gemacht", inventory_id)
+        db.flush(); _, missing = amounts(db, p.id)
+        # Taken after this withdrawal, when nothing was listed any more: it came from the packages that are back now.
+        if restored and missing and not listed:
+            parts = earliest([entry for entry, _ in restored], missing); used = sum(quantity for _, quantity in parts)
+            record(db, p, user, "corrected", take(db, p, user, parts, 0), "danach schon entnommen", None)
+            record(db, p, user, "corrected", settle_missing(db, p, used), "Fehlmenge mit der zurückgelegten Packung verrechnet", None)
+        return {"status": "undone"}
+    return book(db, chosen.product_id, user, undo_id(taken[0][0]), put_back)
 
 def openapi() -> dict:
     """FastAPI's description of the API, completed by the answers it cannot know: missing login, missing rights, invalid input."""

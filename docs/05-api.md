@@ -675,7 +675,32 @@ The transaction response contains the transaction data together with associated 
 `expiration_date` is the date of the package that was changed. It is `null` for packages without a date
 and for missing stock.
 
+`undone` tells whether a withdrawal (`consumed`) was undone. It is `null` for all other transactions, which
+cannot be undone.
+
 The transaction table is currently the authoritative history of inventory mutations.
+
+### Undo a withdrawal
+
+```http
+POST /transactions/{transaction_id}/undo
+Authorization: Bearer <admin-token>
+```
+
+Puts back what was taken by mistake, into the same packages with their expiration date and location.
+A withdrawal from several packages has one transaction for each of them. They are undone together,
+whichever ID is sent. The history is not changed: each of them gets a further transaction `corrected`
+with the reason `Auslagerung rückgängig gemacht`.
+
+```json
+{"status": "undone", "stock": 3}
+```
+
+- Sending the request again changes nothing and returns `already_applied`.
+- If more was taken than was there, the missing stock is reduced again. If it was settled in the
+  meantime, the answer is `409` and nothing is booked.
+- If more was taken afterwards although nothing was listed any more, it is subtracted from the
+  packages that are back.
 
 ## Recipe Prompt
 
