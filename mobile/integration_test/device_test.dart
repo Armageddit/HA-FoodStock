@@ -29,8 +29,10 @@ import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
+import 'package:foodstockmobile/ui/read_barcode_page.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:foodstockmobile/ui/widgets/package_question.dart';
+import 'package:foodstockmobile/ui/widgets/product_barcodes.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
 import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show formatDate;
 import 'package:http/http.dart' as http;
@@ -54,9 +56,20 @@ void _log(String text) => debugPrintSynchronously('GERAET $text');
 class _SceneDriver extends PluginCameraDriver {
   static CameraFrame? scene;
 
+  /// Wie oft eine Kamera geöffnet werden sollte und wie viele Bilder seitdem kamen.
+  static int opens = 0, frames = 0;
+
   @override
-  Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError}) =>
-      super.open(onFrame: (f) => onFrame(scene ?? f), onError: onError);
+  Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError}) {
+    opens++;
+    frames = 0;
+    return super.open(
+        onFrame: (f) {
+          frames++;
+          onFrame(scene ?? f);
+        },
+        onError: onError);
+  }
 }
 
 /// Die Kamera-App lässt sich nicht fernsteuern. Hier kommt das Foto fertig zurück.
@@ -973,6 +986,101 @@ void main() {
       expect(product!.imageVersion, isNotNull, reason: 'Bild zu $name');
       _log('$name eingelagert, Bild ist gesetzt');
     }
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  // Jede Seite hat ihre eigene Kamera, das Handy aber nur eine. Hier öffnet sich immer
+  // schon die nächste, während die vorige noch schließt.
+  testWidgets('13 „Barcode hinzufügen“ gleich nach der Scan-Seite und zweimal kurz nacheinander', (t) async {
+    ReadBarcodePage.createEngine = () => ScanEngine(camera: ScanCamera(_SceneDriver.new));
+    addTearDown(() => ReadBarcodePage.createEngine = ScanEngine.new);
+    await startApp(t, _url);
+    await ServerVersion.refresh();
+    if (!ServerVersion.hasSeveralBarcodes) {
+      _log('Test 13 übersprungen, das Backend ist älter als 1.0.7');
+      return markTestSkipped('braucht Backend 1.0.7');
+    }
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, name = 'Limo $run';
+    final id = (await ProductService().createProduct(barcode: _ean(run, 3), name: name)).id;
+    final more = [(_ean(run, 4), 6), (_ean(run, 5), 10)];
+    final empty = _SceneDriver.scene;
+    final scenes = [for (final (code, _) in more) await t.runAsync(() => barcodeFrame(code))];
+    final watch = Stopwatch();
+    void start() {
+      _SceneDriver.opens = 0;
+      watch
+        ..reset()
+        ..start();
+    }
+
+    void done(String what) =>
+        _log('$what: Barcode nach ${watch.elapsedMilliseconds} ms, ${_SceneDriver.opens} Mal geöffnet');
+
+    _SceneDriver.frames = 0;
+    await openTab(t, 'Scannen');
+    await wait(t, () => _SceneDriver.frames >= 3, 'Bilder auf der Scan-Seite');
+    await t.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Optionen')));
+    await t.pump();
+    start();
+    _SceneDriver.scene = scenes.first;
+    String? read;
+    Navigator.of(t.element(find.byType(NavigationBar)))
+        .push(MaterialPageRoute<String>(builder: (_) => const ReadBarcodePage()))
+        .then((code) => read = code);
+    await wait(t, () => read != null, 'Barcode gleich nach der Scan-Seite', 20);
+    expect(read, more.first.$1);
+    done('Gleich nach der Scan-Seite');
+    _SceneDriver.scene = empty;
+    await t.pump(const Duration(seconds: 1));
+
+    await tapOn(t, find.text('Produkte'));
+    await wait(t, () => find.widgetWithText(TextField, 'Suchen').evaluate().isNotEmpty, 'Produktliste');
+    await t.enterText(find.widgetWithText(TextField, 'Suchen'), name);
+    await closeKeyboard(t);
+    await wait(t, () => find.widgetWithText(ListTile, name).evaluate().isNotEmpty, 'Produkt in der Liste');
+    await tapOn(t, find.widgetWithText(ListTile, name));
+    await wait(t, () => sees('Barcodes'), 'Produktseite');
+    await tapOn(t, find.text('Barcodes'));
+    await t.pump(const Duration(milliseconds: 700));
+    final add = find.descendant(of: find.byType(ProductBarcodes), matching: find.text('Barcode hinzufügen'));
+    final page = find.byType(ReadBarcodePage);
+    Future<void> open() async {
+      await tapOn(t, add);
+      await wait(t, () => page.evaluate().isNotEmpty, 'Seite zum Lesen');
+    }
+
+    // Einmal zurück, während die Kamera noch startet, einmal, während sie läuft.
+    for (final running in [false, true]) {
+      _SceneDriver.frames = 0;
+      await open();
+      running
+          ? await wait(t, () => _SceneDriver.frames >= 3, 'Bilder auf der Seite zum Lesen')
+          : await t.pump(const Duration(milliseconds: 300));
+      await t.tap(find.byType(BackButton).last); // Die Seite darunter kann noch zu sehen sein.
+      await wait(t, () => page.evaluate().isEmpty, 'zurück auf der Produktseite');
+    }
+    for (final (i, (code, size)) in more.indexed) {
+      start();
+      await open();
+      _SceneDriver.scene = scenes[i];
+      await wait(t, () => sees('Wie viele Stück sind in einer Packung?'), 'Barcode ${i + 1}', 20);
+      done('Barcode hinzufügen ${i + 1}');
+      _SceneDriver.scene = empty;
+      await t.pump(const Duration(milliseconds: 500));
+      await tapOn(t, find.descendant(of: find.byType(PackageQuestion), matching: find.text('$size')));
+      await wait(t, () => sees('Barcode $code hinzugefügt, $size Stück pro Packung.'), 'Barcode ${i + 1} eingetragen');
+    }
+    final product = await ProductService().getProduct(id);
+    expect([for (final code in product.barcodes) product.sizeOf(code)], [1, 6, 10]);
+
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byType(BackButton));
+      await t.pump(const Duration(seconds: 1));
+    }
+    _SceneDriver.frames = 0;
+    await openTab(t, 'Scannen');
+    await wait(t, () => _SceneDriver.frames >= 3, 'danach wieder Bilder auf der Scan-Seite');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));
   });
