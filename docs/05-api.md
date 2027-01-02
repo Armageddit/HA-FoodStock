@@ -28,6 +28,16 @@ http://<foodstock-host>:8000/docs
 
 The generated OpenAPI specification is available through the FastAPI application.
 
+## Language
+
+Since 1.0.8. The header `Accept-Language` chooses the language of all texts for the user, for example
+`Accept-Language: en` or `Accept-Language: en-US,en;q=0.9,de;q=0.5`. Without the header, or if it names no language
+that FoodStock has, the texts are German as before. `Content-Language` in the answer names the language that was used.
+
+Only `detail` of errors and the [recipe prompt](#recipe-prompt) are translated. Data is never translated: product names,
+locations, units like `Stück`, and the `reason` of a transaction stay as they were stored.
+[Localization](07-localization.md) lists the languages.
+
 ## Authentication
 
 Authenticated endpoints require a bearer access token.
@@ -892,7 +902,7 @@ Returns generated recipe-prompt text based on the current inventory.
 
 The endpoint does **not** call an AI provider.
 
-It only generates structured prompt text.
+It only generates structured prompt text, in the [language](#language) of the request.
 
 An AI provider can be integrated separately in the future.
 
@@ -923,28 +933,88 @@ The exact response body depends on the endpoint and FastAPI validation behavior.
 
 ## Error Format
 
-The current application uses FastAPI's standard error format:
+Every error has the same format:
 
 ```json
 {
-  "detail": "..."
+  "detail": "Name fehlt, Sollbestand darf höchstens 100000 sein",
+  "code": "invalid_input"
 }
 ```
 
-`503` means that nothing was changed and the same request can be sent again: another change of the same
-product took too long, or, for `/health`, the database cannot be reached.
+`detail` is always one text that can be shown to the user, also for invalid input (`422`), in the
+[language](#language) of the request. Only an unknown address (`Not Found`) and a wrong method (`Method Not Allowed`)
+have the same English text in every language.
 
-`detail` is always one German text that can be shown to the user, also for invalid input (`422`):
+`code` exists since 1.0.8. It is the same in every language and stays the same in later versions, so clients should
+check it instead of `detail`. New codes can be added, clients should then show `detail`.
 
-```json
-{
-  "detail": "Name fehlt, Sollbestand darf höchstens 100000 sein"
-}
-```
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `unreadable_request` | The form of an upload or a login cannot be read |
+| 401 | `login_failed` | Wrong user name or password, or the user is not active. The answer does not tell which |
+| 401 | `not_logged_in` | The request has no token |
+| 401 | `token_invalid` | The token is unusable or has expired |
+| 401 | `password_changed` | The password was changed after the token was issued |
+| 401 | `user_inactive` | The user has been deactivated or no longer exists |
+| 403 | `admin_required` | Only for administrators |
+| 403 | `completion_of_other_user` | Only administrators can undo what someone else has entered as done |
+| 404 | `unknown_address` | There is no such endpoint. An older server answers the same without `code` |
+| 404 | `product_not_found` | Product not found |
+| 404 | `user_not_found` | User not found |
+| 404 | `location_not_found` | Location not found |
+| 404 | `image_not_found` | The product has no image |
+| 404 | `external_image_not_found` | Open Food Facts has no image for the barcode |
+| 404 | `package_of_other_product` | `inventory_id` does not belong to this product |
+| 404 | `further_barcode_not_found` | The product does not have this further barcode |
+| 404 | `shopping_item_not_found` | The product is not on the shopping list |
+| 404 | `transaction_not_found` | Transaction not found |
+| 404 | `task_not_found` | Task not found |
+| 404 | `completion_not_found` | Completion not found |
+| 405 | `method_not_allowed` | The endpoint exists, but not with this method |
+| 409 | `username_taken` | Username taken |
+| 409 | `location_taken` | Location taken |
+| 409 | `removed_location_taken` | A removed storage location has this name. Creating it again brings it back |
+| 409 | `barcode_taken` | Another product has this barcode, as its main or as a further one |
+| 409 | `barcode_already_further` | The new main barcode is already a further barcode of this product |
+| 409 | `barcode_of_other_product` | The new further barcode belongs to another product |
+| 409 | `package_gone` | The chosen package is not in stock any more |
+| 409 | `package_too_small` | The chosen package does not contain enough |
+| 409 | `product_removed` | Products can only be merged into an active one |
+| 409 | `not_a_withdrawal` | Only withdrawals can be undone |
+| 409 | `missing_stock_settled` | The withdrawal cannot be undone, its missing stock has been settled |
+| 409 | `task_already_done` | The task has no due date left |
+| 409 | `task_done_since` | The task was already entered as done on this or a later day |
+| 409 | `operation_of_other_task` | `client_operation_id` belongs to another task |
+| 409 | `not_latest_completion` | Only the latest entry can be undone |
+| 413 | `image_too_large` | More than 10 MB |
+| 415 | `image_type_not_allowed` | Neither JPEG, PNG nor WebP |
+| 422 | `invalid_input` | One or more fields are invalid, `detail` names all of them |
+| 422 | `unreadable_request` | The body is not valid JSON |
+| 422 | `unstorable_input` | The database cannot store a value, for example a far too large number in the address |
+| 422 | `unknown_location` | The storage location in the request does not exist |
+| 422 | `cannot_deactivate_self` | Cannot deactivate self |
+| 422 | `cannot_demote_self` | Administrators cannot remove their own rights |
+| 422 | `image_missing` | The upload has no field `file` |
+| 422 | `product_without_barcode` | Open Food Facts can only be asked with a barcode |
+| 422 | `correction_is_zero` | `quantity_delta` is 0 and there is no surplus to settle |
+| 422 | `packages_required` | There is more than one package, `packages` has to name the ones that are gone |
+| 422 | `packages_do_not_add_up` | The quantities in `packages` do not match the correction |
+| 422 | `merge_with_itself` | Merge with itself |
+| 422 | `interval_incomplete` | `interval_count` and `interval_unit` belong together |
+| 422 | `due_date_missing` | A repeating task needs `due_date` |
+| 422 | `date_in_future` | `done_on` is later than today |
+| 429 | `too_many_attempts` | `Retry-After` contains the seconds to wait |
+| 502 | `open_food_facts_unreachable` | Open food facts unreachable |
+| 502 | `external_image_unusable` | Open Food Facts delivered something else than an image |
+| 503 | `database_unreachable` | Only for `/health` |
+| 503 | `product_busy` | Another change of this product took too long |
+| 503 | `other_product_busy` | The same for another product that is involved, or for the assignment of barcodes |
+| 503 | `task_busy` | The same for a maintenance task |
 
-Clients should not use localized error messages as stable machine-readable identifiers.
+`503` means that nothing was changed and the same request can be sent again.
 
-A future API version may introduce structured application-specific error codes.
+An unexpected error (`500`) is the only answer that is plain text and has no `code`.
 
 ## API and Offline Synchronization
 

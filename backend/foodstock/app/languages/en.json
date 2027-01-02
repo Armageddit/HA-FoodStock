@@ -236,7 +236,7 @@
     "name": "Name",
     "stock": "Stock",
     "consumption": "Usage",
-    "consume_one": "Use 1",
+    "consume_single": "Use 1",
     "no_products": "No products yet.",
     "new_product": "New product",
     "brand": "Brand",

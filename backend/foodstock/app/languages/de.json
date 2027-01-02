@@ -231,7 +231,7 @@
     "name": "Name",
     "stock": "Bestand",
     "consumption": "Verbrauch",
-    "consume_one": "1 verbraucht",
+    "consume_single": "1 verbraucht",
     "no_products": "Noch keine Produkte.",
     "new_product": "Neues Produkt",
     "brand": "Marke",

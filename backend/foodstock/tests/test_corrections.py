@@ -66,7 +66,7 @@ class Corrections(unittest.TestCase):
         """Refused, and nothing has changed."""
         before = self.stock(pid), self.entries(pid), self.missing(pid), self.history(pid)
         answer = self.http.post(f"/products/{pid}/correct", json={"reason": "gezählt", **body})
-        self.assertEqual((answer.status_code, answer.json()), (status, {"detail": message}))
+        self.assertEqual((answer.status_code, answer.json()["detail"]), (status, message))
         self.assertEqual((self.stock(pid), self.entries(pid), self.missing(pid), self.history(pid)), before)
 
     # Corrections downwards

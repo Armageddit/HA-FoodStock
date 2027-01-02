@@ -48,7 +48,7 @@ class Inputs(unittest.TestCase):
     def assert_refused(self, method, path, message, **request):
         with self.subTest(f"{method} {path} {request}"):
             answer = self.http.request(method, path, **request)
-            self.assertEqual((answer.status_code, answer.json()), (422, {"detail": message}))
+            self.assertEqual((answer.status_code, answer.json()["detail"]), (422, message))
 
     def test_unknown_locations_are_refused(self):
         pid = self.product(default_storage_location_id=self.location)["id"]
