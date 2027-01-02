@@ -160,13 +160,15 @@ davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Fel
   eigenen Ordner. Neu gefragt wird erst, wenn sich `updated_at` des Produkts ändert, und mit ETag.
 - `ProductImage` lädt nur, was zu sehen ist, und dekodiert auf die gezeigte Größe. Bilder nie mit
   `Image.network` oder in voller Größe anzeigen.
+- Das Bild von Open Food Facts ist vor der Wahl zu sehen, beim Anlegen und auf der Produktseite (`PublicPicture`).
+  Nur diese Vorschau lädt das Handy selbst (`PublicImages`): ohne die Anmeldung des eigenen Servers, nur über https
+  und nur von openfoodfacts.org, auch nach einer Weiterleitung. Klappt sie nicht, bleibt die Wahl möglich.
 - Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
   Die Kamera der App bleibt dabei aus.
 - Ein neues Produkt bekommt sein Bild beim Einlagern (nur Administratoren, ab Server 1.0.4): ein eigenes
-  Foto, oder der Server holt es bei Open Food Facts. Die App selbst lädt dort nichts. `ImageQueue` setzt es
-  erst nach der bestätigten Buchung, im Hintergrund. Die Buchung kann daran nicht scheitern, und ein
-  vorhandenes Bild wird nicht ersetzt. Fotos, die noch warten, liegen im Ordner `fotos` der App. Was dort zu
-  nichts mehr gehört, löscht sie beim Start.
+  Foto, oder der Server holt es bei Open Food Facts. `ImageQueue` setzt es erst nach der bestätigten Buchung,
+  im Hintergrund. Die Buchung kann daran nicht scheitern, und ein vorhandenes Bild wird nicht ersetzt. Fotos, die
+  noch warten, liegen im Ordner `fotos` der App. Was dort zu nichts mehr gehört, löscht sie beim Start.
 - Nach einem Start ohne Verbindung zählt für diese Auswahl die zuletzt bekannte Rolle
   (`AuthService.isProbablyAdmin`), für alles andere weiter nur `isAdmin`.
 

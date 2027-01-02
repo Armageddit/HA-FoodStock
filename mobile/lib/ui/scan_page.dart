@@ -25,6 +25,7 @@ import '../services/inventory_service.dart';
 import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
+import '../services/public_images.dart';
 import '../services/scan_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
@@ -34,6 +35,7 @@ import 'widgets/dialogs.dart';
 import 'widgets/package_question.dart';
 import 'widgets/product_image.dart';
 import 'widgets/product_image_section.dart' show photoProblem, takeProductPhoto;
+import 'widgets/public_picture.dart';
 import 'widgets/server_address.dart';
 import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate, packageText;
 import 'widgets/waiting_bookings.dart';
@@ -430,6 +432,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _seen = DateTime.now();
       setState(() => _apply(result.product ?? result.suggestion, entries,
           known: id != null, sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
+      // Schon während der Suche nach dem MHD, dann ist es im Formular gleich zu sehen.
+      if (_mode == _Mode.stockIn && _asksForPicture && _hasPublicPicture) {
+        PublicImages.load(_product!.remoteImageUrl!).ignore();
+      }
       if (result.product case final product?) await OfflineCache.remember(product);
       if (_locations == null) await _loadLocations();
     } on FoodStockApiException catch (e) {
@@ -1306,13 +1312,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           contentPadding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
         );
+    final own = _picture == _Picture.photo;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: InputDecorator(
         decoration: const InputDecoration(labelText: 'Produktbild', border: OutlineInputBorder()),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (own) ...[
+              PreviewFrame(child: PreviewFrame.picture(context, _photo!, label: 'Eigenes Foto')),
+              TextButton.icon(
+                onPressed: enabled ? _takePicture : null,
+                icon: const Icon(Icons.replay),
+                label: const Text('Neu aufnehmen'),
+              ),
+            ] else if (_hasPublicPicture)
+              // Abgewählt bleibt es blass stehen, damit man es sich anders überlegen kann.
+              Opacity(
+                opacity: _picture == _Picture.public ? 1 : 0.4,
+                child: PublicPicture(_product!.remoteImageUrl!),
+              ),
             RadioGroup(
               groupValue: _picture,
               onChanged: (picture) => picture == _Picture.photo && _photo == null
@@ -1328,22 +1347,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            if (_picture == _Picture.photo)
-              Wrap(
-                spacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(_photo!, height: 96, fit: BoxFit.contain, cacheHeight: 288),
-                  ),
-                  TextButton.icon(
-                    onPressed: enabled ? _takePicture : null,
-                    icon: const Icon(Icons.replay),
-                    label: const Text('Neu aufnehmen'),
-                  ),
-                ],
-              ),
           ],
         ),
       ),

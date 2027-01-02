@@ -88,9 +88,11 @@ loose pieces entered by hand stays. A size read from the product name or from Op
 chewing gum says 15 pieces, too.
 
 An administrator can give a new product its image right away: a photo taken with the phone, or the one from
-Open Food Facts, which the server fetches. The image is set in the background after the booking is confirmed, so
-the next item can be scanned at once. If it fails, the package stays stored and the app offers to send it again.
-Without a connection, the image waits together with the booking.
+Open Food Facts. The app shows that image before the choice. It loads only this preview itself, via https and only
+from openfoodfacts.org. If the preview fails, the image can still be chosen, because the server fetches the one that
+is stored. This happens in the background after the booking is confirmed, so the next item can be scanned at once. If
+it fails, the package stays stored and the app offers to send it again. Without a connection, the image waits together
+with the booking.
 
 ## Finding Stock
 
