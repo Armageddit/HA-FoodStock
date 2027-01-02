@@ -265,7 +265,7 @@ void main() {
       ocr.nextText = 'unleserlich';
       DateCapture? shot;
       engine.captureDate().then((c) => shot = c);
-      await pass(t, const Duration(seconds: 1), frames: true);
+      await pass(t, const Duration(milliseconds: 1200), frames: true); // zwei Bilder je Filter
       expect(shot!.reading, isNull);
       expect(shot!.text, 'unleserlich');
       await finish(t);

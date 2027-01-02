@@ -156,7 +156,7 @@ void main() {
     show('', 0.5);
     await run(t, 6);
     expect(find.text('Ruhig halten'), findsOneWidget);
-    await run(t, 8);
+    await run(t, 10); // bis zum nächsten Bild ohne Filter
     expect(find.text('Ruhig halten'), findsNothing);
     expect(find.text('MHD mittig in den Rahmen halten'), findsOneWidget);
     // Beim Schwenken zählt es nicht, danach schon.

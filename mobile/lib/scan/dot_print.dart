@@ -11,12 +11,15 @@ typedef DotFilter = ({double blurX, double blurY, double scaleX, double scaleY})
 /// Aufdrucke aus einzelnen Punkten, wie auf Dosen und Kartons, liest ML Kit
 /// kaum. Weichzeichnen macht aus den Punkten Striche. Genauso wichtig ist die
 /// Form der Ziffern: Der erste Filter macht breite Punktschrift schmaler, der
-/// zweite hohe flacher, der dritte streckt ein wenig. Ausgesucht aus rund 50
-/// Filtern, gemessen an drei echten Packungen und nachgestellter Punktschrift.
+/// zweite hohe flacher, der dritte streckt ein wenig. Der vierte ist für hohe
+/// Schrift aus der Nähe, da liegen die Punkte weit auseinander. Ausgesucht aus
+/// rund 60 Filtern, gemessen an drei echten Packungen und nachgestellter
+/// Punktschrift.
 const dotFilters = <DotFilter>[
   (blurX: 1.8, blurY: 1.8, scaleX: 0.7, scaleY: 1),
   (blurX: 1.5, blurY: 3.5, scaleX: 0.6, scaleY: 0.35),
   (blurX: 1, blurY: 1, scaleX: 1, scaleY: 1.4),
+  (blurX: 2, blurY: 6, scaleX: 0.6, scaleY: 0.3),
 ];
 
 /// Nur die Helligkeit wird verändert, Farbe braucht die Texterkennung nicht.

@@ -145,7 +145,10 @@ bool _isCut(Word word, Size image) {
   // Ganze Wörter wie „haltbar“ können kein Teil eines Datums sein.
   if (RegExp(r'^\p{L}{3,}\P{N}*$', unicode: true).hasMatch(word.text)) return false;
   // Die Lage aus der Texterkennung ist auf echten Geräten nur ungefähr richtig.
-  final box = word.box, side = _charWidth(word) * 1.5, edge = box.shortestSide * 0.15;
+  // Oben und unten reicht weniger. Um hohe, schmale Ziffern wird der Rahmen durch
+  // das Weichzeichnen viel zu hoch, da richtet sich der Abstand nach der Breite.
+  final box = word.box, width = _charWidth(word), side = width * 1.5;
+  final edge = math.min(box.shortestSide * 0.15, width * 0.27);
   return box.left < side ||
       box.right > image.width - side ||
       box.top < edge ||

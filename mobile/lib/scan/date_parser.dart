@@ -774,7 +774,7 @@ class DateVote {
   // Bei ruhigem Bild: ein Umlauf aller Filter auf einem langsamen Handy
   static const _maxGapStill = Duration(milliseconds: 900);
   static const _needed = 5;
-  static const _window = 16; // vier Bilder je Filter
+  static const _window = 16; // gut drei Bilder je Filter
   final List<DateReading?> _recent = [];
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);

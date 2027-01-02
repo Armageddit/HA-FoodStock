@@ -86,6 +86,10 @@ void main() {
     // Die Ziffern sind 36 breit und 120 hoch. Links ist Platz für fünf davon.
     expect(date([[word('11.2027', 220, 454, top: 40, bottom: 160)]]), '30.11.2027');
     expect(date([[word('11.2027', 120, 354, top: 40, bottom: 160)]]), isNull);
+    // Auch oben und unten ist weniger Platz nötig als bei breiten Ziffern.
+    expect(date([[word('11.2027', 220, 454, top: 14, bottom: 160)]]), '30.11.2027');
+    expect(date([[word('11.2027', 220, 454, top: 8, bottom: 160)]]), isNull);
+    expect(date([[word('11.2027', 180, 560, top: 14, bottom: 160)]]), isNull);
     // Ein kurzes Stück sagt nichts über die Breite der Ziffern.
     expect(date([[word('1.27', 200, 260, top: 40, bottom: 160)]]), isNull);
   });
