@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../core/app_theme.dart';
 import '../models/maintenance_task.dart';
 import '../services/api_config.dart';
@@ -15,8 +16,11 @@ import 'widgets/waiting_bookings.dart' show formatMoment;
 
 /// „01.01.2027 von arma“ oder „noch nie“.
 String doneText(MaintenanceTask t) => switch (t.lastDoneOn) {
-      null => 'noch nie',
-      final day => [formatDate(day), if (t.lastDoneBy case final who?) 'von $who'].join(' '),
+      null => l10n.neverDone,
+      final day => switch (t.lastDoneBy) {
+          null => formatDate(day),
+          final who => l10n.dateBy(date: formatDate(day), who: who),
+        },
     };
 
 /// Eine Aufgabe mit ihrem Verlauf. Bearbeiten und entfernen können nur Administratoren.
@@ -54,7 +58,8 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
       // Der Server nimmt nur Tage nach dem letzten Eintrag an.
       firstDate: last == null ? DateTime(now.year - 10) : DateTime(last.year, last.month, last.day + 1),
       lastDate: today,
-      helpText: 'Wann wurde es erledigt?',
+      initialEntryMode: dateEntryMode,
+      helpText: l10n.whenDone,
     );
     if (day != null && mounted) await complete(t, day: day);
   }
@@ -63,9 +68,9 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
     final messenger = ScaffoldMessenger.of(context);
     if (!await confirm(
       context,
-      'Eintrag vom ${formatDate(e.doneOn)} zurücknehmen?',
-      'Danach gilt wieder der Termin davor. Wurde der Termin seitdem von Hand geändert, bleibt er so.',
-      'Zurücknehmen',
+      l10n.takeBackQuestion(date: formatDate(e.doneOn)),
+      l10n.takeBackHint,
+      l10n.takeBack,
     )) {
       return;
     }
@@ -80,8 +85,8 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
 
   Future<void> _remove(MaintenanceTask t) async {
     final messenger = ScaffoldMessenger.of(context), navigator = Navigator.of(context), server = ApiConfig.baseUrl;
-    if (!await confirm(context, 'Aufgabe „${t.name}“ entfernen?',
-            'Sie steht dann nicht mehr unter „Wartung“. Ihr Verlauf bleibt auf dem Server erhalten.', 'Entfernen') ||
+    if (!await confirm(context, l10n.removeTaskQuestion(name: t.name),
+            l10n.removeTaskHint, l10n.remove) ||
         !mounted ||
         _busy) {
       return;
@@ -89,7 +94,7 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
     setState(() => _busy = true);
     try {
       await MaintenanceService().remove(t.id);
-      showNote(messenger, '„${t.name}“ entfernt.',
+      showNote(messenger, l10n.removed(name: t.name),
           undo: () => server == ApiConfig.baseUrl ? _restore(messenger, t) : null);
       // Ist „Zurück“ schon getippt, schlösse es die Seite dahinter.
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) navigator.pop();
@@ -104,9 +109,9 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
     final server = ApiConfig.baseUrl;
     try {
       await MaintenanceService().restore(t.id);
-      showNote(messenger, '„${t.name}“ ist wieder da.');
+      showNote(messenger, l10n.isBack(name: t.name));
     } on FoodStockApiException catch (e) {
-      showNote(messenger, '„${t.name}“ ist noch entfernt. ${e.message}',
+      showNote(messenger, l10n.stillRemoved(name: t.name, message: e.message),
           undo: () => server == ApiConfig.baseUrl ? _restore(messenger, t) : null);
     }
     MaintenanceService.changed.value++;
@@ -114,14 +119,14 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Aufgabe')),
+        appBar: AppBar(title: Text(l10n.task)),
         body: TabLoader<_Details>(
           active: true,
           load: _load,
           offline: _offline,
           reloadOn: MaintenanceService.changed,
           builder: (context, data, _) => switch (data.$1) {
-            null => const EmptyHint('Diese Aufgabe gibt es nicht mehr.'),
+            null => EmptyHint(l10n.taskGone),
             final task => _details(task, data.$2),
           },
         ),
@@ -146,12 +151,12 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
         children: [
           Text(t.name, style: texts.headlineSmall),
           const SizedBox(height: 4),
-          Text(due == null ? 'erledigt' : '${formatDate(due)}, ${dueText(due)}',
+          Text(due == null ? l10n.doneState : '${formatDate(due)}, ${dueText(due)}',
               style: texts.titleMedium?.copyWith(color: color)),
           const SizedBox(height: 8),
-          if (t.note case final note?) fact(Icons.notes, 'Hinweis', note),
-          fact(Icons.repeat, 'Wiederholen', t.interval?.text ?? 'einmalig'),
-          fact(Icons.event_available_outlined, 'Zuletzt erledigt', doneText(t)),
+          if (t.note case final note?) fact(Icons.notes, l10n.note, note),
+          fact(Icons.repeat, l10n.repeat, t.interval?.text ?? l10n.once),
+          fact(Icons.event_available_outlined, l10n.lastDone, doneText(t)),
           const SizedBox(height: 8),
           if (due != null) ...[
             FilledButton.icon(
@@ -162,7 +167,7 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
             const SizedBox(height: 8),
             OutlinedButton(
               onPressed: open ? () => _completeEarlier(t) : null,
-              child: const Text('An einem anderen Tag erledigt'),
+              child: Text(l10n.doneOtherDay),
             ),
           ],
           AdminOnly(
@@ -173,28 +178,28 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
                 TextButton.icon(
                   onPressed: _busy ? null : () => _edit(t),
                   icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Bearbeiten'),
+                  label: Text(l10n.edit),
                 ),
                 TextButton.icon(
                   onPressed: _busy ? null : () => _remove(t),
                   icon: const Icon(Icons.delete_outline),
-                  label: const Text('Entfernen'),
+                  label: Text(l10n.remove),
                 ),
               ],
             ),
           ),
           const Divider(height: 32),
-          Text('Verlauf', style: texts.titleMedium),
+          Text(l10n.entries, style: texts.titleMedium),
           if (history == null)
-            const Padding(padding: EdgeInsets.only(top: 8), child: Text('Ohne Verbindung nicht zu sehen.'))
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(l10n.notOffline))
           else if (history.isEmpty)
-            const Padding(padding: EdgeInsets.only(top: 8), child: Text('Noch kein Eintrag.'))
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(l10n.noEntry))
           else ...[
             for (final e in history) _entry(t, e),
             if (history.length >= MaintenanceService.historyLimit)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('Hier stehen nur die letzten ${MaintenanceService.historyLimit} Einträge.'),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(l10n.lastTaskEntries(n: MaintenanceService.historyLimit)),
               ),
           ],
         ],
@@ -208,11 +213,11 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(e.undone ? Icons.undo : Icons.check),
-            title: Text('${formatDate(e.doneOn)} von ${e.username}'),
+            title: Text(l10n.dateBy(date: formatDate(e.doneOn), who: e.username)),
             subtitle: switch ((e.undone, daysUntil(e.doneOn, now: e.recordedAt))) {
-              (true, _) => const Text('Rückgängig gemacht'),
+              (true, _) => Text(l10n.undone),
               (_, 0) => null,
-              _ => Text('Eingetragen ${formatMoment(e.recordedAt)}'),
+              _ => Text(l10n.recordedAt(time: formatMoment(e.recordedAt))),
             },
           ),
           if (e.canUndo)
@@ -221,7 +226,7 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
               child: TextButton.icon(
                 onPressed: _busy ? null : () => _undo(t, e),
                 icon: const Icon(Icons.undo),
-                label: const Text('Rückgängig'),
+                label: Text(l10n.undo),
               ),
             ),
         ],

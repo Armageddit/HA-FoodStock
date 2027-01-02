@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/pending_booking.dart';
 import '../services/api_config.dart';
 import '../services/outbox.dart';
@@ -21,17 +22,17 @@ class _OutboxPageState extends State<OutboxPage> {
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Buchung verwerfen?'),
+        title: Text(l10n.discardEntryQuestion),
         content: Text([
-          '„${_title(b)}“ wird nicht mehr gesendet.',
+          l10n.discardEntry(entry: _title(b)),
           if (b.taken)
-            'Das Stück ist auf dem Server schon entnommen und wird dann nicht mit neuem MHD zurückgebucht.'
+            l10n.discardTaken
           else if (!b.rejected)
-            'Hat der Server sie doch schon bekommen, bleibt sie dort gebucht.',
+            l10n.discardMaybeSent,
         ].join(' ')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Behalten')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Verwerfen')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.keep)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l10n.discard)),
         ],
       ),
     );
@@ -39,28 +40,31 @@ class _OutboxPageState extends State<OutboxPage> {
   }
 
   static String _title(PendingBooking b) => b.isOpening
-      ? '${b.title} geöffnet'
-      : '${b.quantity} × ${b.title} ${b.addId != null ? 'einlagern' : 'auslagern'}';
+      ? l10n.openedTitle(title: b.title)
+      : b.addId != null
+          ? l10n.storeTitle(n: b.quantity, title: b.title)
+          : l10n.takeOutTitle(n: b.quantity, title: b.title);
 
   static String _details(PendingBooking b) => [
-        if (b.inventoryId != null) 'aus der Packung ${b.packageText ?? 'Nr. ${b.inventoryId}'}',
-        if (b.addId != null) b.expirationDate == null ? 'ohne MHD' : 'MHD ${formatDate(b.expirationDate!)}',
+        if (b.inventoryId != null) l10n.fromPackage(package: b.packageText ?? l10n.packageNumber(n: b.inventoryId!)),
+        if (b.addId != null)
+          b.expirationDate == null ? l10n.noDate : l10n.bestBefore(date: formatDate(b.expirationDate!)),
         if (b.addId != null && b.locationName != null) b.locationName!,
-        if (b.alreadyTaken case final n? when n > 0) '$n davon schon entnommen',
-        if (b.photo != null) 'mit eigenem Foto' else if (b.publicImage) 'mit Bild von Open Food Facts',
-        'gebucht ${formatMoment(b.createdAt)}',
+        if (b.alreadyTaken case final n? when n > 0) l10n.alreadyTaken(n: n),
+        if (b.photo != null) l10n.withOwnPhoto else if (b.publicImage) l10n.withPublicPicture,
+        l10n.bookedAt(time: formatMoment(b.createdAt)),
       ].join(', ');
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Wartende Buchungen')),
+        appBar: AppBar(title: Text(l10n.waitingEntries)),
         body: SafeArea(
           child: ListenableBuilder(
             listenable: _outbox,
             builder: (context, _) {
               final waiting = _outbox.waiting, elsewhere = _outbox.elsewhere;
               final busy = _outbox.current != null;
-              if (waiting.isEmpty && elsewhere.isEmpty) return const EmptyHint('Alles gesendet, nichts wartet mehr.');
+              if (waiting.isEmpty && elsewhere.isEmpty) return EmptyHint(l10n.allSent);
               return Column(
                 children: [
                   Expanded(
@@ -76,7 +80,7 @@ class _OutboxPageState extends State<OutboxPage> {
                           Padding(
                             padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
                             child: Text(
-                                'Wartet auf die Adresse $server. Gesendet wird erst, wenn sie wieder eingestellt ist.'),
+                                l10n.waitingForAddress(server: server)),
                           ),
                           for (final b in elsewhere.where((b) => b.server == server)) _card(b),
                         ],
@@ -90,7 +94,7 @@ class _OutboxPageState extends State<OutboxPage> {
                         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                         onPressed: busy ? null : _outbox.flush,
                         icon: busy ? const SmallSpinner() : const Icon(Icons.cloud_upload_outlined),
-                        label: Text(busy ? 'Wird synchronisiert …' : 'Jetzt senden'),
+                        label: Text(busy ? l10n.sending : l10n.sendNow),
                       ),
                     ),
                 ],
@@ -103,13 +107,13 @@ class _OutboxPageState extends State<OutboxPage> {
   Widget _card(PendingBooking b) {
     final sending = _outbox.current == b;
     final note = b.rejected
-        ? 'Abgelehnt: ${b.error}'
+        ? l10n.refused(error: b.error!)
         : b.error != null
-            ? 'Wird erneut versucht: ${b.error}'
+            ? l10n.willRetry(error: b.error!)
             : _outbox.isBlocked(b)
-                ? 'Wartet auf die abgelehnte Buchung davor'
+                ? l10n.waitsForRefused
                 : b.taken
-                    ? 'Entnommen, noch nicht zurückgebucht'
+                    ? l10n.takenNotPutBack
                     : null;
     return Card(
       child: Column(
@@ -124,7 +128,7 @@ class _OutboxPageState extends State<OutboxPage> {
                 : b.rejected
                     ? null
                     : IconButton(
-                        tooltip: 'Verwerfen',
+                        tooltip: l10n.discard,
                         onPressed: () => _discard(b),
                         icon: const Icon(Icons.delete_outline),
                       ),
@@ -141,11 +145,11 @@ class _OutboxPageState extends State<OutboxPage> {
                 alignment: WrapAlignment.end,
                 spacing: 8,
                 children: [
-                  TextButton(onPressed: sending ? null : () => _discard(b), child: const Text('Verwerfen')),
+                  TextButton(onPressed: sending ? null : () => _discard(b), child: Text(l10n.discard)),
                   if (b.server == ApiConfig.baseUrl)
                     FilledButton.tonal(
                       onPressed: sending ? null : () => _outbox.retry(b),
-                      child: const Text('Erneut senden'),
+                      child: Text(l10n.sendAgain),
                     ),
                 ],
               ),

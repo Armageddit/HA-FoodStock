@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../services/public_images.dart';
 
 /// So hoch steht ein Bild, das beurteilt werden soll.
@@ -62,17 +63,17 @@ class _PublicPictureState extends State<PublicPicture> {
           builder: (context, image) => switch (image) {
             AsyncSnapshot(connectionState: != ConnectionState.done) => _loading(),
             AsyncSnapshot(:final data?) => PreviewFrame.picture(context, data,
-                label: 'Bild von Open Food Facts', onError: (_, _, _) => _failed()),
+                label: l10n.publicPicture, onError: (_, _, _) => _failed()),
             _ => _failed(),
           },
         ),
       );
 
-  Widget _loading() => const Padding(
-        padding: EdgeInsets.all(12),
+  Widget _loading() => Padding(
+        padding: const EdgeInsets.all(12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: [CircularProgressIndicator(), SizedBox(height: 12), Text('Bild wird geladen …')],
+          children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text(l10n.pictureLoading)],
         ),
       );
 
@@ -81,8 +82,8 @@ class _PublicPictureState extends State<PublicPicture> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Das Bild lässt sich gerade nicht anzeigen. Du kannst es trotzdem nehmen, der Server holt es selbst.',
+            Text(
+              l10n.pictureNotShown,
               textAlign: TextAlign.center,
             ),
             TextButton.icon(
@@ -90,7 +91,7 @@ class _PublicPictureState extends State<PublicPicture> {
                 _image = PublicImages.load(widget.url, again: true);
               }),
               icon: const Icon(Icons.refresh),
-              label: const Text('Noch einmal laden'),
+              label: Text(l10n.loadAgain),
             ),
           ],
         ),

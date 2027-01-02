@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/product.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/product_service.dart';
@@ -29,12 +30,16 @@ class _LinkBarcodePageState extends State<LinkBarcodePage> {
   String? _error;
 
   Future<void> _pick(Product product) async {
-    const title = 'Barcode zuordnen';
-    final text = 'Der Barcode ${widget.barcode} gehört dann zu „${productTitle(product)}“';
+    final title = l10n.assignBarcode;
+    final name = productTitle(product);
     var size = widget.size;
     if (size == null) {
-      size = await askBarcodeSize(context, title: title, text: '$text.', suggestion: widget.suggestion);
-    } else if (!await confirm(context, '$title?', '$text, ${sizeText(size)}.', 'Zuordnen')) {
+      size = await askBarcodeSize(context,
+          title: title,
+          text: l10n.assignBarcodeTo(barcode: widget.barcode, product: name),
+          suggestion: widget.suggestion);
+    } else if (!await confirm(context, l10n.assignBarcodeQuestion,
+        l10n.assignBarcodeToSize(barcode: widget.barcode, product: name, size: sizeText(size)), l10n.assign)) {
       return;
     }
     if (size == null || !mounted) return;
@@ -58,7 +63,7 @@ class _LinkBarcodePageState extends State<LinkBarcodePage> {
   Widget build(BuildContext context) => PopScope(
         canPop: !_busy,
         child: Scaffold(
-          appBar: AppBar(title: const Text('Produkt auswählen')),
+          appBar: AppBar(title: Text(l10n.chooseProduct)),
           body: SafeArea(
             top: false,
             child: Column(

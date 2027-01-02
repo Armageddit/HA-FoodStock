@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/user.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
@@ -10,7 +11,7 @@ import 'widgets/dialogs.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 import 'widgets/tab_loader.dart';
 
-String roleName(User user) => user.role == 'admin' ? 'Administrator' : 'Benutzer';
+String roleName(User user) => user.role == 'admin' ? l10n.roleAdmin : l10n.roleUser;
 
 /// Benutzer anlegen, sperren, Rechte und Passwort ändern.
 class UsersPage extends StatefulWidget {
@@ -41,7 +42,7 @@ class _UsersPageState extends State<UsersPage> {
       builder: (_) => const _UserDialog(),
     );
     if (!mounted) return;
-    if (name != null) _say('$name kann sich jetzt anmelden');
+    if (name != null) _say(l10n.userCanLogIn(name: name));
     // Auch nach einem Abbruch: Der letzte Versuch kann angekommen sein.
     setState(() => _version++);
   }
@@ -69,24 +70,24 @@ class _UsersPageState extends State<UsersPage> {
                 ListTile(
                   title: Text(user.username, style: Theme.of(context).textTheme.titleLarge),
                   subtitle: own
-                      ? const Text('Das bist du. Sperren und Rechte ändern kann nur ein anderer Administrator.')
+                      ? Text(l10n.thisIsYou)
                       : null,
                 ),
                 entry(
                   Icons.key_outlined,
-                  'Neues Passwort',
-                  ServerVersion.isRecent ? 'Beendet die Anmeldung auf allen Geräten' : 'Gilt ab der nächsten Anmeldung',
+                  l10n.newPassword,
+                  ServerVersion.isRecent ? l10n.newPasswordLogsOut : l10n.newPasswordNextLogin,
                   () => _setPassword(user, own: own),
                 ),
                 if (!own) ...[
                   admin
-                      ? entry(Icons.remove_moderator_outlined, 'Administratorrechte entziehen',
-                          'Kann weiter einlagern und verbrauchen', () => _setAdmin(user, false))
-                      : entry(Icons.add_moderator_outlined, 'Zum Administrator machen',
-                          'Darf dann auch Benutzer und Produkte verwalten', () => _setAdmin(user, true)),
+                      ? entry(Icons.remove_moderator_outlined, l10n.revokeAdmin,
+                          l10n.revokeAdminHint, () => _setAdmin(user, false))
+                      : entry(Icons.add_moderator_outlined, l10n.makeAdmin,
+                          l10n.makeAdminHint, () => _setAdmin(user, true)),
                   user.active
-                      ? entry(Icons.block, 'Sperren', 'Kommt sofort nicht mehr hinein', () => _setActive(user, false))
-                      : entry(Icons.lock_open, 'Entsperren', 'Kann sich wieder anmelden', () => _setActive(user, true)),
+                      ? entry(Icons.block, l10n.block, l10n.blockHint, () => _setActive(user, false))
+                      : entry(Icons.lock_open, l10n.unblock, l10n.unblockHint, () => _setActive(user, true)),
                 ],
               ],
             ),
@@ -111,38 +112,38 @@ class _UsersPageState extends State<UsersPage> {
     );
     if (done == null || !mounted) return;
     _say(own && ServerVersion.isRecent
-        ? 'Neues Passwort gespeichert. Bitte damit neu anmelden.'
-        : 'Neues Passwort für ${user.username} gespeichert');
+        ? l10n.ownPasswordSaved
+        : l10n.passwordSaved(name: user.username));
   }
 
   Future<void> _setAdmin(User user, bool admin) async {
     if (admin &&
-        !await confirm(context, '${user.username} zum Administrator machen?',
-            'Administratoren dürfen alles, auch andere Benutzer sperren und deren Passwort ändern.', 'Rechte geben')) {
+        !await confirm(context, l10n.makeAdminQuestion(name: user.username),
+            l10n.makeAdminWarning, l10n.giveRights)) {
       return;
     }
     await _users.setAdmin(user.id, admin);
-    if (mounted) _say('${user.username} ist jetzt ${admin ? 'Administrator' : 'normaler Benutzer'}');
+    if (mounted) _say(admin ? l10n.isAdminNow(name: user.username) : l10n.isUserNow(name: user.username));
   }
 
   Future<void> _setActive(User user, bool active) async {
     if (!active &&
-        !await confirm(context, '${user.username} sperren?',
-            'Die Anmeldung endet auf allen Geräten. Gebuchtes bleibt erhalten, Entsperren geht jederzeit.', //
-            'Sperren')) {
+        !await confirm(context, l10n.blockQuestion(name: user.username),
+            l10n.blockWarning, //
+            l10n.block)) {
       return;
     }
     await _users.setActive(user.id, active);
-    if (mounted) _say('${user.username} ist ${active ? 'entsperrt' : 'gesperrt'}');
+    if (mounted) _say(active ? l10n.isUnblocked(name: user.username) : l10n.isBlocked(name: user.username));
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Benutzer')),
+        appBar: AppBar(title: Text(l10n.users)),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _add,
           icon: const Icon(Icons.person_add_outlined),
-          label: const Text('Neuer Benutzer'),
+          label: Text(l10n.newUser),
         ),
         body: TabLoader(
           key: ValueKey(_version),
@@ -159,8 +160,8 @@ class _UsersPageState extends State<UsersPage> {
                 final own = u.id == me.id;
                 return ListTile(
                   leading: Icon(u.active ? Icons.person_outline : Icons.block),
-                  title: Text(own ? '${u.username} (du)' : u.username),
-                  subtitle: Text('${roleName(u)}${u.active ? '' : ', gesperrt'}'),
+                  title: Text(own ? l10n.userYou(name: u.username) : u.username),
+                  subtitle: Text([roleName(u), if (!u.active) l10n.blocked].join(', ')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _open(u, own: own, reload: reload),
                 );
@@ -204,7 +205,7 @@ class _UserDialogState extends State<_UserDialog> {
   Future<void> _submit() async {
     if (_saving || !_form.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
-    if (!await acceptsConnection(context, ApiConfig.baseUrl, 'Trotzdem speichern') || !mounted) return;
+    if (!await acceptsConnection(context, ApiConfig.baseUrl, l10n.saveAnyway) || !mounted) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -221,7 +222,7 @@ class _UserDialogState extends State<_UserDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = user != null && e.isOffline ? '${e.message}\nOb das neue Passwort schon gilt, ist offen.' : e.message;
+        _error = user != null && e.isOffline ? l10n.unclearPassword(message: e.message) : e.message;
       });
     }
   }
@@ -233,7 +234,7 @@ class _UserDialogState extends State<_UserDialog> {
       canPop: !_saving,
       child: AlertDialog(
         scrollable: true,
-        title: Text(user == null ? 'Neuer Benutzer' : 'Neues Passwort für ${user.username}'),
+        title: Text(user == null ? l10n.newUser : l10n.newPasswordFor(name: user.username)),
         content: Form(
           key: _form,
           child: Column(
@@ -242,9 +243,8 @@ class _UserDialogState extends State<_UserDialog> {
             children: [
               if (user != null && ServerVersion.isRecent) ...[
                 Text(widget.own
-                    ? 'Danach musst du dich mit dem neuen Passwort neu anmelden, auch auf diesem Handy. '
-                        'Wartende Buchungen bleiben erhalten.'
-                    : 'Danach muss sich ${user.username} auf allen Geräten neu anmelden.'),
+                    ? l10n.ownPasswordHint
+                    : l10n.passwordHint(name: user.username)),
                 const SizedBox(height: 16),
               ],
               if (user == null) ...[
@@ -255,14 +255,14 @@ class _UserDialogState extends State<_UserDialog> {
                   autocorrect: false,
                   enableSuggestions: false,
                   textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Benutzername',
+                  decoration: InputDecoration(
+                    labelText: l10n.username,
                     errorMaxLines: 3,
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                   validator: (v) => _allowedName.hasMatch(v!.trim())
                       ? null
-                      : 'Mindestens 3 Zeichen: Buchstaben ohne Umlaute, Ziffern, Punkt, _ und -',
+                      : l10n.usernameRules,
                 ),
                 const SizedBox(height: 16),
               ],
@@ -275,27 +275,27 @@ class _UserDialogState extends State<_UserDialog> {
                 enableSuggestions: false,
                 onFieldSubmitted: (_) => _submit(),
                 decoration: InputDecoration(
-                  labelText: 'Passwort',
-                  helperText: 'Mindestens $_minPassword Zeichen',
+                  labelText: l10n.password,
+                  helperText: l10n.atLeast(n: _minPassword),
                   errorMaxLines: 3,
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
-                    tooltip: _visible ? 'Passwort verbergen' : 'Passwort anzeigen',
+                    tooltip: _visible ? l10n.hidePassword : l10n.showPassword,
                     icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
                     onPressed: () => setState(() => _visible = !_visible),
                   ),
                 ),
                 validator: (v) => switch (v!.runes.length) {
-                  < _minPassword => 'Mindestens $_minPassword Zeichen, bisher ${v.runes.length}',
-                  > _maxPassword => 'Höchstens $_maxPassword Zeichen',
+                  < _minPassword => l10n.atLeastSoFar(n: _minPassword, count: v.runes.length),
+                  > _maxPassword => l10n.atMost(n: _maxPassword),
                   _ => null,
                 },
               ),
               if (user == null)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Administrator'),
-                  subtitle: const Text('Darf auch Benutzer und Produkte verwalten'),
+                  title: Text(l10n.roleAdmin),
+                  subtitle: Text(l10n.adminHint),
                   value: _admin,
                   onChanged: _saving ? null : (v) => setState(() => _admin = v),
                 ),
@@ -304,10 +304,10 @@ class _UserDialogState extends State<_UserDialog> {
           ),
         ),
         actions: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Abbrechen')),
+          TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: Text(l10n.cancel)),
           FilledButton(
             onPressed: _saving ? null : _submit,
-            child: _saving ? const SmallSpinner() : Text(user == null ? 'Anlegen' : 'Speichern'),
+            child: _saving ? const SmallSpinner() : Text(user == null ? l10n.create : l10n.save),
           ),
         ],
       ),

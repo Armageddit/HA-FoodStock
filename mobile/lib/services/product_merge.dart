@@ -1,3 +1,4 @@
+import '../core/app_language.dart';
 import '../models/product.dart';
 import '../models/scan_result.dart';
 import 'api_config.dart';
@@ -15,7 +16,7 @@ import 'server_version.dart';
 /// Vorher muss alles gesendet sein, was für [source] wartet.
 Future<Product> mergeProducts(Product target, Product source) async {
   final server = ApiConfig.baseUrl, api = FoodStockApiClient();
-  await ServerVersion.require('Dafür', ServerVersion.severalBarcodes);
+  await ServerVersion.require(l10n.forThis, ServerVersion.severalBarcodes);
   Product? merged;
   try {
     final data = await AuthService()
@@ -53,6 +54,7 @@ Future<Product?> _alreadyMerged(Product target, Product source) async {
   if (codes.isNotEmpty && codes.every(now.barcodes.contains)) return now;
   throw FoodStockApiException(
       404,
-      '„${source.name}“ gibt es nicht mehr. ${codes.isEmpty ? 'Ob es in „${now.name}“ aufgegangen ist, lässt sich '
-          'nicht feststellen. Dort sind jetzt ${now.stock} ${now.unit} im Bestand.' : 'In „${now.name}“ ist es nicht aufgegangen.'}');
+      codes.isEmpty
+          ? l10n.mergeUnclear(source: source.name, target: now.name, amount: amountText(now.stock, now.unit))
+          : l10n.mergeFailed(source: source.name, target: now.name));
 }

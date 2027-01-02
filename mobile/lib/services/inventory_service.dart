@@ -1,4 +1,6 @@
+import '../core/app_language.dart';
 import '../models/inventory_entry.dart';
+import 'api_config.dart';
 import 'foodstock_api_client.dart';
 import 'offline_cache.dart';
 import 'server_version.dart';
@@ -69,7 +71,7 @@ class InventoryService {
   /// Anfrage mit einer eigenen Seite antworten.
   static int? _confirm(dynamic answer) {
     if (answer is! Map || answer['status'] is! String) {
-      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+      throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
     }
     return answer['stock'] as int?;
   }

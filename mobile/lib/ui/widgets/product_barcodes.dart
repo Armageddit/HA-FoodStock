@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../models/product.dart';
 import '../../models/product_barcode.dart';
+import '../../services/api_config.dart';
 import '../../services/auth_service.dart';
 import '../../services/foodstock_api_client.dart';
 import '../../services/product_service.dart';
@@ -14,7 +16,7 @@ import 'product_picker.dart' show productTitle;
 import 'server_address.dart' show MessageBox;
 
 /// „6 Stück pro Packung“
-String sizeText(int? size) => '${size ?? 1} Stück pro Packung';
+String sizeText(int? size) => l10n.perPackage(amount: l10n.pieces(n: size ?? 1));
 
 /// Alle Barcodes eines Produkts, eingeklappt nur kurz zusammengefasst.
 ///
@@ -101,11 +103,11 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
     if (code == null || !mounted) return;
     setState(() => _error = _info = null);
     if (_product.barcodes.contains(code)) {
-      setState(() => _info = 'Den Barcode $code hat dieses Produkt schon.');
+      setState(() => _info = l10n.barcodeAlreadyHere(barcode: code));
       return;
     }
     final size = await askBarcodeSize(context,
-        title: 'Barcode hinzufügen', text: 'Der Barcode $code gehört dann zu diesem Produkt.');
+        title: l10n.addBarcode, text: l10n.addBarcodeHint(barcode: code));
     if (size == null || !mounted) return;
     await _run(
       () async {
@@ -113,7 +115,7 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
         // Ein Versuch ohne Antwort kann ihn schon mit einer anderen Größe eingetragen haben.
         return changed.sizeOf(code) == size ? changed : _products.setBarcodeSize(_product.id, code, size);
       },
-      'Barcode $code hinzugefügt, ${sizeText(size)}.',
+      l10n.barcodeAdded(barcode: code, size: sizeText(size)),
       onConflict: (e) => _offerMerge(code, size, e),
     );
   }
@@ -132,7 +134,7 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
     final merged = await askToMerge(context,
         target: _product,
         source: other,
-        reason: '${conflict.message}. Ist das dasselbe Produkt?');
+        reason: l10n.sameProduct(message: conflict.message));
     if (!mounted) return true;
     if (merged == null) return false;
     await _merged(merged, (code, size)); // Nach dieser Größe war gerade gefragt, sie gilt.
@@ -150,49 +152,50 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
   Future<void> _merged(MergedProducts merged, (String, int)? size) async {
     final product = merged.product;
     widget.onMerged(product);
-    final done = '„${productTitle(merged.gone)}“ ist jetzt hier enthalten. '
-        'Im Bestand sind ${product.stock} ${product.unit}.';
+    final done = l10n.mergedHere(product: productTitle(merged.gone), amount: amountText(product.stock, product.unit));
     setState(() => _info = done);
     final (code, count) = size ?? ('', 0);
     if (size == null || product.sizeOf(code) == count) return;
-    await _run(() => _products.setBarcodeSize(product.id, code, count), '$done\nBarcode $code: ${sizeText(count)}.');
+    await _run(() => _products.setBarcodeSize(product.id, code, count),
+        '$done\n${l10n.barcodeSize(barcode: code, size: sizeText(count))}');
     if (!mounted || _error == null) return;
     setState(() {
       _info = done;
-      _error = 'Nur die Packungsgröße $count ist noch nicht eingetragen: $_error\n'
-          'Du kannst sie oben beim Barcode $code ändern.';
+      _error = l10n.sizeNotSaved(n: count, error: _error!, barcode: code);
     });
   }
 
   Future<void> _resize(ProductBarcode extra) async {
     final size = await askPackageSize(context,
-        current: extra.packageSize, note: 'FoodStock merkt sich die Zahl für den Barcode ${extra.barcode}.');
+        current: extra.packageSize,
+        note: l10n.remembersForOneBarcode(app: ApiConfig.productName, barcode: extra.barcode));
     if (size == null || size == extra.packageSize || !mounted) return;
     await _run(() => _products.setBarcodeSize(_product.id, extra.barcode, size),
-        'Barcode ${extra.barcode}: ${sizeText(size)}.');
+        l10n.barcodeSize(barcode: extra.barcode, size: sizeText(size)));
   }
 
   Future<void> _remove(ProductBarcode extra) async {
     final sure = await confirm(
         context,
-        'Barcode entfernen?',
-        'Beim nächsten Scannen ist ${extra.barcode} wieder unbekannt. Am Bestand ändert sich nichts.',
-        'Entfernen');
+        l10n.removeBarcodeQuestion,
+        l10n.removeBarcodeHint(barcode: extra.barcode),
+        l10n.remove);
     if (!sure || !mounted) return;
-    await _run(() => _products.removeBarcode(_product.id, extra.barcode), 'Barcode ${extra.barcode} entfernt.');
+    await _run(() => _products.removeBarcode(_product.id, extra.barcode), l10n.barcodeRemoved(barcode: extra.barcode));
   }
 
   String get _summary {
     final codes = _product.barcodes;
-    if (codes.isEmpty) return 'Noch keiner';
+    if (codes.isEmpty) return l10n.noBarcodeYet;
     if (codes.length == 1) return '${codes.single}, ${sizeText(_product.sizeOf(codes.single))}';
     final sizes = {for (final code in codes) _product.sizeOf(code) ?? 1}.toList()..sort();
-    return '${codes.length} Barcodes mit ${sizes.length == 1 ? 'je ${sizes.single}' : _and(sizes)} Stück';
+    return sizes.length == 1
+        ? l10n.barcodesSame(n: codes.length, amount: l10n.pieces(n: sizes.single))
+        : l10n.barcodesDifferent(
+            n: codes.length, first: sizes.sublist(0, sizes.length - 1).join(', '), last: l10n.pieces(n: sizes.last));
   }
 
-  static String _and(List<int> sizes) => '${sizes.sublist(0, sizes.length - 1).join(', ')} und ${sizes.last}';
-
-  @override
+   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final main = _product.barcode ?? '';
@@ -206,17 +209,17 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
           expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
           shape: const Border(),
           leading: const Icon(Icons.qr_code_2),
-          title: const Text('Barcodes'),
+          title: Text(l10n.barcodes),
           subtitle: Text(_summary),
           children: [
-            if (admin) ...widget.main else if (main.isNotEmpty) _row(main, _product.packageSize, 'Hauptbarcode'),
+            if (admin) ...widget.main else if (main.isNotEmpty) _row(main, _product.packageSize, l10n.mainBarcode),
             if (admin && _extra.isNotEmpty) ...[
               const SizedBox(height: 16),
-              Text('Weitere', style: theme.textTheme.titleSmall),
+              Text(l10n.furtherBarcodes, style: theme.textTheme.titleSmall),
             ],
             for (final extra in _extra)
               _row(extra.barcode, extra.packageSize, null, menu: admin ? _menu(extra, enabled) : null),
-            if (!admin && _product.barcodes.isEmpty) const Text('Dieses Produkt hat keinen Barcode.'),
+            if (!admin && _product.barcodes.isEmpty) Text(l10n.noBarcode),
             if (_working) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
             if (_error != null) ...[const SizedBox(height: 12), MessageBox(_error!)],
             if (_info != null) ...[const SizedBox(height: 12), MessageBox(_info!, ok: true)],
@@ -229,12 +232,12 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
                     TextButton.icon(
                       onPressed: enabled ? _once(_add) : null,
                       icon: const Icon(Icons.add),
-                      label: const Text('Barcode hinzufügen'),
+                      label: Text(l10n.addBarcode),
                     ),
                     TextButton.icon(
                       onPressed: enabled ? _once(_merge) : null,
                       icon: const Icon(Icons.merge),
-                      label: const Text('Mit anderem Produkt zusammenführen'),
+                      label: Text(l10n.mergeWithOther),
                     ),
                   ],
                 ),
@@ -254,11 +257,11 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
 
   Widget _menu(ProductBarcode extra, bool enabled) => PopupMenuButton<void>(
         enabled: enabled,
-        tooltip: 'Barcode ${extra.barcode} ändern',
+        tooltip: l10n.changeBarcode(barcode: extra.barcode),
         color: Theme.of(context).colorScheme.surfaceContainerHigh, // Sonst schwarz auf schwarz im Dunkelmodus.
         itemBuilder: (_) => [
-          PopupMenuItem(onTap: () => _resize(extra), child: const Text('Packungsgröße ändern')),
-          PopupMenuItem(onTap: () => _remove(extra), child: const Text('Entfernen')),
+          PopupMenuItem(onTap: () => _resize(extra), child: Text(l10n.changeSize)),
+          PopupMenuItem(onTap: () => _remove(extra), child: Text(l10n.remove)),
         ],
       );
 }

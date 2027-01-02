@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../models/brand.dart';
 import '../../models/product.dart';
 import '../../services/product_service.dart';
@@ -25,12 +26,12 @@ class ProductTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final codes = product.barcodes, more = codes.length - 1;
-    final stock = '${product.stock} ${product.unit}';
+    final stock = amountText(product.stock, product.unit);
     // Bei großer Schrift bliebe daneben kaum Platz für den Namen.
     final below = MediaQuery.textScalerOf(context).scale(10) > 14;
     final details = [
       if (below) stock,
-      if (codes.isNotEmpty) '${codes.first}${more > 0 ? ' und $more weitere${more == 1 ? 'r' : ''}' : ''}',
+      if (codes.isNotEmpty) more > 0 ? l10n.barcodeAndMore(barcode: codes.first, n: more) : codes.first,
       ?note,
     ];
     return ListTile(
@@ -78,7 +79,7 @@ class _ProductPickerState extends State<ProductPicker> {
               builder: (context, all, _) {
                 final others = all.where((p) => p.id != widget.except).toList();
                 final products = findProducts(others, _search);
-                if (products.isEmpty) return EmptyHint(others.isEmpty ? 'Noch keine Produkte.' : 'Kein Treffer.');
+                if (products.isEmpty) return EmptyHint(others.isEmpty ? l10n.noProducts : l10n.noMatch);
                 return ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: products.length,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/product.dart';
 import '../services/auth_service.dart';
 import '../services/new_product_images.dart';
@@ -41,14 +42,14 @@ class _ProductListPageState extends State<ProductListPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Produkte'),
+        title: Text(l10n.products),
         actions: [
           AdminOnly(
             child: PopupMenuButton<void>(
               // Sonst schwarz auf schwarz im Dunkelmodus.
               color: Theme.of(context).colorScheme.surfaceContainerHigh,
               itemBuilder: (_) => [
-                PopupMenuItem(onTap: _showRemoved, child: const Text('Entfernte Produkte')),
+                PopupMenuItem(onTap: _showRemoved, child: Text(l10n.removedProducts)),
               ],
             ),
           ),
@@ -65,7 +66,7 @@ class _ProductListPageState extends State<ProductListPage> {
               reloadOn: _changes,
               builder: (context, all, reload) {
                 final products = findProducts(all, _search);
-                if (products.isEmpty) return EmptyHint(all.isEmpty ? 'Noch keine Produkte.' : 'Kein Treffer.');
+                if (products.isEmpty) return EmptyHint(all.isEmpty ? l10n.noProducts : l10n.noMatch);
                 return ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: products.length,
@@ -74,7 +75,7 @@ class _ProductListPageState extends State<ProductListPage> {
                     final surplus = AuthService.isAdmin ? p.surplus ?? 0 : 0;
                     return ProductTile(
                       p,
-                      note: surplus > 0 ? 'Unter „Bestand“ stehen $surplus ${p.unit} zu viel. Bitte korrigieren.' : null,
+                      note: surplus > 0 ? l10n.tooMuchListed(amount: amountText(surplus, p.unit)) : null,
                       onTap: () => _edit(p, reload),
                     );
                   },

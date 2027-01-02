@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:clock/clock.dart';
 
+import '../core/app_language.dart';
+
 /// Ein gelesener Barcode und seine Lage im ausgewerteten Ausschnitt (0 bis 1).
 class BarcodeHit {
   final String value;
@@ -169,9 +171,10 @@ List<(String, BarcodeHit)> nameByPosition(List<BarcodeHit> hits) {
   final sideways = spread((o) => o.dx) >= spread((o) => o.dy);
   double position(BarcodeHit h) => sideways ? h.box.center.dx : h.box.center.dy;
   final sorted = [...hits]..sort((a, b) => position(a).compareTo(position(b)));
-  final (first, last) = sideways ? ('links', 'rechts') : ('oben', 'unten');
+  final (first, last) = sideways ? (l10n.left, l10n.right) : (l10n.top, l10n.bottom);
+  String nth(int n) => sideways ? l10n.nthFromLeft(n: n) : l10n.nthFromTop(n: n);
   return [
     for (final (i, hit) in sorted.indexed)
-      (sorted.length > 2 ? '${i + 1}. von $first' : (i == 0 ? first : last), hit),
+      (sorted.length > 2 ? nth(i + 1) : (i == 0 ? first : last), hit),
   ];
 }

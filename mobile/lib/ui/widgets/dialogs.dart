@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/app_language.dart';
 import '../../models/inventory_entry.dart';
 import '../../models/package_size.dart';
 import '../../services/api_config.dart';
-import 'tab_loader.dart' show expiryText;
+import 'tab_loader.dart' show expiryText, formatDate;
 
 /// Schließt die Seite oder den Dialog von [context] und gibt [result] zurück. Nach „Zurück“
 /// ist sie noch kurz zu sehen, dann träfe `pop` schon die Seite darunter.
@@ -20,7 +21,7 @@ Future<bool> confirm(BuildContext context, String title, String text, String act
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l10n.cancel)),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
         ],
       ),
@@ -32,10 +33,10 @@ Future<bool> confirmLeaving(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Änderungen verwerfen?'),
+        title: Text(l10n.discardChanges),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Weiter bearbeiten')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Verwerfen')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.keepEditing)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l10n.discard)),
         ],
       ),
     ) ??
@@ -44,21 +45,19 @@ Future<bool> confirmLeaving(BuildContext context) async =>
 /// Steht vor allem, was ein Passwort an [url] schickt. Warnt, wenn es lesbar
 /// durchs Internet ginge. Verboten wird es nicht, [action] beschriftet den Knopf dafür.
 Future<bool> acceptsConnection(BuildContext context, String url, String action,
-        {String otherwise = 'Abbrechen'}) async =>
+        {String? otherwise}) async =>
     !ApiConfig.isUnprotected(url) ||
     (await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             icon: Icon(Icons.no_encryption_outlined, color: Theme.of(context).colorScheme.error),
-            title: const Text('Verbindung ist nicht geschützt'),
+            title: Text(l10n.notProtected),
             content: Text(
-              '${ApiConfig.normalize(url)} liegt nicht im Heimnetz. Benutzername und Passwort gehen '
-              'unverschlüsselt durchs Internet, andere könnten sie mitlesen.\n\n'
-              'Kann der Server https, gib die Adresse mit „https://“ am Anfang ein.',
+              l10n.notProtectedText(address: ApiConfig.normalize(url)),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
-              FilledButton(onPressed: () => Navigator.pop(context), child: Text(otherwise)),
+              FilledButton(onPressed: () => Navigator.pop(context), child: Text(otherwise ?? l10n.cancel)),
             ],
           ),
         ) ??
@@ -97,11 +96,11 @@ class _NameDialogState extends State<_NameDialog> {
           autofocus: true,
           maxLength: 120,
           onSubmitted: (_) => _submit(),
-          decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
+          decoration: InputDecoration(labelText: l10n.name, border: const OutlineInputBorder()),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-          FilledButton(onPressed: _submit, child: const Text('Speichern')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+          FilledButton(onPressed: _submit, child: Text(l10n.save)),
         ],
       );
 }
@@ -129,17 +128,17 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
         }
 
         return SimpleDialog(
-          title: const Text('Aus welcher Packung?'),
+          title: Text(l10n.whichPackage),
           children: [
-            option(firstToExpire, 'Zuerst ablaufende', 'Vorgabe'),
+            option(firstToExpire, l10n.firstToExpire, l10n.standard),
             for (final e in entries)
               option(
                 e.id,
                 expiryText(e.expirationDate),
                 [
                   ?places[e.storageLocationId],
-                  '${e.quantity} ${e.unit}',
-                  if (!e.isStored) 'wartet noch auf den Server',
+                  amountText(e.quantity, e.unit),
+                  if (!e.isStored) l10n.waitingForServer,
                 ].join(', '),
                 enabled: e.isStored,
               ),
@@ -147,7 +146,7 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+                child: TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
               ),
             ),
           ],
@@ -159,7 +158,7 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
 /// gewählt ist, [note] sagt, wofür die Zahl gilt. Gibt null zurück, wenn abgebrochen wurde.
 Future<int?> askPackageSize(BuildContext context, {required int? current, String? note}) => showDialog<int>(
     context: context,
-    builder: (_) => _PackageSizeDialog(current, note ?? 'FoodStock merkt sich die Zahl für dieses Produkt.'));
+    builder: (_) => _PackageSizeDialog(current, note ?? l10n.remembersForProduct(app: ApiConfig.productName)));
 
 class _PackageSizeDialog extends StatefulWidget {
   final int? current;
@@ -185,7 +184,7 @@ class _PackageSizeDialogState extends State<_PackageSizeDialog> {
     final valid = number != null && number >= 1 && number <= maxQuantity;
     return AlertDialog(
       scrollable: true, // Mit Tastatur und großer Schrift bleibt wenig Platz.
-      title: const Text('Wie viele Stück sind in einer Packung?'),
+      title: Text(l10n.howManyInPackage),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -211,17 +210,17 @@ class _PackageSizeDialogState extends State<_PackageSizeDialog> {
             inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => valid ? Navigator.pop(context, number) : null,
-            decoration: const InputDecoration(
-              labelText: 'Andere Zahl',
-              helperText: '1 bis $maxQuantity',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.otherNumber,
+              helperText: l10n.upTo(min: 1, max: maxQuantity),
+              border: const OutlineInputBorder(),
             ),
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-        FilledButton(onPressed: valid ? () => Navigator.pop(context, number) : null, child: const Text('OK')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(onPressed: valid ? () => Navigator.pop(context, number) : null, child: Text(l10n.ok)),
       ],
     );
   }
@@ -230,28 +229,30 @@ class _PackageSizeDialogState extends State<_PackageSizeDialog> {
 /// Vor dem Einlagern bei einem Bestand im Minus: Gehört das schon Entnommene zu
 /// den [quantity] Stück? Gibt null zurück, wenn abgebrochen wurde.
 Future<bool?> askAlreadyTaken(BuildContext context, {required int missing, required int quantity}) {
-  final left = quantity - missing, one = missing == 1;
+  final left = quantity - missing;
   return showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Schon etwas entnommen?'),
+      title: Text(l10n.alreadyTakenQuestion),
       content: Text(
-        '$missing Stück ${one ? 'wurde' : 'wurden'} schon vorher entnommen. ${one ? 'War es' : 'Waren sie'} aus '
-        '${quantity == 1 ? 'dieser Packung' : 'diesen $quantity'}?'
-        '${left < 0 ? '\n\nBei „Ja“ ist alles davon schon verbraucht, und es fehlen weiter ${-left} Stück.' : ''}',
+        [
+          quantity == 1
+              ? l10n.takenFromThis(n: missing, amount: l10n.pieces(n: missing))
+              : l10n.takenFromThese(n: missing, amount: l10n.pieces(n: missing), quantity: quantity),
+          if (left < 0) l10n.takenMore(amount: l10n.pieces(n: -left)),
+        ].join('\n\n'),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
         FilledButton.tonal(
           onPressed: () => Navigator.pop(context, false),
-          child: Text(quantity == 1 ? 'Nein, es ist 1' : 'Nein, es sind $quantity'),
+          child: Text(l10n.noThereAre(n: quantity)),
         ),
         FilledButton.tonal(
           onPressed: () => Navigator.pop(context, true),
           child: Text(switch (left) {
-            <= 0 => 'Ja, es ist nichts mehr da',
-            1 => 'Ja, dann ist es noch 1',
-            _ => 'Ja, dann sind es noch $left',
+            <= 0 => l10n.yesNothingLeft,
+            _ => l10n.yesLeft(n: left),
           }),
         ),
       ],
@@ -280,25 +281,25 @@ class _OpenedDialogState extends State<_OpenedDialog> {
     final until = DateTime(now.year, now.month, now.day + _days);
     final tooLong = widget.original != null && until.isAfter(widget.original!);
     return AlertDialog(
-      title: const Text('Produkt geöffnet'),
+      title: Text(l10n.productOpened),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Wie viele Tage ist das Produkt nach dem Öffnen haltbar?'),
+          Text(l10n.howLongOpened),
           const SizedBox(height: 12),
           QuantityStepper(value: _days, min: 0, max: 365, onChanged: (v) => setState(() => _days = v)),
           const SizedBox(height: 12),
           Text(
             tooLong
-                ? 'Produkt kann nicht länger haltbar gemacht werden.'
-                : 'Neues MHD: ${MaterialLocalizations.of(context).formatCompactDate(until)}',
+                ? l10n.cannotKeepLonger
+                : l10n.newDate(date: formatDate(until)),
             style: tooLong ? TextStyle(color: Theme.of(context).colorScheme.error) : null,
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-        FilledButton(onPressed: tooLong ? null : () => Navigator.pop(context, until), child: const Text('OK')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(onPressed: tooLong ? null : () => Navigator.pop(context, until), child: Text(l10n.ok)),
       ],
     );
   }
@@ -315,12 +316,12 @@ class QuantityStepper extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton.filledTonal(
-            tooltip: 'Weniger',
+            tooltip: l10n.less,
             onPressed: value > min ? () => onChanged(value - 1) : null,
             icon: const Icon(Icons.remove),
           ),
           Tooltip(
-            message: 'Zahl eingeben',
+            message: l10n.enterNumber,
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: min < max ? () => _type(context) : null,
@@ -335,7 +336,7 @@ class QuantityStepper extends StatelessWidget {
             ),
           ),
           IconButton.filledTonal(
-            tooltip: 'Mehr',
+            tooltip: l10n.more,
             onPressed: value < max ? () => onChanged(value + 1) : null,
             icon: const Icon(Icons.add),
           ),
@@ -371,7 +372,7 @@ class _NumberDialogState extends State<_NumberDialog> {
     final valid = number != null && number >= widget.min && number <= widget.max;
     void accept() => Navigator.pop(context, number);
     return AlertDialog(
-      title: const Text('Menge'),
+      title: Text(l10n.quantity),
       content: TextField(
         controller: _text,
         autofocus: true,
@@ -379,11 +380,12 @@ class _NumberDialogState extends State<_NumberDialog> {
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
         onChanged: (_) => setState(() {}),
         onSubmitted: (_) => valid ? accept() : null,
-        decoration: InputDecoration(helperText: '${widget.min} bis ${widget.max}', border: const OutlineInputBorder()),
+        decoration: InputDecoration(
+            helperText: l10n.upTo(min: widget.min, max: widget.max), border: const OutlineInputBorder()),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-        FilledButton(onPressed: valid ? accept : null, child: const Text('OK')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(onPressed: valid ? accept : null, child: Text(l10n.ok)),
       ],
     );
   }

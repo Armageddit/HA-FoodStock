@@ -1,13 +1,17 @@
 import 'dart:io';
 
+import '../core/app_language.dart';
 import 'app_config_storage.dart';
 
 /// Adresse des FoodStock-Backends. Wird dauerhaft gespeichert und beim
 /// App-Start über [load] wieder eingelesen.
 class ApiConfig {
+  /// Name von App und Server. Er steht nur hier, in den Texten der App heißt er `{app}`.
+  static const productName = 'FoodStock';
+
   /// So nennt sich die App auf Startseite und Anmeldung. Die Testversion wird mit eigenem
   /// Namen und der Adresse des Test-Servers gebaut.
-  static const appName = String.fromEnvironment('FOODSTOCK_NAME', defaultValue: 'FoodStock');
+  static const appName = String.fromEnvironment('FOODSTOCK_NAME', defaultValue: productName);
 
   /// Vorgabe beim ersten Start.
   static const defaultBaseUrl = String.fromEnvironment('FOODSTOCK_URL', defaultValue: 'http://192.168.66.10:8002');
@@ -59,10 +63,10 @@ class ApiConfig {
 
   /// Fehlermeldung für ein Eingabefeld, oder null wenn die Adresse brauchbar ist.
   static String? validate(String? url) {
-    if (url == null || url.trim().isEmpty) return 'Bitte Adresse eingeben';
+    if (url == null || url.trim().isEmpty) return l10n.enterAddress;
     final uri = Uri.tryParse(normalize(url));
     if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      return 'Ungültige Adresse, z. B. 192.168.1.10:8000';
+      return l10n.invalidAddress;
     }
     return null;
   }

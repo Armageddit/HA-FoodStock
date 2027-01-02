@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../scan/barcode_vote.dart';
 import '../../scan/camera_frame.dart';
 import '../../scan/scan_engine.dart';
@@ -38,7 +39,7 @@ class BarcodeMarks extends StatelessWidget {
       rect: Rect.fromCenter(center: box.center, width: math.max(box.width, 48), height: math.max(box.height, 48)),
       child: Semantics(
         button: true,
-        label: 'Barcode $position, ${hit.value}',
+        label: l10n.barcodeAt(position: position, barcode: hit.value),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => engine.pick(hit.value),

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../core/app_language.dart';
 import '../models/ai_prompt.dart';
 import '../models/brand.dart';
 import '../models/consume_result.dart';
@@ -50,7 +51,7 @@ class ProductService {
       required String operationId,
       List<(InventoryEntry, int)> packages = const []}) async {
     // Ein älterer Server übersieht die Packungen und trägt gar keine aus.
-    if (delta < 0 || packages.isNotEmpty) await ServerVersion.require('Zum Verringern');
+    if (delta < 0 || packages.isNotEmpty) await ServerVersion.require(l10n.forReducing);
     final data = await AuthService().asAdmin(() => _api.postJson('/products/$id/correct', {
           'quantity_delta': delta,
           'reason': reason,
@@ -124,7 +125,7 @@ class ProductService {
 
   Future<Product> _changeBarcodes(Future<dynamic> Function() request) async {
     final server = ApiConfig.baseUrl;
-    await ServerVersion.require('Dafür', ServerVersion.severalBarcodes);
+    await ServerVersion.require(l10n.forThis, ServerVersion.severalBarcodes);
     final product = Product.fromJson(await request() as Map<String, dynamic>);
     await OfflineCache.remember(ProductSuggestion.fromJson(product.toJson()), server: server);
     return product;
@@ -138,8 +139,8 @@ class ProductService {
       data = await _api.getJson('/products/$id/external');
     } on FoodStockApiException catch (e) {
       // So antwortet ein Server, der die Adresse noch nicht kennt.
-      if (e.statusCode == 404 && e.message == 'Not Found') {
-        throw const FoodStockApiException(404, 'Dafür braucht der Server FoodStock 1.0.3 oder neuer.');
+      if (e.statusCode == 404 && (e.code == 'unknown_address' || e.code == null && e.message == 'Not Found')) {
+        throw FoodStockApiException(404, ServerVersion.tooOld(l10n.forThis, '1.0.3'));
       }
       rethrow;
     }
@@ -162,8 +163,8 @@ class ProductService {
   /// Nur für Administratoren. Ersetzt ein vorhandenes Bild.
   Future<Product> uploadImage(int id, Uint8List bytes) async {
     final type = imageType(bytes);
-    if (type == null) throw const FoodStockApiException(415, 'FoodStock nimmt nur JPEG, PNG und WebP.');
-    if (bytes.length > maxImageBytes) throw const FoodStockApiException(413, 'Das Foto ist größer als 10 MB.');
+    if (type == null) throw FoodStockApiException(415, l10n.imageTypeNotAllowed(app: ApiConfig.productName));
+    if (bytes.length > maxImageBytes) throw FoodStockApiException(413, l10n.photoTooLarge);
     return _changeImage(
         id, () => _api.postFile('/products/$id/image', bytes, type, timeout: ProductImages.timeout));
   }

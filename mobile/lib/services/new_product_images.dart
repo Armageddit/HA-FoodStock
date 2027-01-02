@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/app_language.dart';
 import '../models/product.dart';
 import '../models/scan_result.dart';
 import 'api_config.dart';
@@ -258,7 +259,7 @@ class ImageQueue extends ChangeNotifier {
           await _save();
         } catch (e) {
           debugPrint('Bild nicht gesendet: $e');
-          job.error = 'Das Foto ist auf dem Handy nicht lesbar.';
+          job.error = l10n.photoUnreadable;
           await _save();
         }
       }
@@ -271,7 +272,7 @@ class ImageQueue extends ChangeNotifier {
   Future<Product> _send(ImageJob job) async {
     final photo = job.photo, bytes = photo == null ? null : await (await _file(photo)).readAsBytes();
     // Die Adresse kann sich inzwischen geändert haben.
-    if (job.server != ApiConfig.baseUrl) throw const FoodStockApiException(0, 'Die Serveradresse wurde geändert.');
+    if (job.server != ApiConfig.baseUrl) throw FoodStockApiException(0, l10n.serverChanged);
     return bytes == null ? _products.fetchImage(job.productId) : _products.uploadImage(job.productId, bytes);
   }
 

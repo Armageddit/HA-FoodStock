@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/product.dart';
+import '../services/api_config.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/product_merge.dart';
 import '../services/product_service.dart';
@@ -23,7 +25,7 @@ class MergeProductsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Zusammenführen')),
+        appBar: AppBar(title: Text(l10n.merge)),
         body: SafeArea(
           top: false,
           child: Column(
@@ -31,7 +33,7 @@ class MergeProductsPage extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Text('Welches Produkt gehört zu „${productTitle(target)}“ und soll darin aufgehen?'),
+                child: Text(l10n.mergeWhich(product: productTitle(target))),
               ),
               Expanded(
                 child: ProductPicker(
@@ -94,7 +96,7 @@ class _MergeDialogState extends State<_MergeDialog> {
     String? error;
     try {
       error = await sendWaitingFor(_source,
-          name: '„${productTitle(_source)}“', consequence: 'Erst danach lässt es sich zusammenführen.');
+          name: productTitle(_source), consequence: l10n.mergeAfterwards);
       if (error == null) {
         final target = await ProductService().getProduct(_target.id);
         final source = await ProductService().getProduct(_source.id);
@@ -131,7 +133,7 @@ class _MergeDialogState extends State<_MergeDialog> {
         _error = [
           e.message,
           if (e.isOffline || e.statusCode >= 500)
-            'Ob es geklappt hat, ist offen. Ein zweiter Versuch zählt nichts doppelt.',
+            l10n.unclearMerge,
         ].join('\n');
       });
     }
@@ -146,7 +148,7 @@ class _MergeDialogState extends State<_MergeDialog> {
       child: AlertDialog(
         scrollable: true,
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        title: const Text('Ein Produkt daraus machen?'),
+        title: Text(l10n.mergeQuestion),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -155,23 +157,26 @@ class _MergeDialogState extends State<_MergeDialog> {
             if (_ready) ...[
               // Zuerst, damit es auch bei großer Schrift ohne Blättern zu sehen ist.
               Text(
-                'Das lässt sich nicht rückgängig machen.',
+                l10n.cannotUndo,
                 style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.error),
               ),
               gap,
-              _product('Bleibt', _target),
+              _product(l10n.stays, _target),
               gap,
-              _product('Verschwindet', _source),
+              _product(l10n.goes, _source),
               gap,
               if (_source.unit != _target.unit) ...[
-                MessageBox('Achtung, verschiedene Einheiten: „${productTitle(_source)}“ zählt in ${_source.unit}, '
-                    '„${productTitle(_target)}“ in ${_target.unit}. Die Zahlen werden trotzdem einfach zusammengezählt.'),
+                MessageBox(l10n.differentUnits(
+                    source: productTitle(_source),
+                    sourceUnit: unitText(_source.unit),
+                    target: productTitle(_target),
+                    targetUnit: unitText(_target.unit))),
                 gap,
               ],
               Text(_stockText),
               gap,
               if (_lostText case final text?) ...[Text(text), gap],
-              const Text('Auch der Verlauf und die Barcodes gehen mit.'),
+              Text(l10n.mergeRest),
               if (_single case final code?) ...[gap, ..._sizeQuestion(code)],
             ] else if (_busy)
               const Center(child: CircularProgressIndicator()),
@@ -181,12 +186,12 @@ class _MergeDialogState extends State<_MergeDialog> {
         actions: [
           TextButton(
             onPressed: _busy && _ready ? null : () => Navigator.pop(context),
-            child: const Text('Abbrechen'),
+            child: Text(l10n.cancel),
           ),
           if (_ready)
             FilledButton(
               onPressed: _busy ? null : _merge,
-              child: _busy ? const SmallSpinner() : const Text('Zusammenführen'),
+              child: _busy ? const SmallSpinner() : Text(l10n.merge),
             ),
         ],
       ),
@@ -195,26 +200,26 @@ class _MergeDialogState extends State<_MergeDialog> {
 
   List<Widget> _sizeQuestion(String code) => _size == null
       ? [
-          Text('Der Barcode $code steht dort mit 1 Stück pro Packung. Stimmt das nicht, tippe die richtige Zahl an.'),
+          Text(l10n.mergeSize(barcode: code, amount: l10n.pieces(n: 1))),
           const SizedBox(height: 8),
           PackageQuestion(
             enabled: !_busy,
             onAnswer: (size) => setState(() => _size = size),
             onOther: () async {
               final size = await askPackageSize(context,
-                  current: null, note: 'FoodStock merkt sich die Zahl für diesen Barcode.');
+                  current: null, note: l10n.remembersForBarcode(app: ApiConfig.productName));
               if (size != null && mounted) setState(() => _size = size);
             },
           ),
         ]
       : [
-          Text('Barcode $code: danach ${sizeText(_size)}'),
+          Text(l10n.barcodeSizeAfter(barcode: code, size: sizeText(_size))),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
               onPressed: _busy ? null : () => setState(() => _size = null),
               icon: const Icon(Icons.edit_outlined),
-              label: const Text('Ändern'),
+              label: Text(l10n.change),
             ),
           ),
         ];
@@ -229,7 +234,7 @@ class _MergeDialogState extends State<_MergeDialog> {
               children: [
                 Text(label, style: Theme.of(context).textTheme.labelLarge),
                 Text(productTitle(p)),
-                Text('${p.active ? '' : 'Entfernt, '}${p.stock} ${p.unit} im Bestand',
+                Text(p.active ? inStock(p.stock, p.unit) : l10n.removedWithStock(stock: inStock(p.stock, p.unit)),
                     style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
@@ -240,18 +245,20 @@ class _MergeDialogState extends State<_MergeDialog> {
   /// Es gelten die Werte vom gebliebenen. Die des anderen sieht danach niemand mehr.
   String? get _lostText {
     final lost = [
-      if (_source.minimumStock > 0) 'Sollbestand ${_source.minimumStock}',
-      if (_source.idealStock case final ideal?) 'Idealbestand $ideal',
+      if (_source.minimumStock > 0) l10n.minimumIs(n: _source.minimumStock),
+      if (_source.idealStock case final ideal?) l10n.idealIs(n: ideal),
     ];
-    if (lost.isEmpty) return null;
-    return '${lost.join(' und ')} von „${productTitle(_source)}“ ${lost.length == 1 ? 'fällt' : 'fallen'} weg.';
+    return switch (lost) {
+      [] => null,
+      [final one] => l10n.mergeLosesOne(what: one, product: productTitle(_source)),
+      _ => l10n.mergeLosesBoth(minimum: lost.first, ideal: lost.last, product: productTitle(_source)),
+    };
   }
 
   String get _stockText {
-    final more = _source.stock, after = 'danach sind es ${_target.stock + more} ${_target.unit}';
-    if (more == 0) return 'Am Bestand ändert sich nichts.';
-    if (more < 0) return 'Dort wurden ${-more} ${_source.unit} mehr entnommen als eingelagert, $after.';
-    return '$more ${_source.unit} ${more == 1 ? 'kommt' : 'kommen'} dazu, $after. '
-        'Zählt ein Sechserpack dort als 1, bleibt das so. Die Menge kannst du danach mit „Korrigieren“ ändern.';
+    final more = _source.stock, after = amountText(_target.stock + more, _target.unit);
+    if (more == 0) return l10n.mergeStockSame;
+    if (more < 0) return l10n.mergeStockLess(amount: amountText(-more, _source.unit), after: after);
+    return l10n.mergeStockMore(n: more, amount: amountText(more, _source.unit), after: after);
   }
 }

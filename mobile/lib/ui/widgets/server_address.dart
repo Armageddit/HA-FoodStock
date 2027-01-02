@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../services/api_config.dart';
 import '../../services/connection_check.dart';
 
@@ -45,11 +46,11 @@ class _ServerAddressState extends State<ServerAddress> {
         TextFormField(
           controller: widget.controller,
           enabled: widget.enabled,
-          decoration: const InputDecoration(
-            labelText: 'FoodStock-Adresse',
+          decoration: InputDecoration(
+            labelText: l10n.address(app: ApiConfig.productName),
             hintText: '192.168.1.10:8000',
-            prefixIcon: Icon(Icons.home_outlined),
-            border: OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.home_outlined),
+            border: const OutlineInputBorder(),
           ),
           keyboardType: TextInputType.url,
           autocorrect: false,
@@ -63,7 +64,7 @@ class _ServerAddressState extends State<ServerAddress> {
         OutlinedButton.icon(
           onPressed: _checking ? null : _check,
           icon: _checking ? const SmallSpinner() : const Icon(Icons.network_check),
-          label: Text(_checking ? 'Prüfe …' : 'Verbindung prüfen'),
+          label: Text(_checking ? l10n.checking : l10n.checkConnection),
         ),
         if (report != null) ...[
           const SizedBox(height: 8),

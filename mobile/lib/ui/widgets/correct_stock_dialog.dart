@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/app_language.dart';
 import '../../models/brand.dart';
 import '../../models/inventory_entry.dart';
 import '../../models/product.dart';
 import '../../scan/fefo.dart';
+import '../../services/api_config.dart';
 import '../../services/foodstock_api_client.dart';
 import '../../services/inventory_service.dart';
 import '../../services/product_service.dart';
@@ -36,7 +38,7 @@ class CorrectStockDialog extends StatefulWidget {
 }
 
 class _CorrectStockDialogState extends State<CorrectStockDialog> {
-  static const _reasons = ['Nachgezählt', 'Weggeworfen', 'Verschenkt'];
+  static List<String> get _reasons => [l10n.reasonCounted, l10n.reasonThrownAway, l10n.reasonGivenAway];
   static const _maxDelta = 1000; // Grenze des Backends
 
   /// Gilt für alle Versuche in diesem Dialog, damit das Backend nur einmal bucht.
@@ -110,9 +112,9 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
         _unclear = !refused && (_unclear || e.isOffline || e.statusCode >= 500);
         _error = [
           e.message,
-          if (reloaded) 'Der Bestand ist neu geladen. Bitte prüfe deine Angaben noch einmal.',
+          if (reloaded) l10n.stockReloaded,
           if (_unclear)
-            'Ob die Korrektur angekommen ist, ist offen. „Erneut versuchen“ bucht sie nicht doppelt.',
+            l10n.unclearCorrection,
         ].join('\n');
       });
     }
@@ -137,19 +139,19 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
   @override
   Widget build(BuildContext context) {
     final p = widget.product;
-    final change = 'Von $_stock auf $_counted ${p.unit}, also ${_delta.abs()}';
+    final change = l10n.stockChange(before: _stock, after: amountText(_counted, p.unit), n: _delta.abs());
     final canReduce = ServerVersion.isRecent || _stock <= 0;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
         scrollable: true,
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        title: const Text('Bestand korrigieren'),
+        title: Text(l10n.correctStock),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Wie viel ${brandedName(p.name, p.manufacturer)} ist wirklich da?'),
+            Text(l10n.howMuchReally(name: brandedName(p.name, p.manufacturer))),
             const SizedBox(height: 12),
             if (!_unclear) ...[
               IgnorePointer(
@@ -171,18 +173,18 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
             Text(
               switch (_delta) {
                 0 when _surplus > 0 =>
-                  'So viel steht schon in FoodStock, unter „Bestand“ aber noch $_listed ${p.unit}.',
-                0 => 'So viel steht schon in FoodStock.',
-                < 0 => '$change weniger.',
-                _ when _surplus > 0 => '$change mehr. Unter „Bestand“ stehen noch $_listed ${p.unit}.',
-                _ => '$change mehr, ohne MHD.',
+                  l10n.sameButListed(app: ApiConfig.productName, listed: amountText(_listed, p.unit)),
+                0 => l10n.sameStock(app: ApiConfig.productName),
+                < 0 => l10n.changeLess(change: change),
+                _ when _surplus > 0 => l10n.changeMoreListed(change: change, listed: amountText(_listed, p.unit)),
+                _ => l10n.changeMore(change: change),
               },
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleSmall,
             ),
             if (!canReduce) ...[
               const SizedBox(height: 8),
-              Text(ServerVersion.tooOld('Zum Verringern'), style: Theme.of(context).textTheme.bodySmall),
+              Text(ServerVersion.tooOld(l10n.forReducing), style: Theme.of(context).textTheme.bodySmall),
             ],
             if (_mustChoose) ..._choosePackages(context),
             const SizedBox(height: 16),
@@ -190,7 +192,7 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
               controller: _reason,
               readOnly: _saving || _unclear,
               inputFormatters: [LengthLimitingTextInputFormatter(1000)],
-              decoration: const InputDecoration(labelText: 'Grund', border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: l10n.reason, border: const OutlineInputBorder()),
             ),
             if (!_unclear) ...[
               const SizedBox(height: 8),
@@ -206,10 +208,10 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
           ],
         ),
         actions: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Abbrechen')),
+          TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: Text(l10n.cancel)),
           FilledButton(
             onPressed: _saving || !_complete ? null : _submit,
-            child: _saving ? const SmallSpinner() : Text(_unclear ? 'Erneut versuchen' : 'Korrigieren'),
+            child: _saving ? const SmallSpinner() : Text(_unclear ? l10n.tryAgain : l10n.correct),
           ),
         ],
       ),
@@ -227,7 +229,7 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
     }
     return [
       const SizedBox(height: 16),
-      Text(_surplus == 1 ? 'Welche fehlt?' : 'Welche $_surplus fehlen?', style: theme.textTheme.titleMedium),
+      Text(_surplus == 1 ? l10n.whichMissingOne : l10n.whichMissing(n: _surplus), style: theme.textTheme.titleMedium),
       for (final (i, row) in _rows.indexed)
         Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -237,9 +239,12 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(switch (row.first.expirationDate) { null => 'ohne MHD', final d => 'MHD ${formatDate(d)}' }),
+                    Text(switch (row.first.expirationDate) {
+                      null => l10n.noDate,
+                      final d => l10n.bestBeforeOn(date: formatDate(d)),
+                    }),
                     Text(
-                      [?widget.places[row.first.storageLocationId], '${_sum(row)} $unit'].join(', '),
+                      [?widget.places[row.first.storageLocationId], amountText(_sum(row), unit)].join(', '),
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -259,7 +264,7 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
         ),
       const SizedBox(height: 8),
       Text(
-        'Ausgewählt: $_chosen von $_surplus',
+        l10n.chosenOf(n: _chosen, all: _surplus),
         style: _chosen == _surplus ? null : TextStyle(color: theme.colorScheme.error),
       ),
     ];

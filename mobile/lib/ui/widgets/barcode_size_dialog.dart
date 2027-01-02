@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
+import '../../services/api_config.dart';
 import 'dialogs.dart';
 import 'package_question.dart';
 
@@ -24,13 +26,13 @@ Future<int?> askBarcodeSize(BuildContext context, {required String title, requir
                 onAnswer: (size) => closeWith(context, size),
                 onOther: () async {
                   final size = await askPackageSize(context,
-                      current: null, note: 'FoodStock merkt sich die Zahl für diesen Barcode.');
+                      current: null, note: l10n.remembersForBarcode(app: ApiConfig.productName));
                   if (size != null && context.mounted) closeWith(context, size);
                 },
               ),
             ],
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel))],
       ),
     );

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../stock_filter.dart';
+import 'tab_loader.dart' show dateEntryMode;
 
 /// Filter für „Bestand“. Jede Auswahl gilt sofort und wird an [onChanged] gemeldet.
 /// Meldet sich [changes], hat sich der Bestand geändert und alles wird neu gefragt.
@@ -46,7 +48,8 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
   }
 
   Future<void> _pickRange(String title, DateTime first, DateTime last, ValueChanged<DateRule> use) async {
-    final range = await showDateRangePicker(context: context, firstDate: first, lastDate: last, helpText: title);
+    final range = await showDateRangePicker(
+        context: context, firstDate: first, lastDate: last, initialEntryMode: dateEntryMode, helpText: title);
     if (range != null && mounted) use(DateRule.between(range.start, range.end));
   }
 
@@ -69,8 +72,8 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _section('Lagerort', [
-                  for (final (id, name) in [for (final p in places) (p.key as int?, p.value), (null, 'Ohne Lagerort')])
+                _section(l10n.storageLocation, [
+                  for (final (id, name) in [for (final p in places) (p.key as int?, p.value), (null, l10n.noLocation)])
                     FilterChip(
                       label: Text(name),
                       selected: _filter.places.contains(id),
@@ -78,12 +81,12 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
                           on ? {..._filter.places, id} : {for (final p in _filter.places) if (p != id) p})),
                     ),
                 ]),
-                _dates('Ablaufdatum', DateRule.expiry, _filter.expiry, (rule) => _set(_filter.withExpiry(rule)),
+                _dates(l10n.expiryDate, DateRule.expiry, _filter.expiry, (rule) => _set(_filter.withExpiry(rule)),
                     DateTime(today.year - 10), DateTime(today.year + 30)),
                 if (hasAdded)
-                  _dates('Eingelagert', DateRule.added, _filter.added, (rule) => _set(_filter.withAdded(rule)),
+                  _dates(l10n.stored, DateRule.added, _filter.added, (rule) => _set(_filter.withAdded(rule)),
                       DateTime(2020), today),
-                _section('Sortieren nach', [
+                _section(l10n.sortBy, [
                   for (final order in StockOrder.values)
                     if (order != StockOrder.added || hasAdded)
                       ChoiceChip(
@@ -105,11 +108,11 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
             children: [
               TextButton(
                 onPressed: _filter.count == 0 ? null : () => _set(StockFilter(order: _filter.order)),
-                child: const Text('Zurücksetzen'),
+                child: Text(l10n.reset),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context),
-                child: Text(count == 1 ? '1 Produkt anzeigen' : '$count Produkte anzeigen'),
+                child: Text(l10n.showProducts(n: count)),
               ),
             ],
           ),
@@ -130,7 +133,7 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
           onSelected: (on) => use(on ? rule : null),
         ),
       ChoiceChip(
-        label: Text(own ? current.label : 'Zeitraum wählen'),
+        label: Text(own ? current.label : l10n.choosePeriod),
         selected: own,
         onSelected: (on) => on ? _pickRange(title, first, last, use) : use(null),
       ),

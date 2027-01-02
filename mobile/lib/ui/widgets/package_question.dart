@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
+
 /// „Wie viele Stück sind in einer Packung?“ bei einem neuen Produkt. Für eine
 /// einzelne Flasche genügt ein Tipp auf die 1.
 class PackageQuestion extends StatelessWidget {
@@ -30,7 +32,7 @@ class PackageQuestion extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Wie viele Stück sind in einer Packung?', style: theme.textTheme.titleMedium),
+          Text(l10n.howManyInPackage, style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -41,24 +43,24 @@ class PackageQuestion extends StatelessWidget {
                   FilledButton(
                     style: FilledButton.styleFrom(minimumSize: size),
                     onPressed: enabled ? () => onAnswer(n) : null,
-                    child: Text('$n', semanticsLabel: '$n Stück, laut Open Food Facts'),
+                    child: Text('$n', semanticsLabel: l10n.sizeFromPublic(amount: l10n.pieces(n: n))),
                   )
                 else
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(minimumSize: size),
                     onPressed: enabled ? () => onAnswer(n) : null,
-                    child: Text('$n', semanticsLabel: '$n Stück'),
+                    child: Text('$n', semanticsLabel: l10n.pieces(n: n)),
                   ),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(minimumSize: size),
                 onPressed: enabled ? onOther : null,
-                child: const Text('Andere'),
+                child: Text(l10n.otherSize),
               ),
             ],
           ),
           if (suggestion != null) ...[
             const SizedBox(height: 4),
-            Text('Laut Open Food Facts sind es $suggestion. Bitte antippen, was stimmt.'),
+            Text(l10n.sizeSuggested(n: suggestion)),
           ],
         ],
       ),

@@ -33,6 +33,9 @@ dependencies:
   flutter_localizations:
     sdk: flutter
 
+  # Mehrzahl in den übersetzten Texten, die Version gibt Flutter vor
+  intl: any
+
   # Secure token storage (Keychain iOS / Keystore Android)
   flutter_secure_storage: ^9.2.4
 
@@ -93,6 +96,9 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+
+  # Erzeugt lib/l10n/generated aus den ARB-Dateien, siehe l10n.yaml
+  generate: true
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

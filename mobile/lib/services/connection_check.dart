@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../core/app_language.dart';
 import 'api_config.dart';
 import 'foodstock_api_client.dart';
 
@@ -15,7 +16,7 @@ Future<ConnectionReport> checkConnection(String url) async {
   final report = await _check(url);
   if (!report.ok || !ApiConfig.isUnprotected(url)) return report;
   return ConnectionReport(
-      true, '${report.message}\nOhne https könnten andere im Internet das Passwort mitlesen.');
+      true, l10n.checkNoHttps(message: report.message));
 }
 
 Future<ConnectionReport> _check(String url) async {
@@ -26,18 +27,18 @@ Future<ConnectionReport> _check(String url) async {
   try {
     final health = await api.send('GET', '/health', baseUrl: base, timeout: const Duration(seconds: 6));
     if (health.statusCode == 503) {
-      return const ConnectionReport(false, 'Server läuft, erreicht aber seine Datenbank nicht.');
+      return ConnectionReport(false, l10n.checkNoDatabase);
     }
     if (health.statusCode != 200 || !_isFoodStock(health.body)) {
-      return ConnectionReport(false, 'Unter dieser Adresse antwortet kein FoodStock (HTTP ${health.statusCode}).');
+      return ConnectionReport(false, l10n.checkNotOurs(app: ApiConfig.productName, status: health.statusCode));
     }
-    if (!api.hasToken || base != ApiConfig.baseUrl) return const ConnectionReport(true, 'Verbunden. Server und Datenbank antworten.');
+    if (!api.hasToken || base != ApiConfig.baseUrl) return ConnectionReport(true, l10n.checkOk);
 
     final me = await api.send('GET', '/auth/me', baseUrl: base, timeout: const Duration(seconds: 6));
     return switch (me.statusCode) {
-      200 => const ConnectionReport(true, 'Verbunden. Die gespeicherte Anmeldung ist gültig.'),
-      401 => const ConnectionReport(true, 'Verbunden, aber die gespeicherte Anmeldung ist abgelaufen.'),
-      _ => ConnectionReport(true, 'Verbunden. Anmeldung nicht prüfbar (HTTP ${me.statusCode}).'),
+      200 => ConnectionReport(true, l10n.checkLoginValid),
+      401 => ConnectionReport(true, l10n.checkLoginExpired),
+      _ => ConnectionReport(true, l10n.checkLoginUnknown(status: me.statusCode)),
     };
   } on FoodStockApiException catch (e) {
     return ConnectionReport(false, e.message);

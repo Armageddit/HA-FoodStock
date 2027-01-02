@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/app_language.dart';
 import '../models/maintenance_task.dart';
 import 'api_config.dart';
 import 'auth_service.dart';
@@ -43,7 +44,7 @@ class MaintenanceService {
     bool other(Object? k) => k != key && k is _Attempt && k.$1 == key.$1 && k.$2 == key.$2;
     if (_unconfirmed.keys.any(other)) {
       final now = (await getTasks()).where((t) => t.id == task.id).firstOrNull;
-      if (now == null || _state(now) != state) throw const FoodStockApiException(409, 'Die Aufgabe hat sich inzwischen geändert. Bitte noch einmal ansehen.');
+      if (now == null || _state(now) != state) throw FoodStockApiException(409, l10n.taskChanged);
       _unconfirmed.removeWhere((k, _) => other(k));
     }
     final known = _unconfirmed[key];
@@ -131,7 +132,8 @@ class MaintenanceService {
     throw _unexpected;
   }
 
-  static const _unexpected = FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+  static FoodStockApiException get _unexpected =>
+      FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
 
   static _TaskState _state(MaintenanceTask t) => (t.dueDate, t.lastDoneOn);
 }

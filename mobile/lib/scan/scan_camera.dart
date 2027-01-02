@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Widget;
 
+import '../core/app_language.dart';
 import 'camera_frame.dart';
 
 /// Zugang zur Kamera-Hardware. In Tests durch eine Attrappe ersetzt.
@@ -118,7 +119,7 @@ class ScanCamera extends ChangeNotifier {
           .timeout(openTimeout);
     } catch (e) {
       if (++_restarts > _maxRestarts) {
-        _error = e is TimeoutException ? 'Die Kamera startet nicht.' : 'Kamerafehler: $e';
+        _error = e is TimeoutException ? l10n.cameraNotStarting : l10n.cameraErrorDetails(error: e);
         _wanted = false;
       }
       await _close();
@@ -163,7 +164,7 @@ class ScanCamera extends ChangeNotifier {
     } else if (++_goodTicks >= _stableAfter) {
       _restarts = 0;
     }
-    if (++_silentTicks > _stalledAfter) _failed(source, 'Die Kamera liefert keine Bilder mehr.');
+    if (++_silentTicks > _stalledAfter) _failed(source, l10n.cameraStalled);
   }
 
   void _failed(CameraDriver source, String message) {

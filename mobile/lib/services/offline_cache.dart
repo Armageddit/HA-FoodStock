@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/app_language.dart';
 import '../models/inventory_entry.dart';
 import '../models/maintenance_task.dart';
 import '../models/pending_booking.dart';
@@ -30,7 +31,7 @@ abstract final class OfflineCache {
     final server = ApiConfig.baseUrl;
     final list = await FoodStockApiClient().getJson(path);
     if (list is! List<dynamic> || list.any((e) => e is! Map<String, dynamic>)) {
-      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+      throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
     }
     if (server == ApiConfig.baseUrl) await _write(path, server, DateTime.now(), list);
     return list;
@@ -248,7 +249,7 @@ List<InventoryEntry> stockAfterAdding(List<InventoryEntry> stock, PendingBooking
         productId: b.stockId,
         productName: b.name,
         manufacturer: b.brand,
-        unit: stock.where((e) => e.productId == b.stockId).firstOrNull?.unit ?? 'Stück',
+        unit: stock.where((e) => e.productId == b.stockId).firstOrNull?.unit ?? defaultUnit,
         quantity: left,
         expirationDate: date,
         storageLocationId: b.locationId,

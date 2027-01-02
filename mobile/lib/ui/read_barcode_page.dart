@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_language.dart';
 import '../scan/barcode_vote.dart';
 import '../scan/scan_engine.dart';
 import 'widgets/camera_pane.dart';
@@ -74,12 +75,12 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
 
   void _submit() {
     final code = _code.text.trim();
-    code.length < 4 ? setState(() => _error = 'Der Barcode ist zu kurz.') : _found(code);
+    code.length < 4 ? setState(() => _error = l10n.barcodeTooShort) : _found(code);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Barcode hinzufügen')),
+        appBar: AppBar(title: Text(l10n.addBarcode)),
         body: SafeArea(
           top: false,
           child: SingleChildScrollView(
@@ -89,7 +90,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
                 if (_choices.isEmpty)
                   SizedBox(
                     height: MediaQuery.sizeOf(context).height * 0.46,
-                    child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten'),
+                    child: CameraPane(engine: _engine, label: l10n.holdBarcode),
                   )
                 else
                   ..._choose(context),
@@ -102,13 +103,13 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
                     onChanged: (_) => _error == null ? null : setState(() => _error = null),
                     onSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
-                      labelText: 'Barcode',
-                      helperText: 'Oder von Hand eingeben',
+                      labelText: l10n.barcode,
+                      helperText: l10n.orByHand,
                       helperMaxLines: 2,
                       errorText: _error,
                       border: const OutlineInputBorder(),
                       suffixIcon:
-                          IconButton(tooltip: 'Übernehmen', onPressed: _submit, icon: const Icon(Icons.check)),
+                          IconButton(tooltip: l10n.accept, onPressed: _submit, icon: const Icon(Icons.check)),
                     ),
                   ),
                 ),
@@ -121,7 +122,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
   List<Widget> _choose(BuildContext context) => [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Text('${_choices.length} Barcodes im Bild. Welcher gehört dazu?',
+          child: Text(l10n.severalWhich(n: _choices.length),
               style: Theme.of(context).textTheme.titleMedium),
         ),
         for (final (position, hit) in _choices)
@@ -139,7 +140,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
               _start();
             },
             icon: const Icon(Icons.replay),
-            label: const Text('Neu scannen'),
+            label: Text(l10n.scanAgain),
           ),
         ),
       ];
