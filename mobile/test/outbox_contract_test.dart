@@ -133,9 +133,10 @@ void main() {
     wire.loseFirst = false;
     expect(Outbox().waiting, isEmpty);
     expect((await ProductService().getProduct(product.id)).stock, 1);
+    expect((await item())!.status, 'on_list', reason: 'eins reicht nicht, käme der Haken danach an, stünde er noch da');
+    expect(await Outbox().mark(listed, 'purchased'), BookingResult.sent);
     expect((await item())!.status, 'purchased');
     expect(await Outbox().mark(listed, 'on_list'), BookingResult.sent);
-    expect((await item())!.status, 'on_list');
 
     // Ein Haken von vorhin. Inzwischen hat jemand eingelagert, das sagt der Server ab 1.0.5.
     await ServerVersion.refresh();

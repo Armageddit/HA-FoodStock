@@ -1211,7 +1211,7 @@ void main() {
     await tapOn(t, find.text('Jetzt senden'));
     await wait(t, () => sees('Alles gesendet, nichts wartet mehr.'), 'gesendet', 30);
     expect(relay.changes, ['PATCH /shopping-list/$id', 'POST /inventory'], reason: 'der Haken vor dem Einlagern');
-    expect(await onServer(), 'purchased');
+    expect(await onServer(), 'on_list', reason: 'eins reicht nicht, deshalb setzt der Server es wieder auf die Liste');
     _log('Haken und Einlagern in der richtigen Reihenfolge gesendet');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));

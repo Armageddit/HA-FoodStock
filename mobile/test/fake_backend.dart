@@ -447,7 +447,11 @@ class FakeBackend {
           location: b['storage_location_id'] as int?,
           added: DateTime.now().toUtc().toIso8601String().replaceFirst('Z', ''));
       final wanted = products.firstWhere((p) => p['id'] == id)['minimum_stock'] as int;
+      // Reicht es noch nicht, steht es wieder offen auf der Liste.
       if (_stock(id) >= wanted) shopping.removeWhere((i) => i['product_id'] == id);
+      for (final i in shopping.where((i) => i['product_id'] == id)) {
+        i['status'] = 'on_list';
+      }
       return (201, {'status': 'created', 'inventory_id': inventory.last['id'], 'stock': _stock(id)});
     }
     if (path == '/ai/prompt') return (200, {'prompt': 'Erstelle 3 Rezeptvorschläge'});
