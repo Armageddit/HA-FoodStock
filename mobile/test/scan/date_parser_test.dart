@@ -213,6 +213,7 @@ void main() {
     expect(vote.add(wrong), isNull);
     expect(vote.add(good), isNull);
     expect(vote.add(null), isNull);
+    expect(vote.add(good), isNull, reason: 'der Widerspruch zählt dagegen');
     expect(vote.add(good), good);
   });
 
@@ -293,5 +294,37 @@ void main() {
     final sure = DateReading(DateTime(2027, 5, 12), confidence: 3);
     expect(vote.add(sure), isNull);
     expect(vote.add(sure), sure);
+  });
+
+  group('DateVote bei Widerspruch', () {
+    // Ohne Filter liest ML Kit hier immer „05.2027“, nur ein Filter zeigt die 6.
+    final wrong = DateReading(DateTime(2027, 5, 20), confidence: 3), right = DateReading(DateTime(2027, 6, 20), confidence: 2);
+    DateReading? feed(List<DateReading?> readings) {
+      final vote = DateVote();
+      return [for (final r in readings) vote.add(r)].nonNulls.firstOrNull;
+    }
+
+    test('zählt eine andere Lesung dagegen', () {
+      expect(feed([wrong, null, null, wrong]), wrong);
+      expect(feed([wrong, null, right, null, wrong]), isNull);
+      expect(feed([wrong, null, right, null, wrong, null, right]), isNull);
+      // Ein einzelner Fehler hält das richtige Datum nicht lange auf.
+      expect(feed([right, wrong, right, right, right]), right);
+    });
+
+    test('der Monat desselben Datums ist keiner', () {
+      final month = DateReading(DateTime(2027, 6, 30), monthOnly: true, confidence: 3);
+      expect(feed([month, month, right, right, right]), right);
+    });
+
+    test('ein Herstelldatum davor auch nicht', () {
+      final made = DateReading(DateTime(2026, 12, 20), confidence: 3, maybeMade: MaybeMade.likely);
+      final vote = DateVote();
+      for (var i = 0; i < 4; i++) {
+        expect(vote.add(made, still: Duration.zero), isNull);
+      }
+      expect(vote.add(wrong), isNull);
+      expect(vote.add(wrong), wrong);
+    });
   });
 }

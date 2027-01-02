@@ -756,6 +756,9 @@ bool _recent(DateTime date, DateTime today) => date.isAfter(DateTime(today.year 
 /// lesen waren, falls die OCR den Tag in einzelnen Bildern übersieht. Ein Tag
 /// außerhalb des Bildes ist schon durch den Schutzrahmen ausgeschlossen.
 ///
+/// Haben andere Bilder oder Filter etwas anderes gelesen, spricht das dagegen: Aus
+/// einer 6 wird ohne Filter vielleicht immer eine 5, mit Filter aber nicht.
+///
 /// Was auch das Herstelldatum sein könnte, zählt erst, wenn das Bild so lange
 /// ruhig steht wie in [_hold]. Beim Schwenken kommt oft erst das Herstelldatum
 /// ins Bild und dann das MHD.
@@ -771,7 +774,7 @@ class DateVote {
   // Bei ruhigem Bild: ein Umlauf aller Filter auf einem langsamen Handy
   static const _maxGapStill = Duration(milliseconds: 900);
   static const _needed = 5;
-  static const _window = 16; // vier Bilder je Filter
+  static const _window = 16; // gut drei Bilder je Filter
   final List<DateReading?> _recent = [];
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);
@@ -794,7 +797,20 @@ class DateVote {
     if (reading.monthOnly && seen < _monthOnlyFor || seen < hold || still < hold) return null;
     final same = _recent.where((r) => r == reading).cast<DateReading>();
     final weight = same.fold(0, (sum, r) => sum + r.confidence);
-    return same.length >= 2 && weight >= _needed ? reading : null;
+    return same.length >= 2 && weight - _against(reading) >= _needed ? reading : null;
+  }
+
+  /// Das Gewicht des Datums, das [reading] am stärksten widerspricht. „02.2027“
+  /// und „14.02.2027“ widersprechen sich nicht, ein Herstelldatum auch nicht.
+  int _against(DateReading reading) {
+    bool sameMonth(DateReading r) =>
+        r.monthOnly != reading.monthOnly && r.date.year == reading.date.year && r.date.month == reading.date.month;
+    final others = <DateReading, int>{};
+    for (final r in _recent.nonNulls) {
+      if (r == reading || sameMonth(r) || r.maybeMade != MaybeMade.no) continue;
+      others[r] = (others[r] ?? 0) + r.confidence;
+    }
+    return others.values.fold(0, math.max);
   }
 
   /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.

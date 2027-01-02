@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
@@ -225,13 +226,46 @@ void main() {
       await finish(t);
     });
 
+    group('Bilder, die während der Erkennung kommen', () {
+      testWidgets('nach einem Bild geht es gleich mit dem neuesten weiter', (t) async {
+        camera.start();
+        await pass(t, const Duration(milliseconds: 300));
+        ocr.slow = const Duration(milliseconds: 250);
+        engine.target = ScanTarget.date;
+        for (var i = 0; i < 3; i++) {
+          hw.picture = CameraFrame(nv21: blankFrame.nv21, width: 160, height: 80, rotation: i * 90);
+          hw.frame();
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(ocr.frames.map((f) => f.rotation), [0, 180], reason: 'das mittlere Bild ist überholt');
+        hw.frame();
+        await finish(t);
+        expect(ocr.frames, hasLength(2), reason: 'nach dem Schließen keines mehr');
+      });
+
+      testWidgets('ein Bild von vor dem Umschalten zählt nicht mehr', (t) async {
+        camera.start();
+        await pass(t, const Duration(milliseconds: 300));
+        ocr.slow = const Duration(milliseconds: 250);
+        engine.target = ScanTarget.date;
+        hw
+          ..frame()
+          ..frame();
+        engine.target = ScanTarget.barcode;
+        engine.target = ScanTarget.date;
+        await t.pump(const Duration(milliseconds: 300));
+        expect(ocr.frames, hasLength(1));
+        await finish(t);
+      });
+    });
+
     testWidgets('Auslöser liefert auch ohne Datum ein Ergebnis', (t) async {
       camera.start();
       await pass(t, const Duration(milliseconds: 300));
       ocr.nextText = 'unleserlich';
       DateCapture? shot;
       engine.captureDate().then((c) => shot = c);
-      await pass(t, const Duration(seconds: 1), frames: true);
+      await pass(t, const Duration(milliseconds: 1200), frames: true); // zwei Bilder je Filter
       expect(shot!.reading, isNull);
       expect(shot!.text, 'unleserlich');
       await finish(t);

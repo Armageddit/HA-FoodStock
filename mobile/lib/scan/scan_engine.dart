@@ -71,6 +71,7 @@ class ScanEngine {
     _vote.reset();
     _still.reset();
     _turn = 0;
+    _latest = null;
     rawText.value = '';
     dateHint.value = DateHint.none;
   }
@@ -86,6 +87,7 @@ class ScanEngine {
   /// Nacheinander das Bild, wie es ist, und mit jedem Filter für Punktschrift.
   static const _filters = <DotFilter?>[null, ...dotFilters];
   int _turn = 0;
+  CameraFrame? _latest; // das neueste Bild, solange noch ein anderes in Arbeit ist
   int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
   Completer<CameraFrame>? _nextFrame;
 
@@ -96,9 +98,19 @@ class ScanEngine {
       waiting.complete(frame);
       return;
     }
-    if (_busy || _target == ScanTarget.none) return;
+    if (_target == ScanTarget.none) return;
+    if (_busy) {
+      if (_target == ScanTarget.date) _latest = frame;
+      return;
+    }
     _busy = true;
-    _analyze(frame).catchError((Object e) => debugPrint('Erkennung: $e')).whenComplete(() => _busy = false);
+    _analyze(frame).catchError((Object e) => debugPrint('Erkennung: $e')).whenComplete(() {
+      _busy = false;
+      // Gleich weiter mit dem neuesten Bild, statt auf das nächste zu warten.
+      final latest = _latest;
+      _latest = null;
+      if (latest != null) _onFrame(latest);
+    });
   }
 
   Future<void> _analyze(CameraFrame frame) async {
@@ -210,6 +222,8 @@ class ScanEngine {
 
   void dispose() {
     _round++;
+    _target = ScanTarget.none;
+    _latest = null;
     camera.dispose();
     rawText.dispose();
     choice.dispose();
