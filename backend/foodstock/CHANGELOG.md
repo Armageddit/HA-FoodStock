@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.6-test6
+
+- Kleine Verbesserungen an der Anmeldung: „ß“ und „ss“ im Benutzernamen werden unterschieden, und sehr viele Anmeldungen gleichzeitig bremsen sich nicht mehr aus.
+
 ## 1.0.6-test5
 
 - Die Anmeldung klappt auch mit Umlauten im Benutzernamen und bei zwei fast gleichen Namen zuverlässig.
