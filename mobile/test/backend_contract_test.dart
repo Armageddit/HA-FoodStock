@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/core/app_language.dart';
 import 'package:foodstockmobile/models/inventory_entry.dart';
 import 'package:foodstockmobile/models/maintenance_task.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
@@ -705,5 +706,30 @@ void main() {
     expect((await service.getHistory(melder.id)).first.canUndo, isTrue);
     await service.undo(melder.id, mine.entryId);
     expect((await service.getHistory(melder.id)).map((e) => e.canUndo), [false, false], reason: 'der davor ist fremd');
+  }, skip: skip);
+
+  test('ab 1.0.8 antwortet der Server in der Sprache der App', () async {
+    addTearDown(() => AppLanguage.save('de'));
+    await AuthService().login(user!, password!);
+    final answers = <String, (String, String?)>{};
+    for (final language in AppLanguage.all) {
+      await AppLanguage.save(language.languageCode);
+      try {
+        await FoodStockApiClient().getJson('/products/999999');
+        fail('Das Produkt dürfte es nicht geben');
+      } on FoodStockApiException catch (e) {
+        expect(e.statusCode, 404);
+        answers[language.languageCode] = (e.message, e.code);
+      }
+    }
+    if (answers['de']!.$2 == null) {
+      expect(answers.values.toSet(), {('Produkt nicht gefunden', null)});
+      return markTestSkipped('braucht FoodStock 1.0.8');
+    }
+    expect(answers.values.map((a) => a.$2).toSet(), {'product_not_found'});
+    expect(answers.values.map((a) => a.$1).toSet(), hasLength(AppLanguage.all.length));
+    expect(answers['de']!.$1, 'Produkt nicht gefunden');
+    expect(answers['en']!.$1, 'Product not found');
+    expect(answers['fr']!.$1, 'Produit introuvable');
   }, skip: skip);
 }
