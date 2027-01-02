@@ -38,7 +38,9 @@ abstract final class ProductImages {
 
   /// Liefert das Bild und ob es zu [version] gehört. Ohne Verbindung kann es ein
   /// älteres sein. Wirft [FoodStockApiException], wenn keins zu bekommen ist.
-  static Future<(Uint8List, bool current)> load(String server, int id, String version) async {
+  static Future<(Uint8List, bool current)> load(String server, int id, String version) => _load(server, id, version);
+
+  static Future<(Uint8List, bool)> _load(String server, int id, String version, {bool ahead = false}) async {
     final file = _file(server, id), key = (server, id, version);
     final saved = await _read(file);
     if (saved != null && version.isNotEmpty && saved.version == version) {
@@ -48,7 +50,7 @@ abstract final class ProductImages {
     final failed = _failed[key];
     if (failed == null || clock.now().difference(failed) > _pause) {
       try {
-        final fresh = await _inTurn(() => _download(server, id, saved));
+        final fresh = await _inTurn(() => _download(server, id, saved), ahead: ahead);
         _failed.remove(key);
         await _write(file, fresh.$2, version, fresh.$1);
         return (fresh.$1, true);
@@ -84,15 +86,81 @@ abstract final class ProductImages {
     }
   }
 
+  // ─── Vorab laden ─────────────────────────────────────────────────────
+
+  /// So weit füllt [preload] den Platz. Darüber passt noch das größte erlaubte Bild hinein,
+  /// ohne dass dafür ein anderes verschwindet.
+  static int get _full => maxBytes * 4 ~/ 5;
+
+  /// Dateien, die beim Aufräumen zuletzt verschwinden.
+  static Set<String> _needed = const {};
+
+  /// Lädt nacheinander, was fehlt oder veraltet ist, erst [first] und dann [then]. Was zu sehen
+  /// ist, geht immer vor. Für [first] verschwinden andere Bilder, für [then] keins. Hört auf,
+  /// sobald [mayLoad] nein sagt oder der Server nicht mitmacht.
+  static Future<void> preload(String server,
+      {required Map<int, String> first,
+      required Map<int, String> then,
+      required Future<bool> Function() mayLoad}) async {
+    _needed = {for (final id in first.keys) _file(server, id).path};
+    var failures = 0;
+    try {
+      for (final MapEntry(key: id, value: version) in [...first.entries, ...then.entries]) {
+        final saved = await _savedVersion(_file(server, id));
+        if (saved == version || saved != null && version.isEmpty) continue;
+        if (!await _hasRoom(makeIt: first.containsKey(id))) return;
+        if (!await mayLoad() || server != ApiConfig.baseUrl || !_api.hasToken || !_api.reachable) return;
+        try {
+          final (_, current) = await _load(server, id, version, ahead: true);
+          failures = current ? 0 : failures + 1;
+        } on FoodStockApiException catch (e) {
+          // Fehlt nur dieses eine Bild, geht es mit den übrigen weiter.
+          if (e.statusCode != 404) failures++;
+        }
+        if (failures == 3) return;
+      }
+    } on FileSystemException catch (e) {
+      debugPrint('Bilder nicht vorab geladen: $e');
+    }
+  }
+
+  static Future<bool> _hasRoom({required bool makeIt}) async {
+    if (_size case final size? when size <= _full) return true;
+    final files = await _files();
+    var total = files.fold(0, (sum, f) => sum + f.$2.size);
+    for (final (file, stat) in files.reversed) {
+      if (!makeIt || total <= _full) break;
+      if (_needed.contains(file.path)) continue;
+      await file.delete();
+      total -= stat.size;
+    }
+    _size = total;
+    return total <= _full;
+  }
+
+  /// Der Bildstand einer gemerkten Datei, ohne das Bild zu lesen. null, wenn es keine gibt.
+  static Future<String?> _savedVersion(File file) async {
+    try {
+      final head = await file.openRead(0, 1024).expand((part) => part).takeWhile((byte) => byte != 10).toList();
+      return (jsonDecode(utf8.decode(head)) as Map<String, dynamic>)['version'] as String;
+    } catch (_) {
+      return null; // Auch eine kaputte wird neu geladen.
+    }
+  }
+
   // ─── Reihenfolge ─────────────────────────────────────────────────────
 
   static int _loading = 0;
   static final _waiting = <Completer<void>>[];
+  static Completer<void>? _ahead;
 
   /// Höchstens [_parallel] zugleich. Das zuletzt verlangte kommt zuerst dran,
-  /// beim Blättern ist es das, was gerade zu sehen ist.
-  static Future<T> _inTurn<T>(Future<T> Function() job) async {
-    if (_loading < _parallel) {
+  /// beim Blättern ist es das, was gerade zu sehen ist. Eins, das [ahead] vorab lädt, wartet,
+  /// bis gar nichts anderes mehr lädt.
+  static Future<T> _inTurn<T>(Future<T> Function() job, {bool ahead = false}) async {
+    if (ahead && _loading > 0) {
+      await (_ahead = Completer<void>()).future;
+    } else if (_loading < _parallel) {
       _loading++;
     } else {
       final turn = Completer<void>();
@@ -102,7 +170,14 @@ abstract final class ProductImages {
     try {
       return await job();
     } finally {
-      _waiting.isEmpty ? _loading-- : _waiting.removeLast().complete();
+      if (_waiting.isNotEmpty) {
+        _waiting.removeLast().complete();
+      } else if (_loading == 1 && _ahead != null) {
+        _ahead!.complete();
+        _ahead = null;
+      } else {
+        _loading--;
+      }
     }
   }
 
@@ -136,7 +211,7 @@ abstract final class ProductImages {
       final head = utf8.encode('${jsonEncode({'etag': etag, 'version': version})}\n');
       await part.writeAsBytes((BytesBuilder(copy: false)..add(head)..add(bytes)).takeBytes());
       await part.rename(file.path);
-      await _trim(head.length + bytes.length);
+      await _trim(head.length + bytes.length, file);
     } on FileSystemException catch (e) {
       debugPrint('Bild nicht gemerkt: $e');
     }
@@ -145,19 +220,33 @@ abstract final class ProductImages {
   /// Belegter Platz. null, bis er zum ersten Mal gezählt ist.
   static int? _size;
 
-  static Future<void> _trim(int added) async {
+  /// Alle gemerkten Bilder, das zuletzt gezeigte zuerst.
+  static Future<List<(File, FileStat)>> _files() async => !await root.exists()
+      ? []
+      : [
+          await for (final f in root.list(recursive: true))
+            if (f is File) (f, await f.stat()),
+        ]..sort((a, b) => b.$2.modified.compareTo(a.$2.modified));
+
+  /// Räumt auf, wenn nach [written] der Platz nicht mehr reicht.
+  static Future<void> _trim(int added, File written) async {
     final size = _size;
     if (size != null && (_size = size + added) <= maxBytes) return;
+    final all = await _files();
+    bool shown((File, FileStat) f) => f.$1.path == written.path;
+    bool needed((File, FileStat) f) => _needed.contains(f.$1.path);
     final files = [
-      await for (final f in root.list(recursive: true))
-        if (f is File) (f, await f.stat()),
-    ]..sort((a, b) => b.$2.modified.compareTo(a.$2.modified));
+      ...all.where(needed),
+      ...all.where((f) => shown(f) && !needed(f)),
+      ...all.where((f) => !shown(f) && !needed(f)),
+    ];
     final total = files.fold(0, (sum, f) => sum + f.$2.size);
     // Beim Aufräumen etwas Luft schaffen, sonst wäre es beim nächsten Bild wieder nötig.
     final limit = total > maxBytes ? maxBytes * 0.8 : maxBytes;
     var kept = 0;
     for (final (file, stat) in files) {
-      if (kept + stat.size > limit) {
+      // Das gerade gezeigte darf die Luft nutzen. Sonst ginge dafür eins, das unterwegs gebraucht wird.
+      if (kept + stat.size > (file.path == written.path ? maxBytes : limit)) {
         await file.delete();
       } else {
         kept += stat.size;
@@ -171,6 +260,7 @@ abstract final class ProductImages {
   static void restart() {
     _failed.clear();
     _size = null;
+    _needed = const {};
   }
 }
 

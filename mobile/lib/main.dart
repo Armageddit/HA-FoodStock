@@ -9,6 +9,7 @@ import 'core/app_theme.dart';
 import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'services/foodstock_api_client.dart';
+import 'services/image_preload.dart';
 import 'services/offline_cache.dart';
 import 'services/outbox.dart';
 import 'ui/home_page.dart';
@@ -198,10 +199,11 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 
   /// Beim Start und bei jeder Rückkehr: senden, was wartet, und den Stand für
-  /// die Zeit ohne Verbindung auffrischen.
+  /// die Zeit ohne Verbindung auffrischen. Im WLAN danach auch die Bilder.
   Future<void> _sync() async {
     await _outbox.flush();
     await OfflineCache.refresh();
+    await ImagePreload.run();
   }
 
   void _setVisible(bool visible) {
