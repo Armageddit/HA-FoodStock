@@ -20,12 +20,11 @@ Future<void> chooseLanguage(BuildContext context) => showDialog<void>(
       context: context,
       builder: (context) {
         final chosen = AppLanguage.chosen.value;
-        Widget option(String? code, Widget title, {Widget? subtitle, Widget? trailing}) => ListTile(
+        Widget option(String? code, Widget title, {Widget? subtitle}) => ListTile(
               selected: code == chosen,
               leading: Icon(code == chosen ? Icons.radio_button_checked : Icons.radio_button_unchecked),
               title: title,
               subtitle: subtitle,
-              trailing: trailing,
               onTap: () {
                 Navigator.pop(context);
                 AppLanguage.save(code);
@@ -35,8 +34,14 @@ Future<void> chooseLanguage(BuildContext context) => showDialog<void>(
         return SimpleDialog(
           title: Text(l10n.language),
           children: [
-            option(null, Text(l10n.languageOfPhone),
-                subtitle: LanguageName(AppLanguage.ofPhone()), trailing: const Icon(Icons.smartphone)),
+            option(
+                null,
+                Row(children: [
+                  const Icon(Icons.smartphone),
+                  const SizedBox(width: 4),
+                  Expanded(child: Text(l10n.languageOfPhone)),
+                ]),
+                subtitle: LanguageName(AppLanguage.ofPhone())),
             for (final language in AppLanguage.all) option(language.languageCode, LanguageName(language)),
           ],
         );

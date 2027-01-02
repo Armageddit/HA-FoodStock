@@ -351,6 +351,12 @@ void main() {
       final kept = [for (final k in prefs.getKeys()) '${prefs.get(k)}'].join();
       expect(kept, contains('Stück'));
       expect(kept, isNot(contains('pcs')));
+
+      // Ein Produkt, das der Server noch nicht kennt, hat seine Einheit vom Handy.
+      final waiting = PendingBooking(
+          server: home, createdAt: DateTime.now(), addId: 'b', productId: 9, barcode: '96385074', name: 'Reis', //
+          quantity: 2, expirationDate: null, locationId: 1);
+      expect(stockAfter([], [waiting]).single.unit, 'Stück');
     });
   });
 
