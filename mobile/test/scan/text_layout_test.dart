@@ -206,11 +206,14 @@ void main() {
     });
 
     test('zwei Spalten machen aus einem richtigen Datum kein falsches', () {
-      for (final best in ['04.02.2027', '20 JUN 2027', '20062027']) {
-        final right = best.startsWith('04') ? '4.2.2027' : '20.6.2027';
+      for (final (best, right) in [
+        ('04.02.2027', '4.2.2027'), ('20 JUN 2027', '20.6.2027'), ('20062027', '20.6.2027'), //
+        ('20 DEC 2026', '20.12.2026'), ('20122026', '20.12.2026'), // schon abgelaufen
+      ]) {
         for (final (name, lines) in [
-          // Nur die untere Zeile der Beschriftung steht direkt über dem Datum.
-          (
+          // Nur die untere Zeile der Beschriftung steht direkt über dem Datum. Ein abgelaufenes
+          // „20122026“ hält der Parser auch gleich hinter dem Schlüsselwort nicht für ein Datum.
+          if (best != '20122026') (
             'zweizeilige Beschriftung',
             [
               line('Mindestens haltbar', 200, 40), line('Verpackt am:', 40, 70), line('bis Ende:', 200, 70), //
@@ -221,8 +224,8 @@ void main() {
             'zwei Daten in der Zukunft',
             [line('Einsendeschluss:', 40, 50), line('haltbar bis:', 320, 50), line('31.12.2027', 50, 80), line(best, 330, 80)]
           ),
-          // „20062027“ ist ohne Schlüsselwort davor nicht als Datum zu erkennen.
-          if (best != '20062027') (
+          // Ohne Trennzeichen und ohne Schlüsselwort davor ist es nicht als Datum zu erkennen.
+          if (!best.startsWith(RegExp(r'\d{8}'))) (
             'Datum über dem Vordruck',
             [line(best, 70, 40), line('Best before', 70, 70), line('Zutaten', 330, 70), line('08.30', 72, 100)]
           ),
@@ -352,7 +355,8 @@ void main() {
           ];
           final fromTop = [...lines]..sort((a, b) => a.first.box.top.compareTo(b.first.box.top));
           for (final order in [lines, fromTop]) {
-            expect(date(order), '20.6.2027', reason: '$degrees Grad: ${joinWords(order, image)}');
+            final text = joinWords(order, image, now: now);
+            expect(date(order), text.startsWith(unclearMark) ? isNull : '20.6.2027', reason: '$degrees Grad: $text');
           }
         }
       }

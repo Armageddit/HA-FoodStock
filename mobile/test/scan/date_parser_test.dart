@@ -337,10 +337,19 @@ void main() {
       final vote = DateVote();
       for (var i = 0; i < images; i++) {
         final sign = i < first.length ? first[i] : pattern[i % pattern.length];
-        if (vote.add(dates[sign]?.limited(i % 5 == 0 ? 3 : 2)) != null) return (sign, i + 1);
+        final reading = dates[sign]?.limited(i % 5 == 0 ? 3 : 2); // U ist ein unklares Bild
+        if (vote.add(reading, unclear: sign == 'U') != null) return (sign, i + 1);
       }
       return null;
     }
+
+    test('unklare Bilder sprechen gegen jedes Datum', () {
+      // ML Kit liefert die Zeilen nicht in jedem Bild in derselben Reihenfolge.
+      for (final pattern in ['UUUUUUUUUW', 'UUUUW', 'UUW', 'UW']) {
+        expect(feed(pattern), isNull, reason: pattern);
+      }
+      expect(feed('R', first: 'U'), ('R', 6), reason: 'ein einzelnes hält nicht lange auf');
+    });
 
     test('bleibt es dabei, gibt es kein Ergebnis', () {
       expect(feed('W....'), ('W', 6));

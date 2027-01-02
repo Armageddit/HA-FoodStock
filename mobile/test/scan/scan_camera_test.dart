@@ -3,6 +3,7 @@ import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
+import 'package:foodstockmobile/scan/text_layout.dart' show unclearMark;
 
 import 'fakes.dart';
 
@@ -273,6 +274,31 @@ void main() {
         expect(ocr.frames, hasLength(1));
         await finish(t);
       });
+    });
+
+    testWidgets('ist die Zuordnung der Zeilen unklar, kommt auch später kein falsches Datum', (t) async {
+      camera.start();
+      await pass(t, const Duration(milliseconds: 300));
+      DateCapture? found;
+      engine
+        ..onDate = ((d) => found = d)
+        ..target = ScanTarget.date;
+      for (var i = 0; i < 40; i++) {
+        ocr.nextText = i % 5 == 4 ? 'haltbar bis\n12.30' : '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+        await pass(t, const Duration(milliseconds: 100), frames: true);
+      }
+      expect(found, isNull);
+      expect(ocr.frames.length, greaterThan(30));
+
+      DateCapture? shot;
+      ocr.nextText = '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+      engine.captureDate().then((c) => shot = c);
+      await pass(t, const Duration(milliseconds: 200), frames: true);
+      ocr.nextText = 'haltbar bis\n12.30';
+      await pass(t, const Duration(seconds: 2), frames: true);
+      expect(shot!.reading, isNull);
+      expect(shot!.text, startsWith(unclearMark));
+      await finish(t);
     });
 
     testWidgets('Auslöser liefert auch ohne Datum ein Ergebnis', (t) async {

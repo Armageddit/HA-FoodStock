@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'date_parser.dart' show MaybeMade, parseBestBefore;
+import 'date_parser.dart' show parseBestBefore;
 
 /// Steht dort, wo am Bildrand etwas fehlen könnte.
 const cutMark = '…';
@@ -31,23 +31,14 @@ typedef Word = ({String text, Rect box});
 /// schmalen Ausschnitt, dann steht am Ende [sidewaysMark].
 ///
 /// Nebeneinander stehende Spalten ordnet [_readingOrder], und ein Tag in eigener
-/// Zeile zählt auch bei schräger Haltung. Ergibt der Text schon ohne beides ein
-/// Datum, gilt ein anderes nur, wenn danach jedes unter seiner eigenen Beschriftung
-/// steht und aus einem möglichen Herstelldatum ein klares MHD wird. Sonst zählt
-/// keins von beiden.
+/// Zeile zählt auch bei schräger Haltung. Das darf ein Datum lesbar machen, aber
+/// keines ändern: Ergibt der Text schon ohne beides ein anderes, zählt keins von
+/// beiden. Dann steht vorn [unclearMark].
 String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns, DateTime? now}) {
-  var clear = true;
-  final read = _join(lines, image, turns);
-  final sorted = _join(lines, image, turns, order: (lines, tilt) {
-    final (result, allClear) = _readingOrder(lines, tilt);
-    clear &= allClear;
-    return result;
-  });
+  final read = _join(lines, image, turns), sorted = _join(lines, image, turns, order: _readingOrder);
   if (sorted == read) return read;
-  final before = parseBestBefore(read, now: now), after = parseBestBefore(sorted, now: now);
-  if (before == null || before == after) return sorted;
-  final better = clear && before.maybeMade != MaybeMade.no && after?.maybeMade == MaybeMade.no;
-  return better ? sorted : '$unclearMark\n$read';
+  final date = parseBestBefore(read, now: now);
+  return date == null || date == parseBestBefore(sorted, now: now) ? sorted : '$unclearMark\n$read';
 }
 
 String _join(List<List<Word>> lines, Size image, List<int?>? turns,
@@ -88,8 +79,7 @@ String _join(List<List<Word>> lines, Size image, List<int?>? turns,
 /// „haltbar bis:“ und „13.01“. Eine Beschriftung rückt deshalb direkt vor das Datum,
 /// das unter ihr steht. Aber nur, wenn das eindeutig ist, sonst bleibt die Reihenfolge
 /// von ML Kit: Ein Datum hinter dem falschen Schlüsselwort ist schlimmer als keins.
-/// Nennt auch, ob am Ende vor jedem Datum seine eigene Beschriftung steht.
-(List<List<Word>>, bool) _readingOrder(List<List<Word>> lines, double tilt) {
+List<List<Word>> _readingOrder(List<List<Word>> lines, double tilt) {
   final boxes = {for (final line in lines) line: _straight(line, tilt)};
   final values = {for (final line in lines) if (line.any((w) => w.text.contains(RegExp(r'\d')))) line};
   final labels = {
@@ -99,13 +89,13 @@ String _join(List<List<Word>> lines, Size image, List<int?>? turns,
   bool lone(List<Word> line) => line.length == 1 && _loneNumber.hasMatch(line.single.text);
   bool level(Rect a, Rect b) => (a.center.dy - b.center.dy).abs() < math.max(a.height, b.height) / 2;
 
-  final dates = {for (final value in values) if (value.map((w) => w.text).join(' ').contains(_likeDate)) value};
   final result = [...lines];
   for (final MapEntry(key: value, value: label) in labels.entries) {
-    if (!dates.contains(value)) continue;
+    if (!value.map((w) => w.text).join(' ').contains(_likeDate)) continue;
     final box = boxes[value]!, head = boxes[label]!;
     final from = result.indexOf(label), to = result.indexOf(value);
     if (to <= from + 1) continue;
+    final above = _lineAbove(label, boxes);
     final unclear = lines.any((other) {
       if (other == value || other == label) return false;
       final o = boxes[other]!, isValue = values.contains(other);
@@ -117,17 +107,19 @@ String _join(List<List<Word>> lines, Size image, List<int?>? turns,
       if (isValue && (labels[other] ?? label) == label && o.center.dy > head.top && o.center.dy < box.bottom) {
         return true;
       }
+      // Auch das Datum über der Beschriftung könnte ihres sein.
+      if (isValue && above == other) return true;
       // Links neben dem Wert steht, wozu er gehört.
       return !isValue && level(o, box) && o.center.dx < box.center.dx;
     });
-    if (unclear) return (lines, false); // Sonst stünde eine richtige neben einer falschen Zuordnung.
+    if (unclear) return lines; // Sonst stünde eine richtige neben einer falschen Zuordnung.
     // Eine einzelne Zahl könnte immer der Tag sein, sie bleibt vor dem Monat.
     if (result.sublist(from, to + 1).any(lone)) continue;
     // Darunter könnte das Jahr stehen.
     if (lines.any((other) => _year.hasMatch(other.map((w) => w.text).join(' ')) && _lineAbove(other, boxes) == value)) continue;
     result.insert(to - 1, result.removeAt(from));
   }
-  return (result, dates.every((d) => labels[d] != null && result.indexOf(labels[d]!) == result.indexOf(d) - 1));
+  return result;
 }
 
 /// Was ein Datum sein könnte, aber nicht „0,512 kg“ oder „DE-140003“.

@@ -13,7 +13,7 @@ import 'frame_recognizer.dart';
 import 'plugin_camera_driver.dart';
 import 'scan_camera.dart';
 import 'still_watch.dart';
-import 'text_layout.dart' show cutMark, sidewaysMark;
+import 'text_layout.dart' show cutMark, sidewaysMark, unclearMark;
 
 enum ScanTarget { none, barcode, date }
 
@@ -133,7 +133,7 @@ class ScanEngine {
       final (read, :text, :spots) = await _readDate(cut, filter);
       if (round != _round) return;
       rawText.value = text;
-      final reading = _vote.add(read, still: _still.add(spots));
+      final reading = _vote.add(read, still: _still.add(spots), unclear: text.startsWith(unclearMark));
       if (filter != null && read == null) {
         // Gefiltert liest ML Kit anderes. Der Hinweis bleibt stehen, sonst flackert er.
       } else if (text.isNotEmpty) {
@@ -195,6 +195,8 @@ class ScanEngine {
       }
       final cut = frame.crop(area);
       final (reading, :text, spots: _) = await _readDate(cut, _filters[i % _filters.length]);
+      // Das nächste Bild könnte sonst das falsche der beiden Daten ergeben.
+      if (text.startsWith(unclearMark)) return DateCapture(reading: null, text: text, preview: cut.toPng());
       if (best == null || _completeness(reading) > _completeness(best.reading)) {
         best = DateCapture(reading: reading, text: text, preview: cut.toPng());
       }
