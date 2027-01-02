@@ -138,6 +138,7 @@ void main() {
       await type(t, six);
       await tap(t, 'Ohne MHD');
       expect(find.text('Bekannt, aktuell 4 im Bestand'), findsOneWidget);
+      expect(find.text('1 Packung = 6 Stück'), findsOneWidget);
       await tap(t, 'Ändern');
       await tap(t, '12');
       await tap(t, '12 Stück einlagern');

@@ -159,7 +159,7 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
   }
 
   Future<void> _resize(ProductBarcode extra) async {
-    final size = await askPackageSize(context, 
+    final size = await askPackageSize(context,
         current: extra.packageSize, note: 'FoodStock merkt sich die Zahl für den Barcode ${extra.barcode}.');
     if (size == null || size == extra.packageSize || !mounted) return;
     await _run(() => _products.setBarcodeSize(_product.id, extra.barcode, size),
