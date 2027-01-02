@@ -440,19 +440,18 @@ A dedicated readiness endpoint such as `/ready` is not currently implemented.
 
 ## Error Handling
 
-The backend currently uses FastAPI's `HTTPException`.
-
-Error responses therefore follow the standard FastAPI structure:
+Errors are raised as `Refused(status, code, **values)`. The answer contains the text in the language of the request and the
+stable code:
 
 ```json
 {
-  "detail": "..."
+  "detail": "Barcode existiert bereits",
+  "code": "barcode_taken"
 }
 ```
 
-Localized human-readable error text must not be used as a stable machine-readable identifier.
-
-A structured application-specific error-code system can be introduced in the future.
+The texts are in `app/languages`, see [Localization](07-localization.md). Localized human-readable error text must not be
+used as a stable machine-readable identifier, this is what `code` is for. [API](05-api.md#error-format) lists all codes.
 
 ## Logging
 

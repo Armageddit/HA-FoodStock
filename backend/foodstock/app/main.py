@@ -5,6 +5,7 @@ Assistant add-on.  All changes go through transactional server-side commands,
 which also makes offline replay idempotent.
 """
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -36,14 +37,16 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as FrameworkError
 
 from app import homeassistant
 from app.database import Base, SessionLocal, add_new_columns, create_tables, engine, wait_until_ready
 from app.models import (Inventory, InventoryStatus, MaintenanceEntry, MaintenanceTask, Product, ProductBarcode,
                         ShoppingListItem, ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 from app.rules import MAX_PACKAGE_SIZE, next_due, pieces
+from app.texts import LANGUAGES, Amount, best_language, log_text, text as translated
 
-API_VERSION = "1.0.7"
+API_VERSION = "1.0.8"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -57,7 +60,10 @@ EXTERNAL_IMAGE_SECONDS = 20
 IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
-app = FastAPI(title="FoodStock API", version=API_VERSION, description="Private authenticated FoodStock API")
+app = FastAPI(title="FoodStock API", version=API_VERSION, description="Private authenticated FoodStock API. Texts for the user follow the header `Accept-Language`, without it they are German")
+WEB_TEXTS = "const LANGUAGES=" + json.dumps({language: {name: value for name, value in texts.items() if name in ("name", "date", "months", "units", "web")} for language, texts in LANGUAGES.items()}, ensure_ascii=False)
+@app.get("/ui/texts.js", include_in_schema=False)  # Has to come before the folder in the next line.
+def web_texts(): return Response(WEB_TEXTS, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 app.mount("/ui", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui")
 
 def db_session():
@@ -66,44 +72,66 @@ def db_session():
     finally: db.close()
 DB = Annotated[Session, Depends(db_session)]
 
-FIELD_NAMES = {
-    "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
-    "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "package_size": "Stück pro Packung", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
-    "product_id": "Produkt", "source_id": "Zweites Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
-    "note": "Hinweis", "interval_count": "Abstand", "interval_unit": "Zeitraum", "due_date": "Nächster Termin", "done_on": "Datum", "task_id": "Aufgabe", "completion_id": "Eintrag",
-}
-PROBLEMS = {
-    "missing": "fehlt", "string_too_short": "braucht mindestens {min_length} Zeichen", "string_too_long": "darf höchstens {max_length} Zeichen haben", "too_long": "darf höchstens {max_length} Zeichen haben",
-    "greater_than_equal": "muss mindestens {ge} sein", "less_than_equal": "darf höchstens {le} sein", "value_error": "{error}",
-}
-@app.exception_handler(RequestValidationError)
-async def invalid_input(_: Request, error: RequestValidationError):
-    """Answer with one readable text like all other errors, instead of FastAPI's English list."""
-    def field(loc: tuple) -> str: name = next(part for part in reversed(loc) if isinstance(part, str)); return FIELD_NAMES.get(name, name)  # Numbers are positions in a list.
-    texts = [f"{field(e['loc'])} {PROBLEMS.get(e['type'], 'ist ungültig').format(**e.get('ctx', {}))}" for e in error.errors() if e["type"] != "json_invalid"]
-    return JSONResponse({"detail": ", ".join(texts) or "Die Anfrage ist nicht lesbar"}, 422)
-@app.exception_handler(DataError)
-async def unstorable_input(_: Request, error: DataError):
-    """The database refuses a value that passed the checks below, for example a far too large number in the address."""
-    logging.getLogger("uvicorn.error").warning("Eingabe abgelehnt: %s", type(error.orig).__name__)
-    return JSONResponse({"detail": "Die Eingabe enthält ein Zeichen oder eine Zahl, die sich nicht speichern lässt"}, 422)
+class AnswerLanguage:
+    """Notes the language of each request for the texts below and names it in the answer. The web interface has all languages in it."""
+    def __init__(self, app): self.app = app
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http": return await self.app(scope, receive, send)
+        language = best_language(",".join(value.decode("latin-1") for name, value in scope["headers"] if name == b"accept-language"))
+        scope.setdefault("state", {})["language"] = language
+        async def named(message):
+            if message["type"] == "http.response.start" and not scope["path"].startswith("/ui"): message["headers"] = [*message.get("headers", []), (b"content-language", language.encode()), (b"vary", b"Accept-Language")]
+            await send(message)
+        await self.app(scope, receive, named)
+app.add_middleware(AnswerLanguage)
 
+class Refused(HTTPException):
+    """Used for all errors below. `code` is stable and meant for clients, its text is under "errors" in app/languages."""
+    def __init__(self, status_code: int, code: str, headers: dict[str, str] | None = None, **values):
+        super().__init__(status_code, code, headers); self.code, self.values = code, values
+# What the framework refuses by itself. The app recognizes an older server by the text "Not Found", so it stays the same in every language.
+FRAMEWORK_CODES = {400: "unreadable_request", 401: "not_logged_in", 404: "unknown_address", 405: "method_not_allowed"}
+@app.exception_handler(FrameworkError)
+async def refused(request: Request, error: FrameworkError):
+    """Answer with the code and its text in the language of the request."""
+    language = request.state.language
+    if isinstance(error, Refused): return JSONResponse({"detail": translated(language, f"errors.{error.code}", **error.values), "code": error.code}, error.status_code, error.headers)
+    code = FRAMEWORK_CODES.get(error.status_code, f"http_{error.status_code}")
+    # Apps before 0.6.0 name no language. They get the same English text as ever.
+    known = code in LANGUAGES[language]["errors"] and "accept-language" in request.headers
+    return JSONResponse({"detail": translated(language, f"errors.{code}") if known else error.detail, "code": code}, error.status_code, error.headers)
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request: Request, error: RequestValidationError):
+    """Answer with one readable text like all other errors, instead of FastAPI's English list."""
+    language = request.state.language; fields, problems = LANGUAGES[language]["fields"], LANGUAGES[language]["problems"]
+    def field(e: dict) -> str: name = next(part for part in reversed(e["loc"]) if isinstance(part, str)); return fields.get(name, name)  # Numbers are positions in a list.
+    def problem(e: dict) -> str: name = str(e["ctx"]["error"]) if e["type"] == "value_error" else e["type"]; return translated(language, f"problems.{name if name in problems else 'invalid'}", **{**e.get("ctx", {}), "field": field(e)})
+    texts = [problem(e) for e in error.errors() if e["type"] != "json_invalid"]
+    if not texts: return JSONResponse({"detail": translated(language, "errors.unreadable_request"), "code": "unreadable_request"}, 422)
+    return JSONResponse({"detail": ", ".join(texts), "code": "invalid_input"}, 422)
+@app.exception_handler(DataError)
+async def unstorable_input(request: Request, error: DataError):
+    """The database refuses a value that passed the checks below, for example a far too large number in the address."""
+    logging.getLogger("uvicorn.error").warning(log_text("input_refused", error=type(error.orig).__name__))
+    return JSONResponse({"detail": translated(request.state.language, "errors.unstorable_input"), "code": "unstorable_input"}, 422)
+
+# In these checks, a ValueError contains the name of its text under "problems" in app/languages.
 def storable(text: str) -> str:
     """PostgreSQL stores neither the character NUL nor one half of a pair of characters, which JSON can contain."""
     try: text.encode()
     except UnicodeEncodeError: text = "\0"
-    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")
+    if "\0" in text: raise ValueError("invalid_character")
     return text
 Text = Annotated[str, AfterValidator(storable)]
 def addressable(barcode: str) -> str:
     """Further barcodes are changed, removed and scanned as part of an address. There, a slash separates, and "." and ".." get lost."""
-    if not barcode.isprintable(): raise ValueError("enthält ein ungültiges Zeichen")
-    if "/" in barcode: raise ValueError("darf keinen Schrägstrich enthalten")
-    if barcode in (".", ".."): raise ValueError("ist ungültig")
+    if not barcode.isprintable(): raise ValueError("invalid_character")
+    if "/" in barcode: raise ValueError("contains_slash")
+    if barcode in (".", ".."): raise ValueError("invalid")
     return barcode
 def not_reserved(operation_id: UUID) -> UUID:
     """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
-    if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
+    if operation_id.version == 5: raise ValueError("reserved_uuid")
     return operation_id
 OperationId = Annotated[UUID, AfterValidator(not_reserved)]
 
@@ -179,7 +207,7 @@ class CorrectIn(BaseModel):
     @field_validator("packages")
     @classmethod
     def each_package_once(cls, packages: list[PackageIn] | None) -> list[PackageIn] | None:
-        if packages and len({i.inventory_id for i in packages}) < len(packages): raise ValueError("enthält eine Packung doppelt")
+        if packages and len({i.inventory_id for i in packages}) < len(packages): raise ValueError("package_twice")
         return packages
 class ShoppingUpdate(BaseModel): status: ShoppingStatus
 class BookingOut(BaseModel):
@@ -232,7 +260,9 @@ class DoneOut(BaseModel):
 class CompletionOut(BaseModel):
     id: int; done_on: date; username: str; recorded_at: datetime; undone: bool
     can_undo: bool = Field(description="Whether the current user can undo this entry: only the latest one, and only the own one unless administrator")
-class Problem(BaseModel): detail: str = Field(description="German text that can be shown to the user")
+class Problem(BaseModel):
+    detail: str = Field(description="Text that can be shown to the user, in the language of the answer")
+    code: str = Field(description="Stable name of the error. `docs/05-api.md` lists all of them")
 
 def problems(texts: dict[int, str]) -> dict:
     """Describe the errors of an endpoint for the API documentation. See openapi() for 401, 403 and 422."""
@@ -311,7 +341,7 @@ def login_attempt(who: tuple[str, str]):
     same name and address are checked one after the other: so only wrong passwords count, and sending
     many at once does not help either.
     """
-    def refuse(seconds: int): raise HTTPException(429, f"Zu viele Anmeldeversuche. Bitte in {seconds} Sekunden noch einmal versuchen.", headers={"Retry-After": str(seconds)})
+    def refuse(seconds: int): raise Refused(429, "too_many_attempts", headers={"Retry-After": str(seconds)}, count=seconds)
     with _logins:
         if not _logins.wait_for(lambda: who not in _checking, LOCK_SECONDS): refuse(LOCK_SECONDS)
         now = monotonic()
@@ -333,24 +363,24 @@ def current_user(token: Annotated[str, Depends(oauth2_scheme)], db: DB) -> User:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
         user_id = int(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
-        raise HTTPException(401, "Ungültiges oder abgelaufenes Token", headers={"WWW-Authenticate": "Bearer"})
+        raise Refused(401, "token_invalid", headers={"WWW-Authenticate": "Bearer"})
     user = db.get(User, user_id)
-    if not user or not user.active: raise HTTPException(401, "Benutzer ist nicht aktiv")
-    if not token_matches(user, payload.get("pwd")): raise HTTPException(401, "Das Passwort wurde geändert, bitte neu anmelden", headers={"WWW-Authenticate": "Bearer"})
+    if not user or not user.active: raise Refused(401, "user_inactive")
+    if not token_matches(user, payload.get("pwd")): raise Refused(401, "password_changed", headers={"WWW-Authenticate": "Bearer"})
     return user
 CurrentUser = Annotated[User, Depends(current_user)]
 def admin(user: CurrentUser) -> User:
-    if user.role != UserRole.ADMIN: raise HTTPException(403, "Administratorrechte erforderlich")
+    if user.role != UserRole.ADMIN: raise Refused(403, "admin_required")
     return user
 Admin = Annotated[User, Depends(admin)]
 
 def ensure_product(db: Session, product_id: int) -> Product:
     product = db.get(Product, product_id)
-    if not product: raise HTTPException(404, "Produkt nicht gefunden")
+    if not product: raise Refused(404, "product_not_found")
     return product
-LOCKABLE = {Product: ("Produkt nicht gefunden", "Das Produkt"), MaintenanceTask: ("Aufgabe nicht gefunden", "Die Aufgabe")}
+LOCKABLE = {Product: ("product_not_found", "product_busy"), MaintenanceTask: ("task_not_found", "task_busy")}
 @contextmanager
-def waiting(db: Session, what: str):
+def waiting(db: Session, busy: str):
     """Surrounds changes that need a lock, and gives up if it takes too long to get it.
 
     Locks end with the block, also after an error or without a change: the session is closed much
@@ -361,7 +391,7 @@ def waiting(db: Session, what: str):
         yield
     except OperationalError as error:
         if getattr(error.orig, "sqlstate", None) != "55P03": raise  # lock_not_available
-        raise HTTPException(503, f"{what} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.")
+        raise Refused(503, busy)
     finally: db.rollback()  # Nothing is left to undo after a commit.
 @contextmanager
 def locked(db: Session, row_id: int, kind: type[Base] = Product):
@@ -373,7 +403,7 @@ def locked(db: Session, row_id: int, kind: type[Base] = Product):
     """
     with waiting(db, LOCKABLE[kind][1]):
         row = db.get(kind, row_id, with_for_update=True, populate_existing=True)
-        if not row: raise HTTPException(404, LOCKABLE[kind][0])
+        if not row: raise Refused(404, LOCKABLE[kind][0])
         yield row
 def lock_barcodes(db: Session):
     """Call this before checking and assigning a barcode. Others who want to do the same wait until this transaction ends.
@@ -388,12 +418,12 @@ def find_barcode(db: Session, barcode: str) -> tuple[Product, ProductBarcode | N
     row = db.execute(select(Product, ProductBarcode).join(ProductBarcode).where(ProductBarcode.barcode == barcode)).first()
     return (row[0], row[1]) if row else None
 @contextmanager
-def unique(db: Session, message: str):
+def unique(db: Session, code: str):
     """Two requests at once can both pass the check before. Then the unique index stops the second one here."""
     try: yield
-    except IntegrityError: db.rollback(); raise HTTPException(409, message)
+    except IntegrityError: db.rollback(); raise Refused(409, code)
 def ensure_location(db: Session, location_id: int | None):
-    if location_id is not None and not db.get(StorageLocation, location_id): raise HTTPException(422, "Den gewählten Lagerort gibt es nicht")
+    if location_id is not None and not db.get(StorageLocation, location_id): raise Refused(422, "unknown_location")
 def all_amounts(db: Session, product_ids: list[int]) -> dict[int, tuple[int, int]]:
     """Return the quantity in packages and the missing quantity of each product."""
     rows = db.execute(select(Inventory.product_id, Inventory.status, func.sum(Inventory.quantity)).where(Inventory.product_id.in_(product_ids)).group_by(Inventory.product_id, Inventory.status))
@@ -434,11 +464,11 @@ def repair_shopping_list(db: Session):
     for product_id in db.scalars(select(Product.id)).all():
         try: update_shopping(db, db.get(Product, product_id), None); db.commit()
         except Exception as error:
-            db.rollback(); logging.warning("Einkaufsliste: Produkt %s nicht berichtigt (%s)", product_id, type(error).__name__)
+            db.rollback(); logging.warning(log_text("shopping_not_repaired", product=product_id, error=type(error).__name__))
 def repair_barcodes(db: Session):
     """Until 1.0.6, nobody knew about further barcodes. After a downgrade, one of them can have become the main one of a product: this later choice counts."""
     removed = db.execute(delete(ProductBarcode).where(ProductBarcode.barcode.in_(select(Product.barcode).where(Product.barcode.is_not(None))))).rowcount; db.commit()
-    if removed: logging.warning("Barcodes: %s weitere entfernt, die inzwischen Hauptbarcode eines Produkts sind", removed)
+    if removed: logging.warning(log_text("barcodes_removed", count=removed))
 def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
 def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int, operation_id: UUID | None, reason: str | None, inventory_id: int | None = None):
@@ -466,32 +496,24 @@ def book(db: Session, product_id: int, user: User, operation_id: UUID | None, bo
         return {"status": "already_applied", "stock": stock(db, moved)}
 def expiration_level(expiration: date) -> str:
     days = (expiration - date.today()).days
-    if days < 0: return "Abgelaufen"
-    if days <= 3: return "Dringend"
-    if days <= 7: return "Bald"
-    return "Demnächst"
-def ai_prompt(db: Session) -> str:
+    if days < 0: return "expired"
+    if days <= 3: return "urgent"
+    if days <= 7: return "soon"
+    return "later"
+def ai_prompt(db: Session, language: str) -> str:
     rows = db.execute(select(Inventory, Product.name, Product.unit).join(Product).where(Inventory.status == InventoryStatus.ACTIVE).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Product.name)).all()
     expiring, remaining = [], []
     for entry, name, unit in rows:
-        text = f"- {name}, {entry.quantity} {unit}"
-        if entry.expiration_date:
-            text += f", MHD {entry.expiration_date.strftime('%d.%m.%Y')} ({expiration_level(entry.expiration_date)})"
-            if entry.expiration_date <= date.today() + timedelta(days=14): expiring.append(text)
-            else: remaining.append(text)
-        else: remaining.append(text)
-    return "\n".join([
-        "Erstelle 3 Rezeptvorschläge aus meinem Lebensmittelvorrat.", "", "Priorität: Verwende zuerst Lebensmittel, die bald ablaufen.",
-        "", "Bald ablaufend:", *(expiring or ["- Keine Lebensmittel mit MHD innerhalb der nächsten 14 Tage."]),
-        "", "Weitere vorhandene Lebensmittel:", *(remaining or ["- Keine weiteren aktiven Lebensmittel erfasst."]),
-        "", "Bitte:", "- bevorzuge Lebensmittel mit kurzem MHD", "- verwende möglichst viele vorhandene Lebensmittel",
-        "- vermeide unnötige Einkäufe", "- nenne fehlende Zutaten separat", "- gib Mengen und Zubereitung an", "- berücksichtige die MHD-Reihenfolge",
-    ])
+        line = f"item_{expiration_level(entry.expiration_date)}" if entry.expiration_date else "item"
+        line = translated(language, f"prompt.{line}", name=name, amount=Amount(entry.quantity, unit), date=entry.expiration_date)
+        if entry.expiration_date and entry.expiration_date <= date.today() + timedelta(days=14): expiring.append(line)
+        else: remaining.append(line)
+    return translated(language, "prompt.text", expiring="\n".join(expiring) or translated(language, "prompt.no_expiring"), remaining="\n".join(remaining) or translated(language, "prompt.no_remaining"))
 
 @app.on_event("startup")
 def startup():
     if len(JWT_SECRET) < 32 or JWT_SECRET == DEFAULT_JWT_SECRET:
-        raise RuntimeError("JWT_SECRET muss ein eigener geheimer Wert mit mindestens 32 Zeichen sein.")
+        raise RuntimeError(log_text("jwt_secret_unusable"))
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
     wait_until_ready()
     create_tables(); add_new_columns()
@@ -500,12 +522,12 @@ def startup():
     with SessionLocal() as db:
         has_users = db.scalar(select(User.id).limit(1)) is not None
         if not has_users and (not username or len(password or "") < 12):
-            raise RuntimeError("Für den ersten Start sind initial_admin_username und ein mindestens 12-stelliges initial_admin_password erforderlich.")
+            raise RuntimeError(log_text("first_start_needs_admin"))
         if username and password:
             user = find_user(db, username)
             if not user: db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN))
             elif reset:
-                if len(password) < 12: raise RuntimeError("Das Passwort des Administrators in der Konfiguration braucht mindestens 12 Zeichen.")
+                if len(password) < 12: raise RuntimeError(log_text("admin_password_too_short"))
                 if not verify_password(password, user.password_hash): user.password_hash = hash_password(password)  # Only then, it ends all sessions.
                 user.role, user.active = UserRole.ADMIN, True
             db.commit()
@@ -522,7 +544,7 @@ def health():
     try:
         with engine.connect() as con: con.exec_driver_sql("SELECT 1")
         return {"status": "healthy", "database": "connected"}
-    except Exception: raise HTTPException(503, "Datenbank nicht erreichbar")
+    except Exception: raise Refused(503, "database_unreachable")
 @app.get("/database-configured", tags=["system"])
 def database_configured():
     """Compatibility endpoint for the initial add-on installation check.
@@ -539,8 +561,9 @@ def dashboard(_: CurrentUser, db: DB):
     shopping_count = int(db.scalar(select(func.count()).select_from(ShoppingListItem).where(ShoppingListItem.status.in_((ShoppingStatus.NEEDED, ShoppingStatus.ON_LIST)))) or 0)
     return {"inventory_units": active_count, "expiring": {"expired": sum(i.expiration_date < date.today() for i in expiring_rows), "urgent": sum(date.today() <= i.expiration_date <= date.today() + timedelta(days=3) for i in expiring_rows), "soon": sum(date.today() + timedelta(days=4) <= i.expiration_date <= date.today() + timedelta(days=7) for i in expiring_rows), "upcoming": sum(date.today() + timedelta(days=8) <= i.expiration_date <= date.today() + timedelta(days=14) for i in expiring_rows)}, "shopping_items": shopping_count, "maintenance": {"due": due, "soon": tasks_until(7) - due}}
 @app.get("/ai/prompt", response_model=PromptOut, tags=["recipes"])
-def recipe_prompt(_: CurrentUser, db: DB):
-    return {"prompt": ai_prompt(db)}
+def recipe_prompt(request: Request, _: CurrentUser, db: DB):
+    """A text in the language of the answer. Product names stay as they were entered."""
+    return {"prompt": ai_prompt(db, request.state.language)}
 
 @app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
@@ -550,7 +573,7 @@ def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Reques
     with login_attempt(who):
         user = find_user(db, form.username)
         correct = verify_password(form.password, user.password_hash if user else NOBODY)
-        if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
+        if not user or not user.active or not correct: raise Refused(401, "login_failed", headers={"WWW-Authenticate": "Bearer"})
     expires = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRES_HOURS)
     token = jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256")
     db.rollback()  # As above, sending the answer may have to wait too.
@@ -561,17 +584,17 @@ def me(user: CurrentUser): return user
 def users(_: Admin, db: DB): return list(db.scalars(select(User).order_by(User.username)))
 @app.post("/users", response_model=UserOut, status_code=201, tags=["users"], responses=problems({409: "User name already exists"}))
 def create_user(data: UserCreate, _: Admin, db: DB):
-    if same_name(db, data.username): raise HTTPException(409, "Benutzername existiert bereits")
+    if same_name(db, data.username): raise Refused(409, "username_taken")
     user = User(username=data.username, password_hash=hash_password(data.password), role=data.role); db.add(user)
-    with unique(db, "Benutzername existiert bereits"): db.commit()
+    with unique(db, "username_taken"): db.commit()
     db.refresh(user); return user
 @app.patch("/users/{user_id}", response_model=UserOut, tags=["users"], responses=problems({404: "Unknown user"}))
 def update_user(user_id: int, data: UserUpdate, actor: Admin, db: DB):
     """A new password ends all sessions of the user. Administrators cannot deactivate or demote themselves."""
     user = db.get(User, user_id)
-    if not user: raise HTTPException(404, "Benutzer nicht gefunden")
-    if user.id == actor.id and data.active is False: raise HTTPException(422, "Der eigene Benutzer kann nicht deaktiviert werden")
-    if user.id == actor.id and data.role == UserRole.USER: raise HTTPException(422, "Die eigenen Administratorrechte können nicht entfernt werden")
+    if not user: raise Refused(404, "user_not_found")
+    if user.id == actor.id and data.active is False: raise Refused(422, "cannot_deactivate_self")
+    if user.id == actor.id and data.role == UserRole.USER: raise Refused(422, "cannot_demote_self")
     if data.password: user.password_hash = hash_password(data.password)
     if data.role is not None: user.role = data.role
     if data.active is not None: user.active = data.active
@@ -584,21 +607,21 @@ def create_location(data: LocationIn, _: Admin, db: DB):
     """A removed location with the same name is restored."""
     ensure_location(db, data.parent_id)
     location = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name))
-    if location and location.active: raise HTTPException(409, "Lagerort existiert bereits")
+    if location and location.active: raise Refused(409, "location_taken")
     if location: location.active, location.parent_id = True, data.parent_id  # Removed earlier, names are unique.
     else: location = StorageLocation(**data.model_dump()); db.add(location)
-    with unique(db, "Lagerort existiert bereits"): db.commit()
+    with unique(db, "location_taken"): db.commit()
     db.refresh(location); return location
 @app.patch("/storage-locations/{location_id}", response_model=LocationOut, tags=["locations"], responses=problems({404: "Unknown location", 409: "Name already exists"}))
 def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
     """Only the values sent are changed. `active: false` removes the location."""
     location = db.get(StorageLocation, location_id)
-    if not location: raise HTTPException(404, "Lagerort nicht gefunden")
+    if not location: raise Refused(404, "location_not_found")
     ensure_location(db, data.parent_id)
     other = db.scalar(select(StorageLocation).where(StorageLocation.name == data.name, StorageLocation.id != location_id)) if data.name else None
-    if other: raise HTTPException(409, "Lagerort existiert bereits" if other.active else "Ein entfernter Lagerort heißt schon so. Lege ihn neu an, dann ist er wieder da.")
+    if other: raise Refused(409, "location_taken" if other.active else "removed_location_taken")
     for key, value in data.model_dump(exclude_unset=True).items(): setattr(location, key, value)
-    with unique(db, "Lagerort existiert bereits"): db.commit()
+    with unique(db, "location_taken"): db.commit()
     db.refresh(location); return location
 
 @app.get("/products", response_model=list[ProductOut], tags=["products"])
@@ -611,13 +634,13 @@ def product(product_id: int, _: CurrentUser, db: DB):
     p = ensure_product(db, product_id); return product_out(db, p)
 @app.post("/products", response_model=ProductOut, status_code=201, tags=["products"], responses=problems({409: "Barcode already exists, also as a further barcode", 503: "Another change of barcodes takes too long, the request can be repeated"}))
 def create_product(data: ProductIn, user: CurrentUser, db: DB):
-    with waiting(db, "Ein anderes Produkt"):
+    with waiting(db, "other_product_busy"):
         if data.barcode:
             lock_barcodes(db)
-            if find_barcode(db, data.barcode): raise HTTPException(409, "Barcode existiert bereits")
+            if find_barcode(db, data.barcode): raise Refused(409, "barcode_taken")
         ensure_location(db, data.default_storage_location_id)
         p = Product(**data.model_dump()); db.add(p)
-        with unique(db, "Barcode existiert bereits"): db.flush()
+        with unique(db, "barcode_taken"): db.flush()
         update_shopping(db, p, user.id); return saved(db, p)
 @app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 409: "Barcode already exists, also as a further barcode", **BUSY}))
 def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
@@ -625,10 +648,10 @@ def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     with locked(db, product_id) as p:
         if data.barcode and data.barcode != p.barcode:
             lock_barcodes(db); known = find_barcode(db, data.barcode)
-            if known: raise HTTPException(409, "Barcode existiert bereits" if known[0].id != p.id else "Der Barcode ist schon ein weiterer Barcode dieses Produkts")
+            if known: raise Refused(409, "barcode_taken" if known[0].id != p.id else "barcode_already_further")
         ensure_location(db, data.default_storage_location_id)
         for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
-        with unique(db, "Barcode existiert bereits"): db.flush()
+        with unique(db, "barcode_taken"): db.flush()
         # Changed target quantities must reach the shopping list without waiting for the next booking.
         update_shopping(db, p, user.id); return saved(db, p)
 @app.delete("/products/{product_id}", response_model=DeactivatedOut, tags=["products"], responses=problems({**NO_PRODUCT, **BUSY}))
@@ -667,7 +690,7 @@ def store_image(db: Session, product_id: int, suffix: str, content: bytes) -> Pr
     try:
         with locked(db, product_id) as p: remove_image_files(p.id, keep=DATA_DIR / p.image_path if p.image_path else None)
     except Exception as error:  # The new image is stored already, that is what counts for the answer.
-        logging.getLogger("uvicorn.error").warning("Produkt %s: altes Bild nicht gelöscht (%s), das geschieht beim nächsten Bildwechsel", product_id, type(error).__name__)
+        logging.getLogger("uvicorn.error").warning(log_text("old_image_kept", product=product_id, error=type(error).__name__))
     return stored
 async def uploaded_image(request: Request) -> tuple[str | None, bytes]:
     """Read the form field "file" and stop as soon as the request exceeds the limit.
@@ -679,13 +702,13 @@ async def uploaded_image(request: Request) -> tuple[str | None, bytes]:
     async def receive():
         nonlocal received
         message = await request.receive(); received += len(message.get("body", b""))
-        if received > MAX_IMAGE_BYTES + 64 * 1024: raise HTTPException(413, "Bild ist größer als 10 MB")
+        if received > MAX_IMAGE_BYTES + 64 * 1024: raise Refused(413, "image_too_large")
         return message
     async with Request(request.scope, receive).form(max_files=1) as form:
         file = form.get("file")
-        if file is None or isinstance(file, str): raise HTTPException(422, "Es wurde keine Bilddatei gesendet")
+        if file is None or isinstance(file, str): raise Refused(422, "image_missing")
         content = await file.read(MAX_IMAGE_BYTES + 1)
-        if len(content) > MAX_IMAGE_BYTES: raise HTTPException(413, "Bild ist größer als 10 MB")
+        if len(content) > MAX_IMAGE_BYTES: raise Refused(413, "image_too_large")
         return file.content_type, content
 
 @app.get("/products/{product_id}/image", response_class=Response, tags=["products"], responses={
@@ -697,7 +720,7 @@ def product_image(product_id: int, _: CurrentUser, db: DB, if_none_match: Annota
     # Read at once instead of streamed: the file can be replaced or deleted at any moment.
     try: content = file.read_bytes() if file else None
     except FileNotFoundError: content = None
-    if content is None: raise HTTPException(404, "Das Produkt hat kein Bild")
+    if content is None: raise Refused(404, "image_not_found")
     # "no-cache" allows storing the image, but it is revalidated and a replaced one shows up at once.
     headers = {"ETag": f'"{sha256(content).hexdigest()}"', "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"}
     known = [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
@@ -709,7 +732,7 @@ async def upload_product_image(product_id: int, request: Request, _: Admin, db: 
     await run_in_threadpool(barcode_of, db, product_id)  # Refuses an unknown product before the upload.
     content_type, content = await uploaded_image(request)
     suffix = image_suffix(content_type, content)
-    if not suffix: raise HTTPException(415, "Nur JPEG, PNG und WebP sind erlaubt")
+    if not suffix: raise Refused(415, "image_type_not_allowed")
     return await run_in_threadpool(store_image, db, product_id, suffix, content)
 @app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, **BUSY}))
 def delete_product_image(product_id: int, _: Admin, db: DB):
@@ -756,9 +779,9 @@ async def scan(barcode: Text, _: CurrentUser, db: DB):
 async def external_product_data(product_id: int, _: CurrentUser, db: DB):
     """Look up public data for a known product by its main barcode, or else by its first further one. Never changes the local product."""
     barcode = await run_in_threadpool(barcode_of, db, product_id)
-    if not barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
+    if not barcode: raise Refused(422, "product_without_barcode")
     try: suggestion = await open_food_facts(barcode)
-    except (httpx.HTTPError, ValueError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
+    except (httpx.HTTPError, ValueError): raise Refused(502, "open_food_facts_unreachable")
     return {"found": suggestion is not None, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
 
 async def download_image(url: str) -> tuple[str, bytes] | None:
@@ -766,7 +789,7 @@ async def download_image(url: str) -> tuple[str, bytes] | None:
 
     The address comes from outside, so every request may only go to openfoodfacts.org via https.
     """
-    unusable = HTTPException(502, "Open Food Facts hat kein brauchbares Bild geliefert")
+    unusable = Refused(502, "external_image_unusable")
     try: address = httpx.URL(str(url))
     except httpx.InvalidURL: raise unusable
     # Redirects are followed by hand: each target is checked, and httpx would load their body without a limit.
@@ -793,15 +816,15 @@ async def download_image(url: str) -> tuple[str, bytes] | None:
 async def external_product_image(product_id: int, _: Admin, db: DB):
     """Replace the product image by the one Open Food Facts has for the barcode."""
     barcode = await run_in_threadpool(barcode_of, db, product_id)
-    if not barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
+    if not barcode: raise Refused(422, "product_without_barcode")
     try:
         # The httpx timeout only covers single steps, a slow server could stretch them endlessly.
         async with asyncio.timeout(EXTERNAL_IMAGE_SECONDS):
             suggestion = await open_food_facts(barcode)
             url = suggestion and suggestion["remote_image_url"]
             image = await download_image(url) if url else None
-    except (httpx.HTTPError, ValueError, TimeoutError): raise HTTPException(502, "Open Food Facts ist gerade nicht erreichbar")
-    if not image: raise HTTPException(404, "Open Food Facts hat kein Bild zu diesem Produkt")
+    except (httpx.HTTPError, ValueError, TimeoutError): raise Refused(502, "open_food_facts_unreachable")
+    if not image: raise Refused(404, "external_image_not_found")
     return await run_in_threadpool(store_image, db, product_id, *image)
 
 def active_entries(db: Session, p: Product) -> list[Inventory]:
@@ -834,9 +857,9 @@ def settle_missing(db: Session, p: Product, quantity: int) -> list[tuple[int, in
 def chosen_entry(db: Session, p: Product, active: list[Inventory], inventory_id: int, quantity: int) -> Inventory:
     """Return exactly the requested inventory entry if it can supply the whole quantity."""
     entry = db.get(Inventory, inventory_id)
-    if not entry or entry.product_id != p.id: raise HTTPException(404, "Diese Packung gehört nicht zu diesem Produkt")
-    if entry not in active: raise HTTPException(409, "Diese Packung ist nicht mehr im Bestand")
-    if entry.quantity < quantity: raise HTTPException(409, f"In dieser Packung ist nicht genug: {entry.quantity} {p.unit} vorhanden, {quantity} angefordert")
+    if not entry or entry.product_id != p.id: raise Refused(404, "package_of_other_product")
+    if entry not in active: raise Refused(409, "package_gone")
+    if entry.quantity < quantity: raise Refused(409, "package_too_small", available=Amount(entry.quantity, p.unit), requested=quantity)
     return entry
 def record(db: Session, p: Product, user: User, event: str, changes: list[tuple[int, int]], reason: str | None, operation_id: UUID | None):
     """Write one line of history for each entry. The operation number is unique, so only the first one gets it."""
@@ -896,11 +919,11 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
     def change(p: Product) -> dict:
         entries = active_entries(db, p); listed, missing = amounts(db, p.id)
         gone = max(0, listed - max(0, listed - missing + data.quantity_delta))
-        if not gone and not data.quantity_delta: raise HTTPException(422, "Korrektur darf nicht 0 sein")
+        if not gone and not data.quantity_delta: raise Refused(422, "correction_is_zero")
         if data.packages:
             parts = [(chosen_entry(db, p, entries, i.inventory_id, i.quantity), i.quantity) for i in data.packages]; chosen = sum(i.quantity for i in data.packages)
-            if chosen != gone: raise HTTPException(422, f"Die gewählten Packungen ergeben zusammen {chosen} {p.unit}, es müssen {gone} {p.unit} sein")
-        elif len(entries) > 1 and 0 < gone < listed: raise HTTPException(422, f"Bitte auswählen, welche Packungen es nicht mehr gibt: zusammen {gone} {p.unit}")
+            if chosen != gone: raise Refused(422, "packages_do_not_add_up", chosen=Amount(chosen, p.unit), needed=Amount(gone, p.unit))
+        elif len(entries) > 1 and 0 < gone < listed: raise Refused(422, "packages_required", needed=Amount(gone, p.unit))
         else: parts = earliest(entries, gone)
         rest = data.quantity_delta + gone  # Below 0: more is gone than was on the list. Above 0: more is there than was known.
         changes = take(db, p, user, parts, max(0, -rest))
@@ -915,7 +938,7 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
 def locked_barcode(db: Session, product_id: int, barcode: str):
     with locked(db, product_id) as p:
         entry = db.scalar(select(ProductBarcode).where(ProductBarcode.product_id == p.id, ProductBarcode.barcode == barcode))
-        if not entry: raise HTTPException(404, "Diesen weiteren Barcode hat das Produkt nicht")
+        if not entry: raise Refused(404, "further_barcode_not_found")
         yield p, entry
 @app.post("/products/{product_id}/barcodes", response_model=ProductOut, status_code=201, tags=["products"], responses={200: {"model": ProductOut, "description": "The barcode belonged to this product before, nothing has changed"}, **problems({**NO_PRODUCT, 409: "Barcode belongs to another product, which can be a removed one", **BUSY})})
 def add_barcode(product_id: int, data: BarcodeIn, response: Response, _: CurrentUser, db: DB):
@@ -923,10 +946,10 @@ def add_barcode(product_id: int, data: BarcodeIn, response: Response, _: Current
     with locked(db, product_id) as p:
         lock_barcodes(db)
         if known := find_barcode(db, data.barcode):
-            if known[0].id != p.id: raise HTTPException(409, f"Der Barcode gehört schon zu „{known[0].name}“")
+            if known[0].id != p.id: raise Refused(409, "barcode_of_other_product", product=known[0].name)
             response.status_code = 200; return product_out(db, p)
         db.add(ProductBarcode(product_id=p.id, **data.model_dump()))
-        with unique(db, "Barcode existiert bereits"): return saved(db, p)
+        with unique(db, "barcode_taken"): return saved(db, p)
 # ":path" also accepts a slash, which the main barcode of a merged product may contain.
 @app.patch("/products/{product_id}/barcodes/{barcode:path}", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or it does not have this further barcode", **BUSY}))
 def update_barcode(product_id: int, barcode: Text, data: BarcodeUpdate, _: Admin, db: DB):
@@ -943,11 +966,11 @@ def merge_products(product_id: int, data: MergeIn, user: Admin, db: DB):
     product has missing stock and the other one has packages, the missing pieces were taken from these:
     they are subtracted from the packages that expire first, and the history gets lines `corrected` for it.
     """
-    if data.source_id == product_id: raise HTTPException(422, "Ein Produkt lässt sich nicht mit sich selbst zusammenführen")
+    if data.source_id == product_id: raise Refused(422, "merge_with_itself")
     # Always in this order, otherwise two requests could wait for each other.
     with locked(db, min(product_id, data.source_id)) as first, locked(db, max(product_id, data.source_id)) as second:
         p, source = (first, second) if first.id == product_id else (second, first)
-        if not p.active: raise HTTPException(409, f"„{p.name}“ wurde entfernt. Bitte ein anderes Produkt behalten")
+        if not p.active: raise Refused(409, "product_removed", product=p.name)
         lock_barcodes(db)
         # Both at once in the same product comes from before 1.0.4. Only a correction can tell what is really there.
         unclear = any(listed and missing for listed, missing in all_amounts(db, [p.id, source.id]).values())
@@ -966,7 +989,7 @@ def merge_products(product_id: int, data: MergeIn, user: Admin, db: DB):
         db.execute(delete(ShoppingListItem).where(ShoppingListItem.product_id == source.id)); db.execute(delete(Product).where(Product.id == source.id))
         merged = saved(db, p)
     try: remove_image_files(data.source_id)
-    except OSError as error: logging.getLogger("uvicorn.error").warning("Produkt %s: Bild nach dem Zusammenführen nicht gelöscht (%s)", data.source_id, type(error).__name__)
+    except OSError as error: logging.getLogger("uvicorn.error").warning(log_text("merged_image_kept", product=data.source_id, error=type(error).__name__))
     return merged
 
 def inventory_rows(db: Session, *conditions) -> list[dict]:
@@ -989,7 +1012,7 @@ def shopping_list(_: CurrentUser, db: DB):
 def shopping_status(product_id: int, data: ShoppingUpdate, user: CurrentUser, db: DB):
     with locked(db, product_id):
         item = db.get(ShoppingListItem, product_id)
-        if not item: raise HTTPException(404, "Einkaufslisteneintrag nicht gefunden")
+        if not item: raise Refused(404, "shopping_item_not_found")
         item.status, item.updated_by = data.status, user.id; db.commit(); return {"status": data.status}
 @app.get("/transactions", response_model=list[TransactionRow], tags=["audit"])
 def transactions(_: Admin, db: DB, limit: int = Query(default=100, ge=1, le=500)):
@@ -1005,8 +1028,8 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
     whichever of them is given. The history keeps them and gets a line `corrected` for each.
     """
     chosen = db.get(Transaction, transaction_id)
-    if not chosen: raise HTTPException(404, "Diese Buchung gibt es nicht")
-    if chosen.event != "consumed": raise HTTPException(409, "Nur Auslagerungen lassen sich rückgängig machen")
+    if not chosen: raise Refused(404, "transaction_not_found")
+    if chosen.event != "consumed": raise Refused(409, "not_a_withdrawal")
     # All lines of a booking are written in one database transaction and have its start as their time.
     # The database compares it with itself, because SQLite stores it in another format than Python sends.
     # The same goes for the product: merging it into another one can change it at any moment.
@@ -1018,7 +1041,7 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
         for line_id, inventory_id, quantity in taken:
             entry = db.get(Inventory, inventory_id, populate_existing=True)
             if entry.status in (InventoryStatus.MISSING, InventoryStatus.DELETED):
-                if entry.quantity < quantity: raise HTTPException(409, "Die Fehlmenge aus dieser Auslagerung ist inzwischen ausgeglichen. Bitte stattdessen den Bestand korrigieren")
+                if entry.quantity < quantity: raise Refused(409, "missing_stock_settled")
                 entry.quantity -= quantity
                 if entry.quantity == 0: entry.status = InventoryStatus.DELETED
             else:
@@ -1040,12 +1063,12 @@ def task_rows(db: Session, *conditions) -> list[dict]:
     return [{**{name: getattr(t, name) for name in ("id", "name", "note", "interval_count", "interval_unit", "due_date", "active")}, "last_done_on": done_on, "last_done_by": username} for t, done_on, username in rows]
 def task_out(db: Session, task_id: int) -> dict: return task_rows(db, MaintenanceTask.id == task_id)[0]
 def check_task(task: MaintenanceTask):
-    if (task.interval_count is None) != (task.interval_unit is None): raise HTTPException(422, "Abstand und Zeitraum gehören zusammen: entweder beide angeben oder keins von beiden")
-    if task.interval_count and not task.due_date: raise HTTPException(422, "Nächster Termin fehlt")
+    if (task.interval_count is None) != (task.interval_unit is None): raise Refused(422, "interval_incomplete")
+    if task.interval_count and not task.due_date: raise Refused(422, "due_date_missing")
 @contextmanager
 def locked_task(db: Session, task_id: int):
     with locked(db, task_id, MaintenanceTask) as task:
-        if not task.active: raise HTTPException(404, "Aufgabe nicht gefunden")
+        if not task.active: raise Refused(404, "task_not_found")
         yield task
 def latest_entry(db: Session, task_id: int) -> MaintenanceEntry | None:
     return db.scalar(select(MaintenanceEntry).where(MaintenanceEntry.task_id == task_id, MaintenanceEntry.undone_at.is_(None)).order_by(MaintenanceEntry.id.desc()).limit(1))
@@ -1074,19 +1097,19 @@ def complete_task(task_id: int, data: DoneIn, user: CurrentUser, db: DB):
         known = data.client_operation_id and db.scalar(select(MaintenanceEntry).where(MaintenanceEntry.task_id == task_id, MaintenanceEntry.client_operation_id == data.client_operation_id))
         if known: return {"status": "already_applied", "completion_id": known.id, "task": task_out(db, task_id)}
         done_on, last = data.done_on or date.today(), latest_entry(db, task_id)
-        if done_on > date.today(): raise HTTPException(422, "Datum darf nicht in der Zukunft liegen")
-        if not task.due_date: raise HTTPException(409, "Diese Aufgabe ist schon erledigt")
-        if last and done_on <= last.done_on: raise HTTPException(409, f"Die Aufgabe ist schon am {last.done_on.strftime('%d.%m.%Y')} als erledigt eingetragen")
+        if done_on > date.today(): raise Refused(422, "date_in_future")
+        if not task.due_date: raise Refused(409, "task_already_done")
+        if last and done_on <= last.done_on: raise Refused(409, "task_done_since", date=last.done_on)
         due = next_due(done_on, task.interval_count, task.interval_unit) if task.interval_count else None
         entry = MaintenanceEntry(task_id=task_id, user_id=user.id, done_on=done_on, due_before=task.due_date, due_after=due, client_operation_id=data.client_operation_id)
         task.due_date = due; db.add(entry)
-        with unique(db, "Diese Vorgangsnummer gehört zu einer anderen Aufgabe"): db.commit()
+        with unique(db, "operation_of_other_task"): db.commit()
         return {"status": "done", "completion_id": entry.id, "task": task_out(db, task_id)}
 @app.get("/maintenance/{task_id}/history", response_model=list[CompletionOut], tags=["maintenance"], responses=problems(NO_TASK))
 def task_history(task_id: int, user: CurrentUser, db: DB, limit: int = Query(default=100, ge=1, le=500)):
     """When a job was done and by whom, latest entry first."""
     task = db.get(MaintenanceTask, task_id)
-    if not task or not task.active: raise HTTPException(404, "Aufgabe nicht gefunden")
+    if not task or not task.active: raise Refused(404, "task_not_found")
     last = latest_entry(db, task_id)
     rows = db.execute(select(MaintenanceEntry, User.username).join(User, MaintenanceEntry.user_id == User.id).where(MaintenanceEntry.task_id == task_id).order_by(MaintenanceEntry.id.desc()).limit(limit)).all()
     return [{"id": e.id, "done_on": e.done_on, "username": username, "recorded_at": e.created_at, "undone": e.undone_at is not None, "can_undo": e is last and (e.user_id == user.id or user.role == UserRole.ADMIN)} for e, username in rows]
@@ -1095,10 +1118,10 @@ def undo_task(task_id: int, completion_id: int, user: CurrentUser, db: DB):
     """Take back an entry made by mistake. The earlier due date returns, unless the date was changed by hand in the meantime. The history keeps the entry."""
     with locked_task(db, task_id) as task:
         entry = db.get(MaintenanceEntry, completion_id)
-        if not entry or entry.task_id != task_id: raise HTTPException(404, "Eintrag nicht gefunden")
-        if entry.user_id != user.id and user.role != UserRole.ADMIN: raise HTTPException(403, "Einträge von anderen kann nur ein Administrator zurücknehmen")
+        if not entry or entry.task_id != task_id: raise Refused(404, "completion_not_found")
+        if entry.user_id != user.id and user.role != UserRole.ADMIN: raise Refused(403, "completion_of_other_user")
         if entry.undone_at: return {"status": "already_applied", "completion_id": entry.id, "task": task_out(db, task_id)}
-        if entry is not latest_entry(db, task_id): raise HTTPException(409, "Nur der letzte Eintrag lässt sich zurücknehmen")
+        if entry is not latest_entry(db, task_id): raise Refused(409, "not_latest_completion")
         if task.due_date == entry.due_after: task.due_date = entry.due_before
         entry.undone_by, entry.undone_at = user.id, datetime.now(timezone.utc); db.commit()
         return {"status": "undone", "completion_id": entry.id, "task": task_out(db, task_id)}
@@ -1109,7 +1132,7 @@ def openapi() -> dict:
     spec = FastAPI.openapi(app)
     def problem(text: str) -> dict: return {"description": text, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
     for route in app.routes:
-        if not isinstance(route, APIRoute): continue
+        if not isinstance(route, APIRoute) or not route.include_in_schema: continue
         for method in route.methods:
             operation = spec["paths"][route.path_format][method.lower()]; responses = operation["responses"]
             if "security" in operation: responses["401"] = problem("Not logged in, or the session has ended")

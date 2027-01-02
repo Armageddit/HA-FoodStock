@@ -2,8 +2,9 @@
 openapi: 3.1.0
 info:
   title: FoodStock API
-  description: Private authenticated FoodStock API
-  version: 1.0.7
+  description: Private authenticated FoodStock API. Texts for the user follow the header `Accept-Language`, without it they
+    are German
+  version: 1.0.8
 servers:
 - url: http://192.168.66.10:8000
   description: FoodStock Home
@@ -80,6 +81,7 @@ paths:
       tags:
       - recipes
       summary: Recipe Prompt
+      description: A text in the language of the answer. Product names stay as they were entered.
       operationId: recipe_prompt_ai_prompt_get
       responses:
         '200':
@@ -2576,10 +2578,15 @@ components:
         detail:
           type: string
           title: Detail
-          description: German text that can be shown to the user
+          description: Text that can be shown to the user, in the language of the answer
+        code:
+          type: string
+          title: Code
+          description: Stable name of the error. `docs/05-api.md` lists all of them
       type: object
       required:
       - detail
+      - code
       title: Problem
     ProductIn:
       properties:

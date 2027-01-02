@@ -222,7 +222,7 @@ class AtTheSameTime(unittest.TestCase):
             for request in (("POST", f"{path}/done", {}), ("POST", f"{path}/history/1/undo", None), ("PATCH", path, {"name": "x"}), ("DELETE", path, None)):
                 with self.subTest(request[:2]):
                     answer = self.workers.submit(self.send, *request).result(timeout=20)
-                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": "Die Aufgabe wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}))
+                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": "Die Aufgabe wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.", "code": "task_busy"}))
         self.assertEqual(self.http.post(f"{path}/done", json={}).status_code, 200); self.http.delete(path)
 
     def test_a_new_table_does_not_wait_without_an_end(self):
@@ -267,7 +267,7 @@ class AtTheSameTime(unittest.TestCase):
                     with self.other_connection() as db: db.execute(text(f"select 1 from products where id = {p} for update nowait"))
 
     def test_nothing_waits_for_a_product_without_an_end(self):
-        p = self.product(minimum_stock=1); busy = {"detail": "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}
+        p = self.product(minimum_stock=1); busy = {"detail": "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.", "code": "product_busy"}
         with patch("app.main.LOCK_SECONDS", 1), self.other_connection() as db:
             db.execute(text(f"select 1 from products where id = {p} for update"))
             for request in (
@@ -369,7 +369,7 @@ class AtTheSameTime(unittest.TestCase):
             for request, what in ((("POST", "/products", {"name": "x", "barcode": number}), "Ein anderes Produkt"), (("PATCH", f"/products/{p}", {"name": "x", "barcode": number}), "Das Produkt"), (("POST", f"/products/{p}/barcodes", {"barcode": number}), "Das Produkt"), (("POST", f"/products/{p}/merge", {"source_id": other}), "Das Produkt")):
                 with self.subTest(request[:2]):
                     answer = self.workers.submit(self.send, *request).result(timeout=20)
-                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": f"{what} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}))
+                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": f"{what} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.", "code": "product_busy" if what == "Das Produkt" else "other_product_busy"}))
             # Whoever assigns no barcode does not wait at all.
             for request in (("POST", "/products", {"name": "x"}), ("PATCH", f"/products/{p}", {"name": "x"}), ("POST", "/inventory", {"product_id": p, "barcode": number, "package_size": 2})): self.assertLess(self.workers.submit(self.send, *request).result(timeout=20).status_code, 300)
         self.assertEqual(self.http.post("/products", json={"name": "x", "barcode": number}).status_code, 201)

@@ -55,7 +55,7 @@ class Case(unittest.TestCase):
 
     def ask(self, method, path, body=None, status=200, **options):
         answer = self.http.request(method, path, json=body, **options); self.assertEqual(answer.status_code, status, answer.text); return answer.json()
-    def refused(self, status, message, method, path, body=None, **options): self.assertEqual(self.ask(method, path, body, status, **options), {"detail": message})
+    def refused(self, status, message, method, path, body=None, **options): self.assertEqual(self.ask(method, path, body, status, **options)["detail"], message)
     def product(self, name="Wasser", **fields): return self.ask("POST", "/products", {"name": name, **fields}, 201)["id"]
     def add(self, pid, barcode, size=1, status=201, **options): return self.ask("POST", f"/products/{pid}/barcodes", {"barcode": barcode, "package_size": size}, status, **options)
     def get(self, pid): return self.ask("GET", f"/products/{pid}")

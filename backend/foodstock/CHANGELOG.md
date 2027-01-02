@@ -1,8 +1,26 @@
 # Changelog
 
-## 1.0.7-test1
+## 1.0.8-test1
 
-Zum Ausprobieren: alles, was unter 1.0.7 steht. Dazu gehört die App „FoodStock Test“ 0.5.0.
+Zum Ausprobieren: alles, was unter 1.0.8 und 1.0.7 steht.
+
+- Die Sprachen gibt es zuerst in der Weboberfläche und in Home Assistant. Die App folgt mit Version 0.6.0.
+- Für mehrere Barcodes und das Zusammenführen brauchst du die App „FoodStock Test“ 0.5.0. Die bisherige Testversion der App funktioniert weiter.
+
+## 1.0.8
+
+### Neu
+
+- **Acht Sprachen:** Die Weboberfläche gibt es jetzt auf Deutsch, Englisch, Französisch, Italienisch, Spanisch, Niederländisch, Japanisch und Koreanisch. Umschalten lässt sie sich oben neben der Darstellung, auch schon vor der Anmeldung. Ohne Auswahl gilt die Sprache des Browsers. Die App bekommt die Auswahl mit Version 0.6.0.
+- **Sprache in Home Assistant:** Mit der neuen Option „Sprache“ in der Konfiguration des Add-ons erscheinen die Namen der Sensoren, die Tagesmeldung und das Protokoll in einer dieser Sprachen. Ohne Änderung bleiben sie deutsch.
+- **Beschriftete Felder in acht Sprachen:** Die Konfiguration des Add-ons ist in der Sprache beschriftet, die du in deinem Home-Assistant-Profil gewählt hast.
+
+### Gut zu wissen
+
+- Die Übersetzungen hat noch kein Muttersprachler geprüft. Klingt etwas falsch, melde es bitte.
+- Automationen und Dashboards funktionieren in jeder Sprache weiter: Die Kennungen der Sensoren und ihre Attribute bleiben, wie sie sind. Nur Anzeigename und Einheit wechseln mit der Sprache.
+- Was ihr selbst eingetragen habt, wird nicht übersetzt, zum Beispiel Produktnamen und Lagerorte. Auch die Gründe im Verlauf bleiben deutsch. Nur die Einheit „Stück“ wird in der Anzeige übersetzt.
+- Ältere Apps funktionieren unverändert und bekommen weiter deutsche Texte.
 
 ## 1.0.7
 

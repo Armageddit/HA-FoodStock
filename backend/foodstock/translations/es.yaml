@@ -1,0 +1,46 @@
+configuration:
+  database_host:
+    name: "Base de datos: dirección"
+    description: "Nombre con el que se accede a la base de datos, por ejemplo el complemento TimescaleDB."
+  database_port:
+    name: "Base de datos: puerto"
+    description: "Normalmente 5432."
+  database_name:
+    name: "Base de datos: nombre"
+    description: "Nombre de la base de datos en la que se guarda todo."
+  database_user:
+    name: "Base de datos: usuario"
+    description: "Usuario de la base de datos. No es el que sirve para iniciar sesión en la aplicación."
+  database_password:
+    name: "Base de datos: contraseña"
+    description: "Contraseña de la base de datos. No es la que sirve para iniciar sesión en la aplicación."
+  jwt_secret:
+    name: "Clave secreta"
+    description: "Clave secreta: al menos 32 caracteres aleatorios. Protege los inicios de sesión, nadie tiene que escribirla. Después de cambiarla, todos deben volver a iniciar sesión."
+  initial_admin_username:
+    name: "Administrador: nombre de usuario"
+    description: "Nombre de usuario para iniciar sesión en la aplicación. Si aún no existe, se crea como administrador al iniciar. Los usuarios existentes se conservan."
+  initial_admin_password:
+    name: "Administrador: contraseña"
+    description: "Contraseña para iniciar sesión en la aplicación, al menos 12 caracteres. Si el usuario ya existe, solo se aplica junto con la opción siguiente. Bórrela aquí después de iniciar sesión."
+  reset_admin_password:
+    name: "Administrador: restablecer la contraseña"
+    description: "¿Ha olvidado la contraseña? Escriba arriba el nombre de usuario y una contraseña nueva, active esta opción, guarde y reinicie. El usuario vuelve a estar activo y a ser administrador. Desactívela después, de lo contrario la contraseña de arriba se aplicará de nuevo en cada reinicio."
+  jwt_expires_hours:
+    name: "Mantener la sesión: horas"
+    description: "Duración de un inicio de sesión. 168 horas son 7 días."
+  expiring_days:
+    name: "Caducan pronto: número de días"
+    description: "Con cuántos días de antelación se avisa de que un artículo caduca pronto o de que un mantenimiento está próximo. Se aplica a los sensores y al mensaje diario."
+  notification_enabled:
+    name: "Mensaje diario"
+    description: "Avisar una vez al día de lo que ha caducado, caduca pronto o necesita mantenimiento."
+  notification_time:
+    name: "Hora del mensaje diario"
+    description: "Por ejemplo 08:00. Si el complemento no está en marcha a esa hora, el mensaje llega después del inicio."
+  notification_service:
+    name: "Servicio para el mensaje diario"
+    description: "Vacío: notificación en Home Assistant. Para el móvil, por ejemplo notify.mobile_app_movil."
+  language:
+    name: "Idioma"
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands. Se aplica a los nombres de los sensores, al mensaje diario y al registro. En la aplicación y en la interfaz web, cada persona elige su propio idioma."

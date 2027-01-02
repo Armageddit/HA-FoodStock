@@ -1,0 +1,46 @@
+configuration:
+  database_host:
+    name: "データベース: アドレス"
+    description: "データベースに接続するための名前です。例: TimescaleDBアドオン。"
+  database_port:
+    name: "データベース: ポート"
+    description: "通常は5432です。"
+  database_name:
+    name: "データベース: 名前"
+    description: "すべてのデータを保存するデータベースの名前です。"
+  database_user:
+    name: "データベース: ユーザー"
+    description: "データベースのユーザーです。アプリにログインするユーザーとは別です。"
+  database_password:
+    name: "データベース: パスワード"
+    description: "データベースのパスワードです。アプリにログインするパスワードとは別です。"
+  jwt_secret:
+    name: "秘密鍵"
+    description: "32文字以上のランダムな文字列です。ログインを保護するためのもので、入力を求められることはありません。変更すると、全員がもう一度ログインする必要があります。"
+  initial_admin_username:
+    name: "管理者: ユーザー名"
+    description: "アプリにログインするユーザー名です。まだない場合は、起動時に管理者として作成されます。既存のユーザーはそのまま残ります。"
+  initial_admin_password:
+    name: "管理者: パスワード"
+    description: "アプリにログインするパスワードで、12文字以上必要です。ユーザーがすでにある場合は、次の項目をオンにしたときだけ有効です。ログイン後はここから削除してください。"
+  reset_admin_password:
+    name: "管理者: パスワードの再設定"
+    description: "パスワードを忘れた場合は、上にユーザー名と新しいパスワードを入力し、これをオンにして保存し、再起動してください。ユーザーは再び有効な管理者になります。その後はオフにしてください。オンのままだと、再起動のたびに上のパスワードに戻ります。"
+  jwt_expires_hours:
+    name: "ログインの有効時間"
+    description: "ログインが有効な時間数です。168時間は7日です。"
+  expiring_days:
+    name: "期限間近: 日数"
+    description: "何日前から食品を期限間近、メンテナンスを予定間近として扱うかを決めます。センサーと毎日のお知らせに適用されます。"
+  notification_enabled:
+    name: "毎日のお知らせ"
+    description: "期限切れ、期限間近、メンテナンスが必要なものを1日1回お知らせします。"
+  notification_time:
+    name: "毎日のお知らせの時刻"
+    description: "例: 08:00。その時刻にアドオンが動いていない場合は、起動後にお知らせします。"
+  notification_service:
+    name: "毎日のお知らせのサービス"
+    description: "空欄: Home Assistantの通知。スマートフォンの場合の例: notify.mobile_app_phone。"
+  language:
+    name: "言語"
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands。センサーの名前、毎日のお知らせ、ログに適用されます。アプリとWeb画面の言語は、それぞれの利用者が選べます。"

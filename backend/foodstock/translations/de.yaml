@@ -7,22 +7,22 @@ configuration:
     description: "Normalerweise 5432."
   database_name:
     name: "Datenbank: Name"
-    description: "Name der Datenbank, in der FoodStock alles speichert."
+    description: "Name der Datenbank, in der alles gespeichert wird."
   database_user:
     name: "Datenbank: Benutzer"
-    description: "Benutzer der Datenbank. Nicht der für die Anmeldung in FoodStock."
+    description: "Benutzer der Datenbank. Nicht der für die Anmeldung in der App."
   database_password:
     name: "Datenbank: Passwort"
-    description: "Passwort der Datenbank. Nicht das für die Anmeldung in FoodStock."
+    description: "Passwort der Datenbank. Nicht das für die Anmeldung in der App."
   jwt_secret:
     name: "Geheimer Schlüssel"
     description: "Geheimer Schlüssel: mindestens 32 zufällige Zeichen. Er sichert die Anmeldungen, eintippen muss ihn niemand. Nach einer Änderung müssen sich alle neu anmelden."
   initial_admin_username:
     name: "Administrator: Benutzername"
-    description: "Benutzername für die Anmeldung in FoodStock. Gibt es ihn noch nicht, wird er beim Start als Administrator angelegt. Bisherige Benutzer bleiben bestehen."
+    description: "Benutzername für die Anmeldung in der App. Gibt es ihn noch nicht, wird er beim Start als Administrator angelegt. Bisherige Benutzer bleiben bestehen."
   initial_admin_password:
     name: "Administrator: Passwort"
-    description: "Passwort für die Anmeldung in FoodStock, mindestens 12 Zeichen. Gibt es den Benutzer schon, gilt es nur mit dem nächsten Schalter. Nach der Anmeldung hier wieder löschen."
+    description: "Passwort für die Anmeldung in der App, mindestens 12 Zeichen. Gibt es den Benutzer schon, gilt es nur mit dem nächsten Schalter. Nach der Anmeldung hier wieder löschen."
   reset_admin_password:
     name: "Administrator: Passwort neu setzen"
     description: "Passwort vergessen? Oben Benutzername und neues Passwort eintragen, hier einschalten, speichern und neu starten. Der Benutzer ist dann wieder aktiv und Administrator. Danach wieder ausschalten, sonst gilt nach jedem Neustart wieder das Passwort von oben."
@@ -41,3 +41,6 @@ configuration:
   notification_service:
     name: "Dienst für die Tagesmeldung"
     description: "Leer: Benachrichtigung in Home Assistant. Für das Handy zum Beispiel notify.mobile_app_handy."
+  language:
+    name: "Sprache"
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands. Gilt für die Namen der Sensoren, die Tagesmeldung und das Protokoll. In der App und in der Weboberfläche wählt jeder seine Sprache selbst."

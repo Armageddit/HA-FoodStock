@@ -246,7 +246,7 @@ class ProductsAndShopping(unittest.TestCase):
             (late, 4, 409, "In dieser Packung ist nicht genug: 3 Stück vorhanden, 4 angefordert"),
         ):
             answer = self.http.post(f"/products/{pid}/consume", json={"quantity": quantity, "inventory_id": entry, "client_operation_id": str(uuid4())})
-            self.assertEqual((answer.status_code, answer.json()), (status, {"detail": message}))
+            self.assertEqual((answer.status_code, answer.json()["detail"]), (status, message))
         self.assertEqual((self.packages(pid), self.packages(pid, "missing")), ({late: 3}, {}))
         self.assertEqual(sum(self.packages(other).values()), 5)
         self.assertEqual(len(self.http.get("/transactions", params={"limit": 500}).json()), before)
