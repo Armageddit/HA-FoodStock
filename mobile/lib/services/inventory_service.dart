@@ -1,4 +1,6 @@
+import '../core/app_language.dart';
 import '../models/inventory_entry.dart';
+import 'api_config.dart';
 import 'foodstock_api_client.dart';
 import 'offline_cache.dart';
 import 'server_version.dart';
@@ -22,7 +24,8 @@ class InventoryService {
 
   /// [settleMissing] sagt, ob ein Minus im Bestand aus dieser Packung stammt.
   /// Dann vorher [ServerVersion.require] fragen, ein älterer Server übersieht es.
-  /// [packageSize] merkt er sich ab 1.0.6 beim Produkt, [quantity] bleibt in Stück.
+  /// [packageSize] merkt er sich ab 1.0.6 beim Produkt, ab 1.0.7 bei [barcode].
+  /// [quantity] bleibt in Stück.
   Future<int?> add({
     required int productId,
     required int quantity,
@@ -30,6 +33,7 @@ class InventoryService {
     DateTime? expirationDate,
     int? storageLocationId,
     bool? settleMissing,
+    String? barcode,
     int? packageSize,
   }) async {
     return _confirm(await _api.postJson('/inventory', {
@@ -38,6 +42,7 @@ class InventoryService {
       'expiration_date': expirationDate == null ? null : isoDate(expirationDate),
       'storage_location_id': storageLocationId,
       'settle_missing': ?settleMissing,
+      'barcode': ?barcode,
       'package_size': ?packageSize,
       'client_operation_id': operationId,
     }));
@@ -66,7 +71,7 @@ class InventoryService {
   /// Anfrage mit einer eigenen Seite antworten.
   static int? _confirm(dynamic answer) {
     if (answer is! Map || answer['status'] is! String) {
-      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+      throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
     }
     return answer['stock'] as int?;
   }

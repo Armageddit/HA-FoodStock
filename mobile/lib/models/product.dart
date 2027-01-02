@@ -1,10 +1,13 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import 'product_barcode.dart';
+
 part 'product.g.dart';
 
-@JsonSerializable(fieldRename: FieldRename.snake)
-class Product {
+@JsonSerializable(fieldRename: FieldRename.snake, explicitToJson: true)
+class Product with HasBarcodes {
   final int id;
+  @override
   final String? barcode;
   final String name;
   final String? manufacturer;
@@ -21,8 +24,12 @@ class Product {
   /// So viel steht mehr unter „Bestand“, als [stock] sagt. null bei Servern bis 1.0.3.
   final int? surplus;
 
-  /// Stück in einer Packung, bei Eiern z. B. 10. null bei Servern bis 1.0.4.
+  /// Stück in einer Packung mit dem Hauptbarcode, bei Eiern z. B. 10. null bei Servern bis 1.0.4.
+  @override
   final int? packageSize;
+
+  @override
+  final List<ProductBarcode>? extraBarcodes;
 
   Product({
     required this.id,
@@ -40,6 +47,7 @@ class Product {
     required this.stock,
     this.surplus,
     this.packageSize,
+    this.extraBarcodes,
   });
 
   /// Ändert sich mit dem Bild. null heißt, dass es keins gibt.

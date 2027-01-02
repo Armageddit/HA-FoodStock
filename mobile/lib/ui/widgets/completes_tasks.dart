@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../models/maintenance_task.dart';
 import '../../services/api_config.dart';
 import '../../services/foodstock_api_client.dart';
@@ -8,11 +9,11 @@ import 'tab_loader.dart' show daysUntil, formatDate;
 
 /// „seit 3 Tagen fällig“, „heute fällig“ oder „in 5 Tagen“.
 String dueText(DateTime due) => switch (daysUntil(due)) {
-      < -1 && final days => 'seit ${-days} Tagen fällig',
-      -1 => 'seit gestern fällig',
-      0 => 'heute fällig',
-      1 => 'morgen',
-      final days => 'in $days Tagen',
+      < -1 && final days => l10n.dueSinceDays(n: -days),
+      -1 => l10n.dueSinceYesterday,
+      0 => l10n.dueToday,
+      1 => l10n.tomorrow,
+      final days => l10n.inDays(n: days),
     };
 
 /// Zeigt [text] statt dem, was gerade noch zu sehen ist.
@@ -22,7 +23,7 @@ void showNote(ScaffoldMessengerState messenger, String text, {VoidCallback? undo
     content: Text(text),
     duration: Duration(seconds: undo == null ? 4 : 8),
     persist: false,
-    action: undo == null ? null : SnackBarAction(label: 'Rückgängig', onPressed: undo),
+    action: undo == null ? null : SnackBarAction(label: l10n.undo, onPressed: undo),
   ));
 
 /// Erledigen und Zurücknehmen für alle Seiten, die Wartungsaufgaben zeigen.
@@ -37,7 +38,7 @@ mixin CompletesTasks<T extends StatefulWidget> on State<T> {
 
   bool canComplete(MaintenanceTask t) => t.dueDate != null && !_tapped.contains(t) && !_doneToday(t);
 
-  Widget completeLabel(MaintenanceTask t) => Text(_doneToday(t) ? 'Heute erledigt' : 'Erledigt');
+  Widget completeLabel(MaintenanceTask t) => Text(_doneToday(t) ? l10n.doneToday : l10n.done);
 
   Future<void> complete(MaintenanceTask t, {DateTime? day}) async {
     if (!_tapped.add(t)) return;
@@ -48,7 +49,7 @@ mixin CompletesTasks<T extends StatefulWidget> on State<T> {
       final next = done.task.dueDate;
       showNote(
         messenger,
-        '„${t.name}“ erledigt.${next == null ? '' : ' Nächstes Mal am ${formatDate(next)}.'}',
+        next == null ? l10n.taskDone(name: t.name) : l10n.taskDoneNext(name: t.name, date: formatDate(next)),
         // Die Meldung überlebt den Wechsel auf eine andere Seite, auch den zu den Einstellungen.
         undo: () => server == ApiConfig.baseUrl ? undoEntry(messenger, t, done.entryId) : null,
       );
@@ -65,7 +66,9 @@ mixin CompletesTasks<T extends StatefulWidget> on State<T> {
     String message;
     try {
       final due = (await MaintenanceService().undo(t.id, entryId)).task.dueDate;
-      message = '„${t.name}“ ist wieder offen${due == null ? '' : ', Termin ${formatDate(due)}'}.';
+      message = due == null
+          ? l10n.taskOpen(name: t.name)
+          : l10n.taskOpenDue(name: t.name, date: formatDate(due));
     } on FoodStockApiException catch (e) {
       message = _problem(e);
     }
@@ -75,8 +78,8 @@ mixin CompletesTasks<T extends StatefulWidget> on State<T> {
 
   static String _problem(FoodStockApiException e) => [
         e.message,
-        if (e.isOffline) 'Bitte mit Verbindung noch einmal versuchen, doppelt zählt es nicht.',
+        if (e.isOffline) l10n.tryOnlineAgain,
         if (e.statusCode >= 500 && e.statusCode != 503)
-          'Ob es angekommen ist, ist offen. Ein zweiter Versuch zählt nicht doppelt.',
+          l10n.unclearTask,
       ].join(' ');
 }

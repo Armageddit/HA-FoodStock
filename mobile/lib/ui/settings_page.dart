@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/app_language.dart';
 import '../core/app_theme.dart';
 import '../core/app_version.dart';
 import '../models/recipe_needs.dart';
@@ -17,6 +18,7 @@ import 'product_list.dart';
 import 'recipe_needs_page.dart';
 import 'users_page.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/language_picker.dart';
 import 'widgets/server_address.dart';
 import 'widgets/waiting_bookings.dart' show keptBookings;
 
@@ -66,7 +68,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _url.text = ApiConfig.baseUrl;
     // Ein anderer Server kennt die Anmeldung nicht und soll sie auch nicht sehen.
     if (!FoodStockApiClient().hasToken) return widget.onLogout();
-    _say('Adresse gespeichert');
+    _say(l10n.addressSaved);
     await _load();
   }
 
@@ -100,28 +102,31 @@ class _SettingsPageState extends State<SettingsPage> {
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.person_outline),
-          title: Text(user == null ? 'Angemeldet' : 'Angemeldet als ${user.username}'),
-          subtitle: Text(user == null ? 'Benutzer nicht geladen' : roleName(user)),
+          title: Text(user == null ? l10n.loggedIn : l10n.loggedInAs(name: user.username)),
+          subtitle: Text(user == null ? l10n.userNotLoaded : roleName(user)),
         ),
         if (AuthService.isAdmin) ...[
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.history),
-            title: const Text('Änderungsverlauf'),
-            subtitle: const Text('Wer wann was gebucht hat'),
+            title: Text(l10n.history),
+            subtitle: Text(l10n.historyHint),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _push(const HistoryPage()),
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.group_outlined),
-            title: const Text('Benutzer'),
-            subtitle: const Text('Anlegen, sperren, Passwort und Rechte'),
+            title: Text(l10n.users),
+            subtitle: Text(l10n.usersHint),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _push(const UsersPage()),
           ),
         ],
       ];
+
+  /// Drei Knöpfe nebeneinander: Ein langes Wort wird lieber kleiner, als mitten drin umzubrechen.
+  Widget _fitted(String text) => FittedBox(fit: BoxFit.scaleDown, child: Text(text));
 
   @override
   Widget build(BuildContext context) =>
@@ -130,7 +135,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _page(BuildContext context, User? user) {
     final titles = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
-      appBar: AppBar(title: const Text('Einstellungen')),
+      appBar: AppBar(title: Text(l10n.settings)),
       // Kein ListView: Der vergisst den aufgeklappten Server, sobald er aus dem Bild ist.
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -142,17 +147,18 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.category_outlined),
-              title: const Text('Produkte'),
-              subtitle: const Text('Alles, was schon gescannt wurde, auch ohne Bestand'),
+              title: Text(l10n.products),
+              subtitle: Text(l10n.productsHint),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _push(const ProductListPage()),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.restaurant_menu),
-              title: const Text('Rezeptvorschläge'),
-              subtitle: Text(_needs.isEmpty ? 'Ernährung und Allergien angeben' : _needs,
-                  maxLines: 2, overflow: TextOverflow.ellipsis),
+              title: Text(l10n.recipeSuggestions),
+              subtitle: _needs.isEmpty
+                  ? Text(l10n.recipeNeedsEmpty)
+                  : Text(_needs, maxLines: 2, overflow: TextOverflow.ellipsis),
               trailing: const Icon(Icons.chevron_right),
               onTap: () async {
                 await _push(const RecipeNeedsPage());
@@ -164,10 +170,10 @@ class _SettingsPageState extends State<SettingsPage> {
               builder: (_, shown, _) => SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.build_outlined),
-                title: const Text('Wartungsaufgaben'),
+                title: Text(l10n.maintenanceTasks),
                 subtitle: Text(ServerVersion.hasMaintenance
-                    ? 'Zum Beispiel Filter wechseln. Fälliges steht auf „Start“.'
-                    : ServerVersion.tooOld('Dafür', ServerVersion.maintenance)),
+                    ? l10n.maintenanceHint
+                    : ServerVersion.tooOld(l10n.forThis, ServerVersion.maintenance)),
                 value: shown && ServerVersion.hasMaintenance,
                 onChanged: ServerVersion.hasMaintenance ? MaintenanceSetting.save : null,
               ),
@@ -178,25 +184,30 @@ class _SettingsPageState extends State<SettingsPage> {
               expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
               shape: const Border(),
               leading: const Icon(Icons.dns_outlined),
-              title: const Text('Server'),
+              title: Text(l10n.server),
               subtitle: Text(ApiConfig.baseUrl),
               children: [
                 Form(key: _form, child: ServerAddress(controller: _url)),
                 const SizedBox(height: 8),
-                FilledButton(onPressed: _saveUrl, child: const Text('Adresse speichern')),
+                FilledButton(onPressed: _saveUrl, child: Text(l10n.saveAddress)),
               ],
             ),
             const Divider(height: 40),
-            Text('Darstellung', style: titles),
+            const LanguageTile(),
+            const SizedBox(height: 16),
+            Text(l10n.appearance, style: titles),
             const SizedBox(height: 12),
             ValueListenableBuilder(
               valueListenable: AppTheme.mode,
               builder: (_, mode, _) => SegmentedButton<ThemeMode>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
-                  ButtonSegment(value: ThemeMode.light, label: Text('Hell'), icon: Icon(Icons.light_mode)),
-                  ButtonSegment(value: ThemeMode.dark, label: Text('Dunkel'), icon: Icon(Icons.dark_mode)),
+                segments: [
+                  ButtonSegment(
+                      value: ThemeMode.system, label: _fitted(l10n.themeSystem), icon: const Icon(Icons.brightness_auto)),
+                  ButtonSegment(
+                      value: ThemeMode.light, label: _fitted(l10n.themeLight), icon: const Icon(Icons.light_mode)),
+                  ButtonSegment(
+                      value: ThemeMode.dark, label: _fitted(l10n.themeDark), icon: const Icon(Icons.dark_mode)),
                 ],
                 selected: {mode},
                 onSelectionChanged: (s) => AppTheme.save(s.first),
@@ -205,8 +216,8 @@ class _SettingsPageState extends State<SettingsPage> {
             const Divider(height: 40),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('OCR-Rohtext anzeigen'),
-              subtitle: const Text('Zeigt beim MHD-Scan, was die Erkennung liest.'),
+              title: Text(l10n.showOcr),
+              subtitle: Text(l10n.showOcrHint),
               value: _debug,
               onChanged: (value) async {
                 await (await SharedPreferences.getInstance()).setBool('show_ocr_debug', value);
@@ -215,22 +226,22 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('OCR-Testlabor'),
-              subtitle: const Text('MHD-Erkennung ausprobieren, ohne etwas zu buchen.'),
+              title: Text(l10n.ocrLab),
+              subtitle: Text(l10n.ocrLabHint),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _push(const OcrTestbenchPage()),
             ),
             const Divider(height: 40),
             OutlinedButton.icon(
               onPressed: () async {
-                final text = ['Du kommst zurück zur Anmeldung.', keptBookings(Outbox().waiting.length)].join('\n\n');
-                if (await confirm(context, 'Abmelden?', text.trim(), 'Abmelden')) widget.onLogout();
+                final text = [l10n.logOutHint, keptBookings(Outbox().waiting.length)].join('\n\n');
+                if (await confirm(context, l10n.logOutQuestion, text.trim(), l10n.logOut)) widget.onLogout();
               },
               icon: const Icon(Icons.logout),
-              label: const Text('Abmelden'),
+              label: Text(l10n.logOut),
             ),
             const SizedBox(height: 16),
-            const Text('Version $appVersion', textAlign: TextAlign.center),
+            Text(l10n.version(version: appVersion), textAlign: TextAlign.center),
           ],
         ),
       ),

@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../core/app_version.dart';
 import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/outbox.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/language_picker.dart';
 import 'widgets/server_address.dart';
-import 'widgets/waiting_bookings.dart' show countBookings, keptBookings;
+import 'widgets/waiting_bookings.dart' show keptBookings;
 
 /// Anmeldung. Ist noch ein Token gespeichert, der Server aber nicht erreichbar,
 /// bietet die Seite stattdessen „Wiederverbinden“ an.
@@ -30,7 +32,7 @@ class _LoginPageState extends State<LoginPage> {
   final _user = TextEditingController();
   final _password = TextEditingController();
   late bool _reconnect = widget.initial.state == SessionState.unreachable;
-  late String? _error = widget.initial.message;
+  late String Function()? _error = widget.initial.message;
   bool _busy = false;
   bool _showPassword = false;
 
@@ -59,16 +61,16 @@ class _LoginPageState extends State<LoginPage> {
       await ApiConfig.setBaseUrl(_url.text);
       await action();
     } on FoodStockApiException catch (e) {
-      _error = e.message;
+      _error = () => e.message;
     } catch (e) {
-      _error = 'Unerwarteter Fehler: $e';
+      _error = () => l10n.unexpectedError(error: e);
     }
     if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _login() async {
     if (!_form.currentState!.validate()) return;
-    if (!await acceptsConnection(context, _url.text, 'Trotzdem anmelden', otherwise: 'Adresse ändern')) return;
+    if (!await acceptsConnection(context, _url.text, l10n.logInAnyway, otherwise: l10n.changeAddress)) return;
     if (!mounted) return;
     await _run(() async {
       final name = _user.text.trim();
@@ -87,14 +89,12 @@ class _LoginPageState extends State<LoginPage> {
     final foreign = outbox.waiting.where((b) => b.user != name).toList();
     if (foreign.isEmpty) return true;
     if (!mounted) return false;
-    final one = foreign.length == 1;
-    final names = {for (final b in foreign) b.user ?? 'unbekannt'}.join(', ');
+        final names = {for (final b in foreign) b.user ?? l10n.unknownUser}.join(', ');
     return confirm(
       context,
-      '${countBookings(foreign.length)} ${one ? 'wartet' : 'warten'} noch',
-      'Gebucht von: $names. Nach der Anmeldung ${one ? 'wird sie' : 'werden sie'} unter dem Namen „$name“ gesendet.'
-          '\n\nSoll das nicht so sein, melde dich zuerst mit dem richtigen Namen an.',
-      'Trotzdem anmelden',
+      l10n.entriesStillWaiting(n: foreign.length),
+      l10n.entriesOfOthers(n: foreign.length, names: names, name: name),
+      l10n.logInAnyway,
     );
   }
 
@@ -111,8 +111,7 @@ class _LoginPageState extends State<LoginPage> {
   /// Die Anmeldung gilt nur für ihre Adresse, auch ohne Verbindung.
   void _enterOffline() {
     if (widget.auth.hasToken && ApiConfig.normalize(_url.text) == ApiConfig.baseUrl) return widget.onEnter();
-    setState(() => _error =
-        'Unter dieser Adresse bist du nicht angemeldet. Ohne Verbindung geht es nur mit der bisherigen weiter.');
+    setState(() => _error = () => l10n.offlineOnlyOldAddress);
   }
 
   Future<void> _forget() async {
@@ -142,11 +141,12 @@ class _LoginPageState extends State<LoginPage> {
                     Image.asset('assets/logo.png', height: 96, excludeFromSemantics: true),
                     const SizedBox(height: 12),
                     Text(ApiConfig.appName, textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
-                    Text('Version $appVersion', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
-                    const SizedBox(height: 24),
+                    Text(l10n.version(version: appVersion),
+                        textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                    const Center(child: LanguageButton()),
+                    const SizedBox(height: 16),
                     if (_reconnect) ...[
-                      Text('Du bist noch angemeldet. Sobald der Server erreichbar ist, geht es hier weiter. '
-                          'Ein- und Auslagern geht auch ohne Verbindung.',
+                      Text(l10n.stillLoggedIn,
                           textAlign: TextAlign.center, style: theme.textTheme.bodyLarge),
                       const SizedBox(height: 16),
                     ],
@@ -157,7 +157,7 @@ class _LoginPageState extends State<LoginPage> {
                       onCheck: () => setState(() => _error = null),
                     ),
                     const SizedBox(height: 16),
-                    if (_error != null) ...[MessageBox(_error!), const SizedBox(height: 16)],
+                    if (_error != null) ...[MessageBox(_error!()), const SizedBox(height: 16)],
                     if (_reconnect) ..._reconnectActions() else ..._loginFields(),
                     ListenableBuilder(
                       listenable: Outbox(),
@@ -180,52 +180,52 @@ class _LoginPageState extends State<LoginPage> {
         FilledButton.icon(
           onPressed: _busy ? null : _tryReconnect,
           icon: _busy ? const SmallSpinner() : const Icon(Icons.refresh),
-          label: const Text('Wiederverbinden'),
+          label: Text(l10n.reconnect),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: _busy ? null : _enterOffline,
           icon: const Icon(Icons.cloud_off),
-          label: const Text('Ohne Verbindung weiter'),
+          label: Text(l10n.continueOffline),
         ),
         const SizedBox(height: 8),
-        TextButton(onPressed: _busy ? null : _forget, child: const Text('Mit anderem Benutzer anmelden')),
+        TextButton(onPressed: _busy ? null : _forget, child: Text(l10n.logInAsOther)),
       ];
 
   List<Widget> _loginFields() => [
         TextFormField(
           controller: _user,
-          decoration: const InputDecoration(
-            labelText: 'Benutzername',
-            prefixIcon: Icon(Icons.person_outline),
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            labelText: l10n.username,
+            prefixIcon: const Icon(Icons.person_outline),
+            border: const OutlineInputBorder(),
           ),
           autocorrect: false,
           enableSuggestions: false,
           textInputAction: TextInputAction.next,
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Bitte Benutzername eingeben' : null,
+          validator: (v) => (v == null || v.trim().isEmpty) ? l10n.enterUsername : null,
         ),
         const SizedBox(height: 16),
         TextFormField(
           controller: _password,
           obscureText: !_showPassword,
           decoration: InputDecoration(
-            labelText: 'Passwort',
+            labelText: l10n.password,
             prefixIcon: const Icon(Icons.lock_outline),
             suffixIcon: IconButton(
-              tooltip: _showPassword ? 'Passwort verbergen' : 'Passwort anzeigen',
+              tooltip: _showPassword ? l10n.hidePassword : l10n.showPassword,
               icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
               onPressed: () => setState(() => _showPassword = !_showPassword),
             ),
             border: const OutlineInputBorder(),
           ),
           onFieldSubmitted: (_) => _login(),
-          validator: (v) => (v == null || v.isEmpty) ? 'Bitte Passwort eingeben' : null,
+          validator: (v) => (v == null || v.isEmpty) ? l10n.enterPassword : null,
         ),
         const SizedBox(height: 24),
         FilledButton(
           onPressed: _busy ? null : _login,
-          child: _busy ? const SmallSpinner() : const Text('Anmelden'),
+          child: _busy ? const SmallSpinner() : Text(l10n.logIn),
         ),
       ];
 }

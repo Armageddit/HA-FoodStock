@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../core/app_language.dart';
+import '../../scan/barcode_vote.dart';
 import '../../scan/camera_frame.dart';
 import '../../scan/scan_camera.dart';
 import '../../scan/scan_engine.dart';
+import 'barcode_marks.dart';
 
 /// Kameravorschau mit Zielrahmen, Licht und Zoom. Ausgewertet wird genau das,
-/// was im Rahmen zu sehen ist.
+/// was im Rahmen zu sehen ist. Stehen mehrere Barcodes zur Wahl, sind sie markiert.
 class CameraPane extends StatelessWidget {
   final ScanEngine engine;
   final String label;
@@ -25,14 +28,14 @@ class CameraPane extends StatelessWidget {
         listenable: camera,
         builder: (context, _) => switch (camera.status) {
           CameraStatus.running => _preview(camera),
-          CameraStatus.denied => const _Notice(
-              text: 'Ohne Kamera-Berechtigung geht nur die Eingabe von Hand.',
-              action: 'Einstellungen öffnen',
+          CameraStatus.denied => _Notice(
+              text: l10n.cameraDenied,
+              action: l10n.openSettings,
               onPressed: openAppSettings,
             ),
           CameraStatus.error => _Notice(
-              text: camera.error ?? 'Kamerafehler',
-              action: 'Kamera neu starten',
+              text: camera.error ?? l10n.cameraError,
+              action: l10n.restartCamera,
               onPressed: camera.start,
             ),
           _ => const Center(child: CircularProgressIndicator()),
@@ -60,19 +63,34 @@ class CameraPane extends StatelessWidget {
             ),
           ),
           CustomPaint(painter: _WindowPainter(window, aim: height == null)),
+          BarcodeMarks(engine: engine, view: view, image: driver.imageSize),
           Positioned(
             top: 12,
             left: 16,
             right: 16,
-            child: Center(
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            // Ein Barcode dahinter bleibt antippbar.
+            child: IgnorePointer(
+              child: Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: ValueListenableBuilder(
+                      valueListenable: engine.choice,
+                      // TalkBack liest vor, was sich ändert.
+                      builder: (_, choice, _) => Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          switch (choice) {
+                            BarcodeChoice(hits: []) => label,
+                            BarcodeChoice(aimed: null) => l10n.tapBarcode,
+                            _ => l10n.tapOrHold,
+                          },
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -84,13 +102,13 @@ class CameraPane extends StatelessWidget {
             child: Row(
               children: [
                 _RoundButton(
-                  tooltip: 'Zoom',
+                  tooltip: l10n.zoom,
                   onPressed: () => camera.setZoom(switch (camera.zoom) { < 2 => 2, < 3 => 3, _ => 1 }),
                   child: Text('${camera.zoom.round()}×', style: const TextStyle(color: Colors.white)),
                 ),
                 const SizedBox(width: 8),
                 _RoundButton(
-                  tooltip: camera.torch ? 'Licht aus' : 'Licht an',
+                  tooltip: camera.torch ? l10n.lightOff : l10n.lightOn,
                   onPressed: camera.toggleTorch,
                   child: Icon(camera.torch ? Icons.flash_on : Icons.flash_off, color: Colors.white),
                 ),

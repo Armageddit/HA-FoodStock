@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/app_language.dart';
 import '../../models/product.dart';
 import '../../services/foodstock_api_client.dart';
 import '../../services/product_service.dart';
@@ -11,6 +12,7 @@ import '../../services/server_version.dart';
 import 'admin_only.dart';
 import 'dialogs.dart';
 import 'product_image.dart';
+import 'public_picture.dart';
 import 'server_address.dart' show MessageBox;
 
 /// Öffnet die Kamera-App des Handys. null, wenn abgebrochen wurde.
@@ -25,8 +27,8 @@ Future<Uint8List?> takeProductPhoto() async {
 
 /// Warum [takeProductPhoto] gescheitert ist, null bei einem anderen Fehler.
 String? photoProblem(Object error) => switch (error) {
-      PlatformException e => 'Die Kamera lässt sich nicht öffnen: ${e.message ?? e.code}',
-      FileSystemException e => 'Das Foto lässt sich nicht lesen: ${e.message}',
+      PlatformException e => l10n.cameraNotOpening(error: e.message ?? e.code),
+      FileSystemException e => l10n.photoNotReadable(error: e.message),
       _ => null,
     };
 
@@ -91,21 +93,53 @@ class _ProductImageSectionState extends State<ProductImageSection> {
     });
   }
 
+  /// Erst ansehen, dann holt es der Server.
   Future<void> _fetch() async {
-    if (_version != null &&
-        !await confirm(context, 'Bild ersetzen?', 'Das jetzige Bild geht dabei verloren.', 'Ersetzen')) {
-      return;
-    }
-    if (!mounted) return;
+    final url = await _run(l10n.searchingPicture, () async {
+      await ServerVersion.require();
+      final found = (await _products.publicData(_id))?.imageUrl ?? '';
+      if (found.isEmpty) throw FoodStockApiException(404, l10n.noPublicPicture);
+      return found;
+    });
+    if (url == null || !mounted || !await _wants(url) || !mounted) return;
     _show(
-      await _run(
-          'Der Server sucht bei Open Food Facts. Das dauert bis zu 20 Sekunden.', () => _products.fetchImage(_id)),
-      'Bild übernommen.',
+      await _run(l10n.fetchingPicture, () => _products.fetchImage(_id)),
+      l10n.pictureAccepted,
     );
   }
 
+  Future<bool> _wants(String url) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text(l10n.takeThisPicture),
+          content: SizedBox(
+            width: double.maxFinite, // Sonst wird der Dialog breiter, sobald das Bild da ist.
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PublicPicture(url),
+                if (_version != null) ...[
+                  const SizedBox(height: 12),
+                  Text(l10n.pictureReplaced),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l10n.cancel)),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(_version == null ? l10n.accept : l10n.replace),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> _takePhoto() async {
-    final photo = await _run('Die Kamera wird geöffnet …', () async {
+    final photo = await _run(l10n.cameraOpening, () async {
       await ServerVersion.require(); // Nicht erst nach dem Fotografieren merken, dass es nicht geht.
       return takeProductPhoto();
     });
@@ -115,12 +149,12 @@ class _ProductImageSectionState extends State<ProductImageSection> {
   }
 
   Future<void> _upload() async => _show(
-      await _run('Das Foto wird hochgeladen …', () => _products.uploadImage(_id, _photo!)), 'Foto gespeichert.');
+      await _run(l10n.photoUploading, () => _products.uploadImage(_id, _photo!)), l10n.photoSaved);
 
   Future<void> _remove() async {
-    final sure = await confirm(context, 'Bild entfernen?', 'Das Bild wird auf dem Server gelöscht.', 'Entfernen');
+    final sure = await confirm(context, l10n.removePictureQuestion, l10n.removePictureHint, l10n.remove);
     if (!sure || !mounted) return;
-    _show(await _run('Das Bild wird entfernt …', () => _products.removeImage(_id)), 'Bild entfernt.');
+    _show(await _run(l10n.pictureRemoving, () => _products.removeImage(_id)), l10n.pictureRemoved);
   }
 
   @override
@@ -145,11 +179,11 @@ class _ProductImageSectionState extends State<ProductImageSection> {
             alignment: WrapAlignment.center,
             spacing: 8,
             children: [
-              if (_photo != null) button('Foto noch einmal hochladen', Icons.cloud_upload_outlined, _upload),
-              button('Foto aufnehmen', Icons.photo_camera_outlined, _takePhoto),
-              if (_version != null) button('Bild entfernen', Icons.hide_image_outlined, _remove),
-              if ((widget.product.barcode ?? '').isNotEmpty)
-                button('Bild aus Open Food Facts holen', Icons.image_search, _fetch),
+              if (_photo != null) button(l10n.uploadAgain, Icons.cloud_upload_outlined, _upload),
+              button(l10n.takePhoto, Icons.photo_camera_outlined, _takePhoto),
+              if (_version != null) button(l10n.removePicture, Icons.hide_image_outlined, _remove),
+              if (widget.product.barcodes.isNotEmpty)
+                button(l10n.fetchPicture, Icons.image_search, _fetch),
             ],
           ),
         ),

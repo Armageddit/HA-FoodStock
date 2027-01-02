@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/app_language.dart';
 import 'api_config.dart';
 import 'foodstock_api_client.dart';
 
@@ -61,16 +62,16 @@ abstract final class ProductImages {
       }
     }
     if (saved != null) return (saved.bytes, false);
-    throw const FoodStockApiException(0, 'Kein Bild.');
+    throw FoodStockApiException(0, l10n.noPicture);
   }
 
   static Future<(Uint8List, String? etag)> _download(String server, int id, _Saved? saved) async {
     // Beides kann sich geändert haben, während andere Bilder an der Reihe waren.
-    if (server != ApiConfig.baseUrl || !_api.reachable) throw const FoodStockApiException(0, 'Keine Verbindung.');
+    if (server != ApiConfig.baseUrl || !_api.reachable) throw FoodStockApiException(0, l10n.noConnection);
     final (bytes, etag) = await _api.getFile('/products/$id/image', etag: saved?.etag, timeout: timeout);
     if (bytes == null) return (saved!.bytes, etag);
     // Ein fremdes WLAN antwortet auf alles mit seiner Anmeldeseite.
-    if (imageType(bytes) == null) throw const FoodStockApiException(200, 'Die Antwort ist kein Bild.');
+    if (imageType(bytes) == null) throw FoodStockApiException(200, l10n.notAPicture);
     return (bytes, etag);
   }
 

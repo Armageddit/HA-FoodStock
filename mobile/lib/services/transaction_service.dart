@@ -1,4 +1,6 @@
+import '../core/app_language.dart';
 import '../models/transaction.dart';
+import 'api_config.dart';
 import 'auth_service.dart';
 import 'foodstock_api_client.dart';
 
@@ -19,6 +21,6 @@ class TransactionService {
   Future<int> undo(Transaction withdrawal) => AuthService().asAdmin(() async {
         final answer = await FoodStockApiClient().postJson('/transactions/${withdrawal.id}/undo', const {});
         if (answer case {'status': 'undone' || 'already_applied', 'stock': final int stock}) return stock;
-        throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+        throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
       });
 }

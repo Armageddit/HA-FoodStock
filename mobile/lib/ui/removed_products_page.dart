@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/product.dart';
 import '../services/foodstock_api_client.dart';
@@ -18,7 +19,7 @@ class RemovedProductsPage extends StatelessWidget {
     String message;
     try {
       await ProductService().restore(p.id, p.name);
-      message = '${brandedName(p.name, p.manufacturer)} ist wieder da';
+      message = l10n.isBackShort(name: brandedName(p.name, p.manufacturer));
       await reload();
     } on FoodStockApiException catch (e) {
       message = e.message;
@@ -28,12 +29,12 @@ class RemovedProductsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Entfernte Produkte')),
+        appBar: AppBar(title: Text(l10n.removedProducts)),
         body: TabLoader(
           active: true,
           load: _load,
           builder: (context, products, reload) => products.isEmpty
-              ? const EmptyHint('Keine entfernten Produkte.')
+              ? EmptyHint(l10n.noRemovedProducts)
               : ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: products.length,
@@ -41,10 +42,10 @@ class RemovedProductsPage extends StatelessWidget {
                     final p = products[i];
                     return ListTile(
                       title: Text(brandedName(p.name, p.manufacturer)),
-                      subtitle: Text('${p.stock} ${p.unit} im Bestand'),
+                      subtitle: Text(inStock(p.stock, p.unit)),
                       trailing: TextButton(
                         onPressed: () => _restore(context, p, reload),
-                        child: const Text('Zurückholen'),
+                        child: Text(l10n.restore),
                       ),
                     );
                   },

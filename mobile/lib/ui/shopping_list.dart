@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/shopping_item.dart';
 import '../services/foodstock_api_client.dart';
@@ -25,13 +26,12 @@ class ShoppingListPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Einkaufsliste')),
+      appBar: AppBar(title: Text(l10n.shoppingList)),
       body: TabLoader(
         active: true,
         load: ShoppingService().getItems,
         builder: (context, items, reload) => items.isEmpty
-            ? const EmptyHint('Nichts einzukaufen. Produkte erscheinen hier, sobald ihr Sollbestand unterschritten ist. '
-                'Den Sollbestand stellst du unter „Optionen → Produkte“ ein.')
+            ? EmptyHint(l10n.shoppingEmpty)
             : ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 itemCount: items.length,
@@ -42,7 +42,7 @@ class ShoppingListPage extends StatelessWidget {
                     brandedName(items[i].name, items[i].manufacturer),
                     style: _done(items[i]) ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
                   ),
-                  subtitle: Text('${items[i].quantity} ${items[i].unit}'),
+                  subtitle: Text(amountText(items[i].quantity, items[i].unit)),
                 ),
               ),
       ),

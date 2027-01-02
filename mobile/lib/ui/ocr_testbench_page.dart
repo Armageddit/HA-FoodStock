@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../scan/scan_engine.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/tab_loader.dart' show formatDate;
@@ -47,21 +48,21 @@ class _OcrTestbenchPageState extends State<OcrTestbenchPage> with WidgetsBinding
   Widget build(BuildContext context) {
     final last = _last;
     return Scaffold(
-      appBar: AppBar(title: const Text('OCR-Testlabor')),
+      appBar: AppBar(title: Text(l10n.ocrLab)),
       body: Column(
         children: [
-          Expanded(child: CameraPane(engine: _engine, label: 'MHD in den Rahmen halten', windowHeight: 96)),
+          Expanded(child: CameraPane(engine: _engine, label: l10n.holdDateInFrame, windowHeight: 96)),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('Bestätigtes Datum', style: Theme.of(context).textTheme.labelLarge),
+                Text(l10n.confirmedDate, style: Theme.of(context).textTheme.labelLarge),
                 Text(last?.reading == null ? '–' : formatDate(last!.reading!.date),
                     style: Theme.of(context).textTheme.headlineMedium),
                 if (last?.preview != null)
                   SizedBox(height: 90, child: Image.memory(last!.preview!, fit: BoxFit.contain)),
                 const SizedBox(height: 12),
-                Text('Gelesener Text', style: Theme.of(context).textTheme.labelLarge),
+                Text(l10n.readText, style: Theme.of(context).textTheme.labelLarge),
                 ValueListenableBuilder(
                   valueListenable: _engine.rawText,
                   builder: (_, text, _) => SelectableText(text.isEmpty ? '–' : text),

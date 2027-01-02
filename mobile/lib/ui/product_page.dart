@@ -4,23 +4,25 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import '../models/product.dart';
 import '../models/storage_location.dart';
+import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
-import '../services/outbox.dart';
 import '../services/product_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/correct_stock_dialog.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/product_barcodes.dart';
 import 'widgets/product_image_section.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
-import 'widgets/waiting_bookings.dart' show countBookings;
+import 'widgets/waiting_bookings.dart' show sendWaitingFor;
 
 /// Produkt bearbeiten. Schließt sich nach dem Speichern und nach dem Entfernen.
 class ProductPage extends StatefulWidget {
@@ -32,7 +34,6 @@ class ProductPage extends StatefulWidget {
 
 class _ProductPageState extends State<ProductPage> {
   final _products = ProductService();
-  final _outbox = Outbox();
   late final _name = _field(widget.product.name);
   late final _manufacturer = _field(widget.product.manufacturer);
   late final _category = _field(widget.product.category);
@@ -41,6 +42,11 @@ class _ProductPageState extends State<ProductPage> {
   late int _minimum = widget.product.minimumStock;
   late int? _ideal = widget.product.idealStock;
   late final _packageSize = _field('${widget.product.packageSize ?? 1}');
+
+  /// Was der Server zuletzt genannt hat. Die Felder der Seite vergleichen weiter mit
+  /// `widget.product`, sonst gälte eine fremde Änderung als eigene Eingabe.
+  late Product _product = widget.product;
+  int _merges = 0;
 
   late int _stock = widget.product.stock;
 
@@ -57,7 +63,7 @@ class _ProductPageState extends State<ProductPage> {
   List<StorageLocation>? _locations;
   String? _error, _info;
   final _scroll = ScrollController();
-  bool _saving = false, _searching = false, _checking = false, _changingImage = false;
+  bool _saving = false, _searching = false, _checking = false, _changingImage = false, _changingBarcodes = false;
 
   TextEditingController _field(String? text) =>
       TextEditingController(text: text ?? '')..addListener(() => setState(() {}));
@@ -83,18 +89,21 @@ class _ProductPageState extends State<ProductPage> {
       final locations = await StorageLocationService().getLocations();
       if (mounted) setState(() => _locations = locations);
     } on FoodStockApiException catch (e) {
-      if (mounted) setState(() => _error = 'Lagerorte nicht geladen: ${e.message}');
+      if (mounted) setState(() => _error = l10n.locationsNotLoaded(message: e.message));
     }
   }
 
   /// Holt den Bestand neu. Die Produktliste kann schon älter sein.
   /// Gibt die Fehlermeldung zurück, wenn das nicht klappt.
   Future<String?> _loadStock() async {
+    final before = _product;
     try {
       final product = await _products.getProduct(widget.product.id);
       final packages = await InventoryService().getInventoryForProduct(widget.product.id);
       if (mounted) {
         setState(() {
+          // Ein Barcode, der sich inzwischen geändert hat, ist neuer als diese Antwort.
+          if (identical(before, _product)) _product = product;
           _stock = product.stock;
           _surplus = product.surplus;
           _packages = packages;
@@ -108,18 +117,8 @@ class _ProductPageState extends State<ProductPage> {
 
   /// Was noch wartet, fehlt im Bestand des Servers und käme nach einer
   /// Korrektur ein zweites Mal dazu. Gibt den Grund zurück, wenn etwas bleibt.
-  Future<String?> _sendWaiting() async {
-    await _outbox.flush();
-    final left = _outbox.about(widget.product.id, widget.product.barcode);
-    if (left.isEmpty) return null;
-    final rejected = left.where((b) => b.rejected).firstOrNull;
-    return [
-      '${countBookings(left.length)} für dieses Produkt ${left.length == 1 ? 'ist' : 'sind'} noch nicht beim Server. '
-          'Bis dahin stimmt der Bestand hier nicht.',
-      ?rejected?.error ?? left.first.error ?? _outbox.stopped?.message,
-      if (rejected != null) 'Tippe auf der Startseite auf die wartenden Buchungen, um sie zu klären.',
-    ].join('\n');
-  }
+  Future<String?> _sendWaiting() =>
+      sendWaitingFor(_product, consequence: l10n.stockWrongUntilThen);
 
   /// Korrigieren und Entfernen brauchen den aktuellen Bestand. Ist er nicht zu
   /// bekommen, erscheint der Fehler und es geht nicht weiter.
@@ -158,15 +157,27 @@ class _ProductPageState extends State<ProductPage> {
         _stock = result.stock;
         if (_surplus != null) _surplus = 0;
         _info = result.stock != result.counted
-            ? 'Bestand korrigiert. Inzwischen wurde noch etwas gebucht, jetzt sind es ${result.stock} $unit.'
+            ? l10n.correctedChanged(amount: amountText(result.stock, unit))
             : result.stock == result.before
-                ? 'Die fehlenden Packungen sind ausgetragen. Es bleiben ${result.stock} $unit.'
-                : 'Bestand korrigiert: von ${result.before} auf ${result.stock} $unit.';
+                ? l10n.correctedPackages(amount: amountText(result.stock, unit))
+                : l10n.correctedTo(before: result.before, amount: amountText(result.stock, unit));
       });
     }
     // Auch nach einem Abbruch: Der letzte Versuch kann angekommen sein.
     final error = await _loadStock();
-    if (mounted && error != null) setState(() => _error = 'Bestand nicht aktualisiert: $error');
+    if (mounted && error != null) setState(() => _error = l10n.stockNotUpdated(error: error));
+  }
+
+  /// Das andere Produkt steckt jetzt in diesem, vielleicht auch sein Bild.
+  Future<void> _merged(Product product) async {
+    setState(() {
+      _merges++;
+      _product = product;
+      _stock = product.stock;
+      _surplus = product.surplus;
+    });
+    final error = await _loadStock();
+    if (mounted && error != null) setState(() => _error = l10n.stockNotUpdated(error: error));
   }
 
   Future<void> _remove() async {
@@ -175,15 +186,13 @@ class _ProductPageState extends State<ProductPage> {
     final left = max(_stock, _listed);
     final sure = await confirm(
       context,
-      '„${brandedName(p.name, p.manufacturer)}“ entfernen?',
+      l10n.removeQuestion(name: brandedName(p.name, p.manufacturer)),
       [
         if (left > 0)
-          'Achtung: Davon sind noch $left ${p.unit} eingelagert. '
-              'Sie bleiben unter „Bestand“ stehen, bis sie verbraucht sind.',
-        'Das Produkt verschwindet aus der Produktliste. Dort findest du es im Menü oben rechts unter '
-            '„Entfernte Produkte“ wieder und kannst es zurückholen.',
+          l10n.removeStillStored(n: left, amount: amountText(left, p.unit)),
+        l10n.removeProductHint,
       ].join('\n\n'),
-      'Entfernen',
+      l10n.remove,
     );
     if (!sure || !mounted) return;
     setState(() => _saving = true);
@@ -214,7 +223,7 @@ class _ProductPageState extends State<ProductPage> {
   /// Leer heißt wie überall 1.
   int get _pieces => int.tryParse(_packageSize.text) ?? 1;
 
-  bool get _busy => _saving || _searching || _checking || _changingImage;
+  bool get _busy => _saving || _searching || _checking || _changingImage || _changingBarcodes;
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
@@ -240,7 +249,7 @@ class _ProductPageState extends State<ProductPage> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = e.statusCode == 403 ? 'Produkte ändern dürfen nur Administratoren.' : e.message;
+        _error = e.statusCode == 403 ? l10n.productsAdminsOnly : e.message;
       });
       // Die Meldung steht oben, das geänderte Feld oft weit unten.
       unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut));
@@ -269,20 +278,22 @@ class _ProductPageState extends State<ProductPage> {
     });
     if (error != null) return;
     if (found == null) {
-      setState(() => _info = 'Open Food Facts kennt diesen Barcode nicht.');
+      setState(() => _info = l10n.barcodeUnknownThere);
       return;
     }
     final differences = [
       for (final (label, controller, value) in [
-        ('Name', _name, found.name),
-        ('Marke', _manufacturer, found.manufacturer),
-        ('Kategorie', _category, found.category),
-        if (widget.product.packageSize != null) ('Stück pro Packung', _packageSize, found.packageSize?.toString()),
+        (l10n.name, _name, found.name),
+        (l10n.brand, _manufacturer, found.manufacturer),
+        (l10n.category, _category, found.category),
+        // Ohne Hauptbarcode sucht der Server mit einem weiteren, dessen Größe gehört nicht hierher.
+        if (widget.product.packageSize != null && (widget.product.barcode ?? '').isNotEmpty)
+          (l10n.piecesPerPackage, _packageSize, found.packageSize?.toString()),
       ])
         if (value != null && value != controller.text.trim()) (label, controller, value),
     ];
     if (differences.isEmpty) {
-      setState(() => _info = 'Die Daten stimmen schon mit Open Food Facts überein.');
+      setState(() => _info = l10n.dataUpToDate);
       return;
     }
     final accepted = await showDialog<Set<int>>(
@@ -293,7 +304,7 @@ class _ProductPageState extends State<ProductPage> {
     for (final i in accepted) {
       differences[i].$2.text = differences[i].$3;
     }
-    setState(() => _info = 'Übernommen. Zum Sichern noch „Speichern“ antippen.');
+    setState(() => _info = l10n.acceptedNotSaved);
   }
 
   @override
@@ -301,6 +312,9 @@ class _ProductPageState extends State<ProductPage> {
     const gap = SizedBox(height: 16);
     final locations = _locations ?? const <StorageLocation>[];
     final savedBarcode = widget.product.barcode ?? '', barcode = _barcode.text.trim();
+    final several = _product.extraBarcodes != null; // ab Server 1.0.7
+    final packageSize = _text(_packageSize, l10n.piecesPerPackage, 4,
+        digits: true, hint: l10n.packageSizeHint);
     final canFix = AuthService.isAdmin && ServerVersion.isRecent;
     return PopScope(
       canPop: !_changed && !_saving,
@@ -309,11 +323,11 @@ class _ProductPageState extends State<ProductPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Produkt bearbeiten'),
+          title: Text(l10n.editProduct),
           actions: [
             AdminOnly(
               child: IconButton(
-                tooltip: 'Produkt entfernen',
+                tooltip: l10n.removeProduct,
                 icon: const Icon(Icons.delete_outline),
                 onPressed: _busy ? null : _remove,
               ),
@@ -332,56 +346,58 @@ class _ProductPageState extends State<ProductPage> {
                     if (_error != null) ...[MessageBox(_error!), gap],
                     if (_info != null) ...[MessageBox(_info!, ok: true), gap],
                     ProductImageSection(
-                      product: widget.product,
+                      key: ValueKey(_merges),
+                      product: _product,
                       enabled: !_busy,
                       onBusy: (busy) => setState(() => _changingImage = busy),
                     ),
                     gap,
                     Row(
                       children: [
-                        Expanded(child: Text('Aktuell $_stock ${widget.product.unit} im Bestand')),
+                        Expanded(child: Text(l10n.currentStock(stock: inStock(_stock, widget.product.unit)))),
                         AdminOnly(
                           child: TextButton.icon(
                             onPressed: _busy ? null : _correct,
                             icon: _checking ? const SmallSpinner() : const Icon(Icons.edit_outlined),
-                            label: const Text('Korrigieren'),
+                            label: Text(l10n.correct),
                           ),
                         ),
                       ],
                     ),
                     if (_listed > max(0, _stock))
                       Text(
-                        'Unter „Bestand“ stehen noch $_listed ${widget.product.unit}. '
-                        'FoodStock weiß nicht, welche Packungen davon fehlen.'
-                        '${canFix ? ' Mit „Korrigieren“ kannst du sie austragen.' : ''}',
+                        [
+                          l10n.stillListed(
+                              amount: amountText(_listed, widget.product.unit), app: ApiConfig.productName),
+                          if (canFix) l10n.stillListedFix,
+                        ].join(' '),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     gap,
-                    _text(_manufacturer, 'Marke', 255),
+                    _text(_manufacturer, l10n.brand, 255),
                     gap,
-                    _text(_name, 'Name', 255, hint: 'Ohne Marke. Sie wird überall davor angezeigt.'),
+                    _text(_name, l10n.name, 255, hint: l10n.nameHint),
                     gap,
-                    _text(_category, 'Kategorie', 120),
-                    gap,
-                    _text(_barcode, 'Barcode', 14, digits: true),
-                    if (savedBarcode.isNotEmpty || barcode.isNotEmpty)
+                    _text(_category, l10n.category, 120),
+                    if (!several) ...[gap, _text(_barcode, l10n.barcode, 14, digits: true)],
+                    if (_product.barcodes.isNotEmpty || barcode.isNotEmpty)
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
                           // Der Server sucht mit dem gespeicherten Barcode.
                           onPressed: _busy || barcode != savedBarcode ? null : _refresh,
                           icon: _searching ? const SmallSpinner() : const Icon(Icons.sync),
-                          label: const Text('Daten aktualisieren'),
+                          label: Text(l10n.updateData),
                         ),
                       ),
                     if (barcode != savedBarcode)
-                      const Text('Der Barcode ist geändert. Bitte erst speichern, dann aktualisieren.'),
+                      Text(l10n.saveBarcodeFirst),
                     gap,
                     InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: 'Üblicher Lagerort',
-                        helperText: 'Wird beim Einlagern vorgeschlagen',
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        labelText: l10n.usualLocation,
+                        helperText: l10n.usualLocationHint,
+                        border: const OutlineInputBorder(),
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<int?>(
@@ -389,26 +405,32 @@ class _ProductPageState extends State<ProductPage> {
                           isDense: true,
                           isExpanded: true,
                           items: [
-                            const DropdownMenuItem(child: Text('Keiner')),
+                            DropdownMenuItem(child: Text(l10n.none)),
                             for (final l in locations) DropdownMenuItem(value: l.id, child: Text(l.name)),
                           ],
                           onChanged: _busy || _locations == null ? null : (v) => setState(() => _locationId = v),
                         ),
                       ),
                     ),
-                    if (widget.product.packageSize != null) ...[
+                    if (several) ...[
                       gap,
-                      _text(_packageSize, 'Stück pro Packung', 4,
-                          digits: true, hint: 'Diese Menge wird beim Einlagern vorgeschlagen, z. B. 10 bei Eiern.'),
-                    ],
+                      ProductBarcodes(
+                        product: _product,
+                        main: [_text(_barcode, l10n.mainBarcode, 14, digits: true), gap, packageSize],
+                        enabled: !_busy,
+                        onBusy: (busy) => setState(() => _changingBarcodes = busy),
+                        onChanged: (product) => setState(() => _product = product),
+                        onMerged: _merged,
+                      ),
+                    ] else if (widget.product.packageSize != null) ...[gap, packageSize],
                     const SizedBox(height: 24),
-                    Text('Einkaufsliste', style: Theme.of(context).textTheme.titleMedium),
+                    Text(l10n.shoppingList, style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),
                     _amount(
-                      'Sollbestand',
+                      l10n.minimumStock,
                       _minimum == 0
-                          ? 'Aus: Das Produkt kommt nie auf die Einkaufsliste.'
-                          : 'Sind weniger als $_minimum da, kommt es auf die Einkaufsliste.',
+                          ? l10n.minimumOff
+                          : l10n.minimumOn(n: _minimum),
                       QuantityStepper(
                         value: _minimum,
                         min: 0,
@@ -423,8 +445,8 @@ class _ProductPageState extends State<ProductPage> {
                     if (_minimum > 0) ...[
                       gap,
                       _amount(
-                        'Idealbestand',
-                        'Nachgekauft wird, bis wieder ${_ideal ?? _minimum} da sind.',
+                        l10n.idealStock,
+                        l10n.idealHint(n: _ideal ?? _minimum),
                         QuantityStepper(
                           value: _ideal ?? _minimum,
                           min: _minimum,
@@ -445,7 +467,7 @@ class _ProductPageState extends State<ProductPage> {
                   style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                   onPressed: _changed && !_busy && _name.text.trim().isNotEmpty ? _save : null,
                   icon: _saving ? const SmallSpinner() : const Icon(Icons.save),
-                  label: const Text('Speichern'),
+                  label: Text(l10n.save),
                 ),
               ),
             ),
@@ -502,7 +524,7 @@ class _CompareDialogState extends State<_CompareDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Daten von Open Food Facts'),
+        title: Text(l10n.publicData),
         contentPadding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
         content: SingleChildScrollView(
           child: Column(
@@ -514,16 +536,16 @@ class _CompareDialogState extends State<_CompareDialog> {
                   value: _accepted.contains(i),
                   onChanged: (on) => setState(() => on! ? _accepted.add(i) : _accepted.remove(i)),
                   title: Text('$label: $value'),
-                  subtitle: Text(old.isEmpty ? 'Bisher leer' : 'Bisher: $old'),
+                  subtitle: Text(old.isEmpty ? l10n.beforeEmpty : l10n.before(old: old)),
                 ),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
           FilledButton(
             onPressed: _accepted.isEmpty ? null : () => Navigator.pop(context, _accepted),
-            child: const Text('Übernehmen'),
+            child: Text(l10n.accept),
           ),
         ],
       );

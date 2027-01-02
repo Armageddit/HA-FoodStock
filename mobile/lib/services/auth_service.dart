@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/app_language.dart';
 import '../models/user.dart';
 import 'api_config.dart';
 import 'app_config_storage.dart';
@@ -11,7 +12,10 @@ enum SessionState { none, valid, expired, unreachable }
 class SessionCheck {
   final SessionState state;
   final User? user;
-  final String? message;
+
+  /// Meldung für die Anmeldung. Gebildet wird sie erst beim Anzeigen, denn dort lässt sich die
+  /// Sprache umschalten.
+  final String Function()? message;
   const SessionCheck(this.state, {this.user, this.message});
 }
 
@@ -21,7 +25,7 @@ class AuthService {
   static const _tokenKey = 'foodstock_access_token';
   static const _serverKey = 'foodstock_token_server';
   static const _roleKey = 'foodstock_last_role';
-  static const otherServer = 'Unter dieser Adresse bist du noch nicht angemeldet. Bitte neu anmelden.';
+  static String get otherServer => l10n.otherServerLogin;
 
   /// Wer angemeldet ist, null solange unbekannt.
   static final user = ValueNotifier<User?>(null);
@@ -72,7 +76,7 @@ class AuthService {
     final data = await _api.login(username, password);
     final token = data is Map ? data['access_token'] : null;
     if (token is! String || token.isEmpty) {
-      throw const FoodStockApiException(200, 'Der Server hat keinen Anmelde-Token geliefert.');
+      throw FoodStockApiException(200, l10n.noLoginToken);
     }
     // In dieser Reihenfolge gehört auch nach einem Abbruch nie ein Token zur falschen Adresse.
     await secureStorage.delete(key: _tokenKey);
@@ -92,7 +96,7 @@ class AuthService {
     final token = _api.accessToken;
     final loaded = User.fromJson(await _api.getJson('/auth/me') as Map<String, dynamic>);
     // Nach dem Abmelden oder einem Serverwechsel gilt die Rolle von vorhin nicht mehr.
-    if (!hasToken || token != _api.accessToken) throw const FoodStockApiException(401, 'Bitte neu anmelden.');
+    if (!hasToken || token != _api.accessToken) throw FoodStockApiException(401, l10n.pleaseLogIn);
     user.value = loaded;
     if (loaded.role != _lastRole) {
       _lastRole = loaded.role;
@@ -112,7 +116,7 @@ class AuthService {
     } on FoodStockApiException catch (e) {
       if (e.statusCode != 403) rethrow;
       loadUser().ignore();
-      throw const FoodStockApiException(403, 'Das dürfen nur Administratoren.');
+      throw FoodStockApiException(403, l10n.adminsOnly);
     }
   }
 
@@ -122,16 +126,16 @@ class AuthService {
     if (!hasToken) {
       return _api.accessToken == null
           ? const SessionCheck(SessionState.none)
-          : const SessionCheck(SessionState.expired, message: otherServer);
+          : SessionCheck(SessionState.expired, message: () => otherServer);
     }
     try {
       return SessionCheck(SessionState.valid, user: await loadUser());
     } on FoodStockApiException catch (e) {
       if (e.isUnauthorized) {
         await logout();
-        return const SessionCheck(SessionState.expired, message: 'Anmeldung abgelaufen. Bitte neu anmelden.');
+        return SessionCheck(SessionState.expired, message: () => l10n.sessionExpired);
       }
-      return SessionCheck(SessionState.unreachable, message: e.message);
+      return SessionCheck(SessionState.unreachable, message: () => e.message);
     }
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_language.dart';
 import '../core/app_theme.dart';
 import '../models/dashboard_metrics.dart';
 import '../models/recipe_needs.dart';
@@ -69,7 +70,7 @@ class _HomePageState extends State<HomePage> {
       final prompt = await ProductService().recipePrompt();
       // Erst jetzt lesen: Während der Server antwortet, kann sich die Auswahl ändern.
       await Clipboard.setData(ClipboardData(text: (await RecipeNeeds.load()).addTo(prompt)));
-      message = 'Kopiert. Jetzt in eine KI deiner Wahl einfügen.';
+      message = l10n.promptCopied;
     } on FoodStockApiException catch (e) {
       message = e.message;
     }
@@ -104,7 +105,7 @@ class _HomePageState extends State<HomePage> {
                 child: TextButton.icon(
                   onPressed: () => _open(const MaintenancePage()),
                   icon: const Icon(Icons.build_outlined),
-                  label: const Text('Wartung'),
+                  label: Text(l10n.maintenance),
                 ),
               )
             : const SizedBox.shrink(),
@@ -118,30 +119,31 @@ class _HomePageState extends State<HomePage> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
-        _field('Lebensmittel gesamt', m.inventoryUnits, Icons.inventory_2, Colors.blue, widget.onStock),
-        _field('Abgelaufen', m.expiring.expired, Icons.warning, colors.expired, () => expiring(ExpiryRange.expired)),
-        _field('Dringend (bis 3 Tage)', m.expiring.urgent, Icons.access_time, colors.urgent,
+        _field(l10n.foodTotal, m.inventoryUnits, Icons.inventory_2, Colors.blue, widget.onStock),
+        _field(l10n.expired, m.expiring.expired, Icons.warning, colors.expired, () => expiring(ExpiryRange.expired)),
+        _field(l10n.urgentDays, m.expiring.urgent, Icons.access_time, colors.urgent,
             () => expiring(ExpiryRange.urgent)),
-        _field('Bald (4 bis 7 Tage)', m.expiring.soon, Icons.schedule, colors.soon, () => expiring(ExpiryRange.soon)),
-        _field('Einkaufsliste', m.shoppingItems, Icons.shopping_cart, colors.good,
+        _field(l10n.soonDays, m.expiring.soon, Icons.schedule, colors.soon, () => expiring(ExpiryRange.soon)),
+        _field(l10n.shoppingList, m.shoppingItems, Icons.shopping_cart, colors.good,
             () => _open(const ShoppingListPage())),
         if (m.maintenance case final tasks?)
           ValueListenableBuilder(
             valueListenable: MaintenanceSetting.enabled,
             builder: (_, shown, _) => shown
-                ? _field('Wartung', tasks.due, Icons.build_outlined, tasks.due > 0 ? colors.urgent : colors.good,
+                ? _field(l10n.maintenance, tasks.due, Icons.build_outlined, tasks.due > 0 ? colors.urgent : colors.good,
                     () => _open(const MaintenancePage()),
-                    details: tasks.soon > 0 ? '${tasks.soon} in den nächsten 7 Tagen' : '')
+                    details: tasks.soon > 0 ? l10n.tasksSoon(n: tasks.soon) : '')
                 : const SizedBox.shrink(),
           ),
-        _field('Lagerorte', locations?.length, Icons.location_on, Colors.blueGrey, () => _open(const LocationsPage()),
-            details: locations?.map((l) => l.name).join(', ') ?? 'Nicht geladen'),
+        _field(l10n.storageLocations, locations?.length, Icons.location_on, Colors.blueGrey,
+            () => _open(const LocationsPage()),
+            details: locations?.map((l) => l.name).join(', ') ?? l10n.notLoaded),
         Card(
           clipBehavior: Clip.antiAlias,
           child: ListTile(
             leading: const Icon(Icons.restaurant_menu, size: 32),
-            title: const Text('Rezeptideen'),
-            subtitle: Text(['Vorrat für KI kopieren', if (needs.summary.isNotEmpty) needs.summary].join('\n'),
+            title: Text(l10n.recipeIdeas),
+            subtitle: Text([l10n.copyStockForAi, if (needs.summary.isNotEmpty) needs.summary].join('\n'),
                 maxLines: 3, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.copy),
             onTap: _copyRecipePrompt,

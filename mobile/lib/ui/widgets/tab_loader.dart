@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/app_language.dart';
 import '../../core/app_theme.dart';
 import '../../models/inventory_entry.dart';
 import '../../services/foodstock_api_client.dart';
@@ -79,7 +80,7 @@ class _TabLoaderState<T> extends State<TabLoader<T>> {
       if (e.isOffline && await _showOffline(request)) return;
       error = e.message;
     } catch (e) {
-      error = 'Unerwarteter Fehler: $e';
+      error = l10n.unexpectedError(error: e);
     }
     if (!mounted || request != _request) return;
     setState(() {
@@ -122,7 +123,7 @@ class _TabLoaderState<T> extends State<TabLoader<T>> {
                   _load();
                 },
                 icon: const Icon(Icons.refresh),
-                label: const Text('Erneut versuchen'),
+                label: Text(l10n.tryAgain),
               ),
               ?widget.instead,
             ],
@@ -132,7 +133,7 @@ class _TabLoaderState<T> extends State<TabLoader<T>> {
     }
     return Column(
       children: [
-        if (error != null) Padding(padding: const EdgeInsets.all(8), child: MessageBox('Nicht aktuell: $error')),
+        if (error != null) Padding(padding: const EdgeInsets.all(8), child: MessageBox(l10n.notCurrent(error: error))),
         if (_asOf != null)
           Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: NoteBox.asOf(_asOf!)),
         Expanded(child: RefreshIndicator(onRefresh: _load, child: widget.builder(context, data, _load))),
@@ -154,7 +155,13 @@ class EmptyHint extends StatelessWidget {
 }
 
 String formatDate(DateTime d) =>
-    '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+    l10n.date(d: d.day, dd: _two(d.day), m: '${d.month}', mm: _two(d.month), yyyy: d.year);
+
+String _two(int n) => '$n'.padLeft(2, '0');
+
+/// Im Englischen nur der Kalender: Eingetippt wäre 01/02/2027 nicht eindeutig.
+DatePickerEntryMode get dateEntryMode =>
+    l10n.localeName == 'en' ? DatePickerEntryMode.calendarOnly : DatePickerEntryMode.calendar;
 
 int daysUntil(DateTime d, {DateTime? now}) {
   final n = now ?? DateTime.now();
@@ -166,18 +173,17 @@ Color expiryColor(BuildContext context, DateTime? date) =>
     StatusColors.of(context).forDays(date == null ? null : daysUntil(date));
 
 String expiryText(DateTime? date) {
-  if (date == null) return 'ohne MHD';
+  if (date == null) return l10n.noDate;
   final days = daysUntil(date);
   final when = switch (days) {
-    < -1 => 'seit ${-days} Tagen abgelaufen',
-    -1 => 'gestern abgelaufen',
-    0 => 'läuft heute ab',
-    1 => 'noch 1 Tag',
-    _ => 'noch $days Tage',
+    < -1 => l10n.expiredDays(n: -days),
+    -1 => l10n.expiredYesterday,
+    0 => l10n.expiresToday,
+    _ => l10n.daysLeft(n: days),
   };
   return '${formatDate(date)}, $when';
 }
 
 /// Benennt eine Packung kurz, z. B. „MHD 12.05.2031, Keller“.
 String packageText(InventoryEntry e, String? place) =>
-    [e.expirationDate == null ? 'ohne MHD' : 'MHD ${formatDate(e.expirationDate!)}', ?place].join(', ');
+    [e.expirationDate == null ? l10n.noDate : l10n.bestBefore(date: formatDate(e.expirationDate!)), ?place].join(', ');

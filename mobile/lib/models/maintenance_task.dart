@@ -1,14 +1,22 @@
+import '../core/app_language.dart';
 import 'transaction.dart' show localTime;
 
 /// Zeiteinheiten für den Abstand, benannt wie im Backend.
 enum IntervalUnit {
-  day('Tag', 'Tage', 'jeden'),
-  week('Woche', 'Wochen', 'jede'),
-  month('Monat', 'Monate', 'jeden'),
-  year('Jahr', 'Jahre', 'jedes');
+  day,
+  week,
+  month,
+  year;
 
-  final String one, many, _each;
-  const IntervalUnit(this.one, this.many, this._each);
+  String get one => _word(1);
+  String get many => _word(2);
+
+  String _word(int n) => switch (this) {
+        day => l10n.daysWord(n: n),
+        week => l10n.weeksWord(n: n),
+        month => l10n.monthsWord(n: n),
+        year => l10n.yearsWord(n: n),
+      };
 }
 
 /// Abstand zwischen zwei Terminen, z. B. 4 Wochen.
@@ -20,7 +28,12 @@ class MaintenanceInterval {
   const MaintenanceInterval(this.count, this.unit);
 
   /// „alle 4 Wochen“ oder „jeden Monat“.
-  String get text => count == 1 ? '${unit._each} ${unit.one}' : 'alle $count ${unit.many}';
+  String get text => switch (unit) {
+        IntervalUnit.day => l10n.everyDays(n: count),
+        IntervalUnit.week => l10n.everyWeeks(n: count),
+        IntervalUnit.month => l10n.everyMonths(n: count),
+        IntervalUnit.year => l10n.everyYears(n: count),
+      };
 
   /// Der nächste Termin nach [day], gerechnet wie im Backend: Gibt es den Tag im
   /// Zielmonat nicht, gilt dessen letzter.

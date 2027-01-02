@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/app_language.dart';
 import 'camera_frame.dart';
 import 'scan_camera.dart';
 
@@ -26,7 +27,7 @@ class PluginCameraDriver implements CameraDriver {
   @override
   Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError}) async {
     final cameras = await availableCameras();
-    if (cameras.isEmpty) throw CameraException('noCamera', 'Keine Kamera gefunden');
+    if (cameras.isEmpty) throw CameraException('noCamera', l10n.noCamera);
     if (_closed) return;
     final camera = cameras.firstWhere(
       (c) => c.lensDirection == CameraLensDirection.back,
@@ -40,7 +41,7 @@ class PluginCameraDriver implements CameraDriver {
     );
     _controller = controller;
     controller.addListener(() {
-      if (!_closed && controller.value.hasError) onError(controller.value.errorDescription ?? 'Kamerafehler');
+      if (!_closed && controller.value.hasError) onError(controller.value.errorDescription ?? l10n.cameraError);
     });
     await controller.initialize();
     if (_closed) return;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/storage_location.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
@@ -54,30 +55,30 @@ class _LocationsPageState extends State<LocationsPage> {
   }
 
   Future<void> _add() async {
-    final name = await askForName(context, title: 'Neuer Lagerort');
-    if (name != null) await _change(() => _service.create(name), 'Lagerort angelegt');
+    final name = await askForName(context, title: l10n.newLocation);
+    if (name != null) await _change(() => _service.create(name), l10n.locationCreated);
   }
 
   Future<void> _rename(StorageLocation l) async {
-    final name = await askForName(context, title: 'Lagerort umbenennen', initial: l.name);
-    if (name != null && name != l.name) await _change(() => _service.rename(l.id, name), 'Lagerort umbenannt');
+    final name = await askForName(context, title: l10n.renameLocation, initial: l.name);
+    if (name != null && name != l.name) await _change(() => _service.rename(l.id, name), l10n.locationRenamed);
   }
 
   Future<void> _remove(StorageLocation l) async {
     if (await confirm(
-        context, 'Lagerort „${l.name}“ entfernen?', 'Eingelagerte Produkte bleiben erhalten.', 'Entfernen')) {
-      await _change(() => _service.remove(l.id), 'Lagerort entfernt');
+        context, l10n.removeLocationQuestion(name: l.name), l10n.removeLocationHint, l10n.remove)) {
+      await _change(() => _service.remove(l.id), l10n.locationRemoved);
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Lagerorte')),
+        appBar: AppBar(title: Text(l10n.storageLocations)),
         floatingActionButton: AdminOnly(
           child: FloatingActionButton.extended(
             onPressed: _add,
             icon: const Icon(Icons.add),
-            label: const Text('Hinzufügen'),
+            label: Text(l10n.add),
           ),
         ),
         body: TabLoader(
@@ -85,7 +86,7 @@ class _LocationsPageState extends State<LocationsPage> {
           load: _load,
           reloadOn: _changed,
           builder: (context, locations, _) => locations.isEmpty
-              ? const EmptyHint('Noch keine Lagerorte vorhanden.')
+              ? EmptyHint(l10n.noLocations)
               : ValueListenableBuilder(
                   valueListenable: AuthService.user,
                   builder: (context, _, _) => ListView(
@@ -105,12 +106,12 @@ class _LocationsPageState extends State<LocationsPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    tooltip: '${l.name} umbenennen',
+                    tooltip: l10n.renameItem(name: l.name),
                     icon: const Icon(Icons.edit_outlined),
                     onPressed: () => _rename(l),
                   ),
                   IconButton(
-                    tooltip: '${l.name} entfernen',
+                    tooltip: l10n.removeItem(name: l.name),
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => _remove(l),
                   ),

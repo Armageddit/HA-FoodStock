@@ -213,6 +213,8 @@ void main() {
     expect(vote.add(wrong), isNull);
     expect(vote.add(good), isNull);
     expect(vote.add(null), isNull);
+    expect(vote.add(good), isNull, reason: 'der Widerspruch zählt dagegen');
+    expect(vote.add(good), isNull, reason: 'und zwar doppelt');
     expect(vote.add(good), good);
   });
 
@@ -237,9 +239,33 @@ void main() {
     // Zwei kurze Blicke mit Pause dazwischen zählen nicht zusammen.
     const glances = [0, 50, 700, 750], slow = [0, 600, 1200];
     expect(feed(DateVote(), [for (final t in glances) (t, month)], still: Duration.zero), isNull);
-    expect(feed(DateVote(), [(0, month), (50, month), (1000, month), (1050, month)]), isNull);
+    const unread = [(200, null), (400, null), (600, null), (800, null), (900, null)];
+    expect(feed(DateVote(), [(0, month), (50, month), ...unread, (1000, month), (1050, month)]), isNull);
     // Steht das Bild ruhig, liest vielleicht nur jeder vierte Filter das Datum.
     expect(feed(DateVote(), [for (final t in slow) (t, month.limited(2))]), month.limited(2));
+    // Auf einem langsamen Handy dauert ein Umlauf über eine Sekunde. Liest nur ein Filter den
+    // Monat, kann der Tag ebenso gut fehlen: lieber nichts.
+    List<(int, DateReading?)> everyFifth(int count) =>
+        [for (var i = 0; i < count; i++) (i * 220, i % 5 == 0 ? month.limited(2) : null)];
+    expect(feed(DateVote(), everyFifth(40)), isNull);
+  });
+
+  test('ein Tag in einem der letzten Bilder zählt gegen „nur Monat“', () {
+    final month = DateReading(DateTime(2027, 2, 28), monthOnly: true, confidence: 2);
+    final day = DateReading(DateTime(2027, 2, 14), confidence: 2), other = DateReading(DateTime(2027, 3, 14), confidence: 2);
+    // Ein Filter liest den Tag, die anderen übersehen ihn. 200 ms je Bild
+    DateReading? feed(DateReading seldom) {
+      final vote = DateVote();
+      for (var i = 0; i < 40; i++) {
+        final time = now.add(Duration(milliseconds: i * 200));
+        final result = withClock(Clock.fixed(time), () => vote.add(i % 5 == 1 ? seldom : month));
+        if (result != null) return result;
+      }
+      return null;
+    }
+
+    expect(feed(day), day);
+    expect(feed(other), month, reason: 'ein Tag in einem anderen Monat sagt dazu nichts');
   });
 
   test('was das Herstelldatum sein könnte, zählt erst bei ruhigem Bild', () {
@@ -293,5 +319,80 @@ void main() {
     final sure = DateReading(DateTime(2027, 5, 12), confidence: 3);
     expect(vote.add(sure), isNull);
     expect(vote.add(sure), sure);
+  });
+
+  group('DateVote bei Widerspruch', () {
+    // R ist das richtige Datum, W und V sind falsch gelesen. Ein Muster ist ein Umlauf:
+    // erst das Bild ohne Filter, dann eines je Filter, der Punkt heißt nichts gelesen.
+    final dates = {
+      'R': DateReading(DateTime(2027, 6, 20), confidence: 3),
+      'W': DateReading(DateTime(2027, 5, 20), confidence: 3),
+      'V': DateReading(DateTime(2028, 6, 20), confidence: 3),
+      'M': DateReading(DateTime(2027, 6, 30), monthOnly: true, confidence: 3),
+    };
+    final wrong = dates['W']!;
+
+    /// Was nach höchstens [images] Bildern gilt, und nach wie vielen.
+    (String, int)? feed(String pattern, {String first = '', int images = 200}) {
+      final vote = DateVote();
+      for (var i = 0; i < images; i++) {
+        final sign = i < first.length ? first[i] : pattern[i % pattern.length];
+        final reading = dates[sign]?.limited(i % 5 == 0 ? 3 : 2); // U ist ein unklares Bild
+        if (vote.add(reading, unclear: sign == 'U') != null) return (sign, i + 1);
+      }
+      return null;
+    }
+
+    test('nach einem unklaren Bild zählt bis zum Neubeginn kein Datum', () {
+      // ML Kit liefert die Zeilen nicht in jedem Bild in derselben Reihenfolge.
+      for (final pattern in ['UUUUUUUUUW', 'UUUUW', 'UUW', 'UW']) {
+        expect(feed(pattern), isNull, reason: pattern);
+      }
+      expect(feed('W', first: 'U'), isNull, reason: 'auch nicht, wenn es danach lange eindeutig aussieht');
+
+      final vote = DateVote()..add(null, unclear: true);
+      expect([for (var i = 0; i < 40; i++) ?vote.add(dates['R'])], isEmpty);
+      vote.reset();
+      expect([vote.add(dates['R']), vote.add(dates['R'])], [null, dates['R']]);
+    });
+
+    test('bleibt es dabei, gibt es kein Ergebnis', () {
+      expect(feed('W....'), ('W', 6));
+      // Ob das Bild ohne Filter stimmt oder das mit, ist nicht zu erkennen.
+      for (final pattern in ['W.R..', 'WR...', 'R.W..', 'RW...', '.R.W.', 'W.RR.', 'R.WW.', 'R..WW', 'RWV..']) {
+        expect(feed(pattern), isNull, reason: pattern);
+      }
+    });
+
+    test('ein einzelner Fehler hält nicht lange auf', () {
+      expect(feed('RRRRR', first: '.W'), ('R', 6));
+      expect(feed('R.R..', first: 'W'), ('R', 13));
+      expect(feed('R....', first: '.W'), ('R', 16));
+    });
+
+    test('auch was selten zu lesen ist, gilt irgendwann', () {
+      expect(feed('.R.........'), ('R', 24));
+    });
+
+    test('liest nur einer etwas anderes, gilt das der übrigen, auch wenn es falsch ist', () {
+      expect(feed('WRRRR'), ('R', 15));
+      expect(feed('.RRWR'), ('R', 8));
+      expect(feed('RWWWW'), ('W', 15));
+    });
+
+    test('der Monat desselben Datums ist keiner', () {
+      expect(feed('M.R..'), ('R', 13));
+      expect(feed('..R..'), ('R', 13));
+    });
+
+    test('ein Herstelldatum davor auch nicht', () {
+      final made = DateReading(DateTime(2026, 12, 20), confidence: 3, maybeMade: MaybeMade.likely);
+      final vote = DateVote();
+      for (var i = 0; i < 4; i++) {
+        expect(vote.add(made, still: Duration.zero), isNull);
+      }
+      expect(vote.add(wrong), isNull);
+      expect(vote.add(wrong), wrong);
+    });
   });
 }

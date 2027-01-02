@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import '../models/package_size.dart';
@@ -25,16 +26,21 @@ import '../services/inventory_service.dart';
 import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
+import '../services/public_images.dart';
 import '../services/scan_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
+import 'link_barcode_page.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/package_question.dart';
+import 'widgets/product_barcodes.dart' show sizeText;
 import 'widgets/product_image.dart';
 import 'widgets/product_image_section.dart' show photoProblem, takeProductPhoto;
+import 'widgets/public_picture.dart';
 import 'widgets/server_address.dart';
-import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate, packageText;
+import 'widgets/tab_loader.dart' show dateEntryMode, daysUntil, expiryText, formatDate, packageText;
 import 'widgets/waiting_bookings.dart';
 import 'widgets/waiting_images.dart';
 
@@ -107,6 +113,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   bool get _canSetSize =>
       _lookup == _Lookup.known ? ServerVersion.canChangePackageSize : ServerVersion.hasPackageSize;
 
+  /// Bei einem neuen Produkt steht die Packungsgröße nirgends, also wird gefragt. Auch
+  /// wenn der Server nicht antwortet: Was das Handy nicht kennt, ist fast immer neu, und
+  /// die Menge hängt davon ab. Kennt der Server es doch, behält es seine Packungsgröße.
+  bool get _asksForSize =>
+      _mode == _Mode.stockIn &&
+      (_lookup == _Lookup.suggestion || _lookup == _Lookup.unknown || _lookup == _Lookup.failed) &&
+      _canSetSize &&
+      _chosenSize == null &&
+      _savedSize == 1;
+
   /// Bild zu einem neuen Produkt: eigenes Foto und was gewählt ist.
   Uint8List? _photo;
   _Picture? _chosenPicture;
@@ -134,6 +150,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Änderung am Zoomknopf bleibt je Schritt erhalten.
   final _zoom = {_Step.barcode: 1.0, _Step.date: 2.0};
   int? _locationId;
+  bool _placeChosen = false; // Für diesen Artikel von Hand gewählt, dann gilt das vor seinem üblichen.
 
   /// null, solange sie nicht geladen sind. Dann wird nicht gebucht, sonst
   /// ginge der Lagerort stillschweigend verloren.
@@ -170,7 +187,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Timer? _hintTimer;
 
   bool _foreground = true;
-  bool _phoneCamera = false;
+  bool _phoneCamera = false; // oder etwas anderes verdeckt die Seite
   late final AppLifecycleListener _lifecycle;
 
   // Eine Buchung behält ihre ID, bis sie bestätigt ist oder sich ihr Inhalt ändert.
@@ -210,6 +227,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _syncCamera();
   }
 
+  /// Mit großer Schrift lässt die Bildschirmtastatur für den Hinweis am Knopf keinen Platz.
+  bool _typing = false;
+
+  @override
+  void didChangeMetrics() {
+    final typing = View.of(context).viewInsets.bottom > 0;
+    if (typing != _typing) setState(() => _typing = typing);
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -237,7 +263,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       setState(() {
         _half = null;
         if (_error == message) _error = null;
-        if (booking.sent) _done = '${_confirmed(booking, done)}. Inzwischen gesendet.';
+        if (booking.sent) _done = l10n.sentMeanwhile(what: _confirmed(booking, done));
       });
     }
     final (booking, done) = _late ?? (null, '');
@@ -246,14 +272,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _queued = _late = null;
       if (!booking.sent) return; // Abgelehnt steht es oben, verworfen hat sie der Nutzer selbst.
       _done = _outbox.waiting.isEmpty
-          ? 'Alle wartenden Buchungen sind gesendet.'
-          : '${_confirmed(booking, done)}. Inzwischen gesendet.';
+          ? l10n.allWaitingSent
+          : l10n.sentMeanwhile(what: _confirmed(booking, done));
     });
   }
 
   /// Nach der Frage zum Minus zählt, was der Server verrechnet hat, nicht die Vorschau.
   static String _confirmed(PendingBooking b, String done) =>
-      b.alreadyTaken == null || b.stock == null ? done : '$done, jetzt ${b.stock} im Bestand';
+      b.alreadyTaken == null || b.stock == null ? done : l10n.confirmedStock(what: done, n: b.stock!);
 
   /// Nach der Rückkehr in die App kann der Bestand ein anderer sein. Eingaben
   /// bleiben stehen.
@@ -318,6 +344,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _done = _queued = _late = _half = null;
       _busy = false;
       _shooting = false;
+      _placeChosen = false;
       // Der Lagerort bleibt stehen: beim Auspacken landet oft vieles am selben Ort.
     });
     _ean.clear();
@@ -337,7 +364,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _lookUp();
   }
 
-  /// Zwei Packungen nebeneinander: nicht raten, sondern fragen.
+  /// Mehrere Barcodes, aber weder angetippt noch einen in die Mitte gehalten: nicht raten, sondern fragen.
   void _severalBarcodes(List<BarcodeHit> hits) {
     if (!mounted) return;
     HapticFeedback.mediumImpact();
@@ -359,10 +386,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       final result = known == null ? await _scan.lookup(code) : null;
       final product = known?.$1 ?? result?.product ?? result?.suggestion;
       final name = product?.name ?? '';
-      return name.isEmpty ? 'Unbekanntes Produkt' : brandedName(name, product?.manufacturer);
+      return name.isEmpty ? l10n.unknownProduct : brandedName(name, product?.manufacturer);
     } on FoodStockApiException {
       final product = (await _findOffline(code))?.$1;
-      return product == null ? 'Name nicht abrufbar' : brandedName(product.name ?? '', product.manufacturer);
+      return product == null ? l10n.nameNotAvailable : brandedName(product.name ?? '', product.manufacturer);
     }
   }
 
@@ -370,7 +397,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     FocusScope.of(context).unfocus();
     final code = _ean.text.trim();
     if (code.length < 4) {
-      setState(() => _error = 'Die EAN ist zu kurz.');
+      setState(() => _error = l10n.eanTooShort);
       return;
     }
     _barcodeFound(code);
@@ -391,13 +418,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!_api.reachable) await _showOffline(run);
     try {
       // Erst senden, was zu diesem Artikel wartet, sonst fehlt es im Bestand.
-      if (_waitingFor(code).isNotEmpty) {
+      final before = _outbox.waiting.isEmpty ? null : (await OfflineCache.find(code))?.$1;
+      if (_waitingFor(code, before).isNotEmpty) {
         await _outbox.flush();
         if (!_api.reachable) await _showOffline(run);
       }
       // Nebenher, damit es beim Einlagern nicht bremst. Vielleicht ist der Server inzwischen neuer.
       final version =
-          _mode == _Mode.stockOut || !ServerVersion.canChangePackageSize ? ServerVersion.refresh() : null;
+          _mode == _Mode.stockOut || !ServerVersion.hasSeveralBarcodes ? ServerVersion.refresh() : null;
       final result = await _scan.lookup(code);
       final id = result.product?.id;
       // Vor der Rückfrage zum Minus und der nach der Packungsgröße muss klar sein,
@@ -409,7 +437,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (!mounted || run != _run || _busy) return;
       _seen = DateTime.now();
       setState(() => _apply(result.product ?? result.suggestion, entries,
-          known: id != null, sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
+          known: id != null,
+          size: result.packageSize ?? result.product?.packageSize,
+          sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
+      // Schon während der Suche nach dem MHD, dann ist es im Formular gleich zu sehen.
+      if (_mode == _Mode.stockIn && _asksForPicture && _hasPublicPicture) {
+        PublicImages.load(_product!.remoteImageUrl!).ignore();
+      }
       if (result.product case final product?) await OfflineCache.remember(product);
       if (_locations == null) await _loadLocations();
     } on FoodStockApiException catch (e) {
@@ -423,7 +457,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   /// Zeigt, was auf dem Handy bekannt ist. Steht es schon da, ändert sich nichts.
-  Future<void> _showOffline(int run, [String message = 'Server nicht erreichbar. WLAN oder VPN prüfen.']) async {
+  Future<void> _showOffline(int run, [String? message]) async {
     final found = await _findOffline(_ean.text);
     if (!mounted || run != _run || _busy || _asOf != null) return;
     setState(() {
@@ -433,9 +467,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           return;
         }
         _lookup = _Lookup.failed;
-        _error = message;
+        _error = message ?? l10n.serverOffline;
       } else {
-        _apply(found.$1, found.$2, known: true, asOf: found.$3);
+        _apply(found.$1, found.$2, known: true, size: found.$1.sizeOf(_ean.text), asOf: found.$3);
       }
     });
   }
@@ -455,19 +489,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     return (product, const <InventoryEntry>[], own.createdAt);
   }
 
-  List<PendingBooking> _waitingFor(String code) =>
-      [for (final b in _outbox.waiting) if (b.barcode == code && !b.rejected) b];
+  /// Was für den Artikel mit diesem Barcode wartet, auch über andere Barcodes von [product].
+  List<PendingBooking> _waitingFor(String code, [ProductSuggestion? product]) =>
+      [for (final b in _outbox.waiting) if (!b.rejected && b.isFor(product?.id, [code, ...?product?.barcodes])) b];
 
-  void _apply(ProductSuggestion? product, List<InventoryEntry> entries, {required bool known, DateTime? asOf, int? sizeHint}) {
+  /// [size] ist die Packungsgröße zum gescannten Barcode, nicht die vom Hauptbarcode.
+  void _apply(ProductSuggestion? product, List<InventoryEntry> entries,
+      {required bool known, int? size, DateTime? asOf, int? sizeHint}) {
     final again = _lookup == _Lookup.known;
-    final waiting = _waitingFor(_ean.text);
+    final waiting = _waitingFor(_ean.text, product);
     _product = product;
     _entries = stockAfter(entries, waiting);
     final lost = _packageId != null && (_package == null || !ServerVersion.isRecent);
     if (lost) _packageId = null;
     if (_mode == _Mode.stockOut && _quantity > _available && _entries.isNotEmpty) _quantity = _available;
     _asOf = asOf;
-    _error = lost ? 'Die gewählte Packung steht nicht mehr zur Wahl. $_firstAgain' : null;
+    _error = lost ? '${l10n.packageNotAvailable} $_firstAgain' : null;
     final stock = product?.stock ?? 0;
     // Auf dem Handy sind die Packungen neuer als die Produkte. Ein Minus steht aber nur dort.
     final server = asOf == null
@@ -489,12 +526,55 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (_name.text.trim().isEmpty) _name.text = name;
       if (_brand.text.trim().isEmpty) _brand.text = firstEntry(product?.manufacturer) ?? '';
     }
-    _savedSize = waiting.map((b) => b.packageSize).nonNulls.lastOrNull ?? (known ? product?.packageSize : null) ?? 1;
+    final chosen = waiting.where((b) => b.barcode == _ean.text).map((b) => b.packageSize).nonNulls.lastOrNull;
+    _savedSize = chosen ?? (known ? size : null) ?? 1;
     _sizeHint = sizeHint;
+    if (known && !again && _chosenSize == 1 && _savedSize > 1) {
+      // Die 1 galt einem Produkt, das neu schien. Am bekannten soll sie nichts ändern.
+      _chosenSize = null;
+      _quantity = quantityForSize(_quantity, from: 1, to: _savedSize, byHand: _byHand);
+    }
     if (_mode == _Mode.stockIn && !_quantityChosen) _quantity = _size;
-    if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
+    if (again || _placeChosen && _hasLocation(_locationId)) return;
     final standard = product?.defaultStorageLocationId;
     if (_hasLocation(standard)) _locationId = standard;
+  }
+
+  /// Ein unbekannter Barcode kann auf einer anderen Packung eines vorhandenen Produkts
+  /// stehen. Nur wenn der Server geantwortet hat, ist er wirklich unbekannt.
+  bool get _canLink =>
+      ServerVersion.hasSeveralBarcodes && (_lookup == _Lookup.suggestion || _lookup == _Lookup.unknown);
+
+  Widget _linkButton() => Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: _busy || _phoneCamera ? null : _link,
+          icon: const Icon(Icons.link),
+          label: Text(l10n.linkToProduct),
+        ),
+      );
+
+  /// Danach geht es mit dem bekannten Produkt weiter, das MHD bleibt stehen.
+  Future<void> _link() async {
+    if (_phoneCamera) return; // Zweimal getippt, bevor der Knopf gesperrt war.
+    final run = _run;
+    setState(() => _phoneCamera = true); // Hinter der Auswahl bleibt die Kamera aus.
+    _syncCamera();
+    final size = await Navigator.push(
+        context,
+        MaterialPageRoute<int>(
+            builder: (_) => LinkBarcodePage(barcode: _ean.text, size: _chosenSize, suggestion: _sizeHint)));
+    _phoneCamera = false;
+    if (!mounted) return;
+    final linked = size != null && run == _run;
+    setState(() {
+      if (!linked) return;
+      _operationIds.clear();
+      if (_quantityChosen) _quantity = quantityForSize(_quantity, from: _size, to: size, byHand: _byHand);
+      _chosenSize = null;
+    });
+    _syncCamera();
+    if (linked) await _lookUp();
   }
 
   /// Nur für Administratoren.
@@ -507,7 +587,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     try {
       await ProductService().restore(_product!.id!, _product!.name ?? '');
       _product = ProductSuggestion.fromJson({..._product!.toJson(), 'active': true});
-      _done = '$_title ist wieder da';
+      _done = l10n.isBackShort(name: _title);
       await OfflineCache.remember(_product!);
     } on FoodStockApiException catch (e) {
       error = e.message;
@@ -525,7 +605,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _setLocations(await _locationService.getLocations());
     } on FoodStockApiException catch (e) {
       if (_locations == null) _setLocations(await OfflineCache.readLocations());
-      if (mounted && _locations == null) setState(() => _error = 'Lagerorte nicht geladen: ${e.message}');
+      if (mounted && _locations == null) setState(() => _error = l10n.locationsNotLoaded(message: e.message));
     }
   }
 
@@ -539,13 +619,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     });
   }
 
+  void _choosePlace(int? id) {
+    _locationId = id;
+    _placeChosen = true;
+  }
+
   Future<void> _addLocation() async {
-    final name = await askForName(context, title: 'Neuer Lagerort');
+    final name = await askForName(context, title: l10n.newLocation);
     if (name == null) return;
     try {
       final created = await _locationService.create(name);
       await _loadLocations();
-      if (mounted) setState(() => _locationId = created.id);
+      if (mounted) setState(() => _choosePlace(created.id));
     } on FoodStockApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -570,7 +655,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     try {
       capture = await _engine.captureDate();
     } catch (_) {
-      if (mounted) _error = 'Die Kamera hat kein Bild geliefert. Bitte noch einmal versuchen.';
+      if (mounted) _error = l10n.cameraNoImage;
     }
     if (!mounted || run != _run) return;
     setState(() => _shooting = false);
@@ -596,7 +681,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         }
       }
     } catch (e) {
-      if (mounted) _error = 'Foto konnte nicht ausgewertet werden: $e';
+      if (mounted) _error = l10n.photoNotRead(error: e);
     }
     _phoneCamera = false;
     if (!mounted) return;
@@ -623,7 +708,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     try {
       photo = await takeProductPhoto();
     } catch (e) {
-      error = photoProblem(e) ?? 'Das Foto hat nicht geklappt: $e';
+      error = photoProblem(e) ?? l10n.photoFailed(error: e);
     }
     _phoneCamera = false;
     if (!mounted) return;
@@ -647,7 +732,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       initialDate: initial,
       firstDate: first,
       lastDate: last,
-      helpText: 'Mindesthaltbarkeitsdatum',
+      initialEntryMode: dateEntryMode,
+      helpText: l10n.bestBeforeDate,
     );
     if (picked != null && mounted) _acceptDate(picked);
   }
@@ -674,13 +760,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Was vor dem Einlagern noch fehlt, in Worten für den Hinweis am Knopf.
   List<String> get _missing => [
-        if (_removed) 'Zurückholen des Produkts',
-        if (_name.text.trim().length < 2) 'Produktname',
-        if (_date == null && !_noDate) 'MHD',
+        if (_removed) l10n.missingRestore,
+        if (_name.text.trim().isEmpty) l10n.missingName,
+        if (_date == null && !_noDate) l10n.missingDate,
+        if (_asksForSize) l10n.missingSize,
         if (_locations == null)
-          'Lagerorte vom Server'
+          l10n.missingLocations
         else if (_locationId == null && _locations!.isNotEmpty)
-          'Lagerort',
+          l10n.missingLocation,
       ];
 
   int get _inStock => _entries.fold(0, (sum, e) => sum + e.quantity);
@@ -698,7 +785,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           _entries.any((e) => e.isStored) &&
           {for (final e in _entries) (e.expirationDate, e.storageLocationId)}.length > 1;
 
-  static const _firstAgain = 'Jetzt gilt wieder die zuerst ablaufende.';
+  static String get _firstAgain => l10n.firstAgain;
 
   Map<int, String> get _places => {for (final l in _locations ?? const <StorageLocation>[]) l.id: l.name};
 
@@ -733,23 +820,24 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           _done = _confirmed(booking, done);
         } else if (booking.taken && booking.error != null) {
           // Nur bei „Geöffnet“: Die Entnahme ist gebucht und lässt sich nicht zurücknehmen.
-          final message = '1 × ${booking.title} ist entnommen, aber noch nicht mit neuem MHD zurückgebucht: '
-              '${booking.error} Du findest es bei den wartenden Buchungen.';
+          final message = l10n.openedHalf(title: booking.title, error: booking.error!);
           _error = message;
           _half = (booking, done, message);
         } else {
           _late = (booking, done);
           final already = booking.alreadyTaken ?? 0;
-          _queued = '$done${already > 0 ? ', $already davon schon entnommen' : ''}. Auf dem Handy gespeichert, wird '
-              '${_outbox.isBlocked(booking) ? 'nach der abgelehnten Buchung davor' : 'später'} gesendet.'
-              '${booking.error == null ? '' : ' Grund: ${booking.error}'}';
+          _queued = [
+            '${[done, if (already > 0) l10n.alreadyTaken(n: already)].join(', ')}.',
+            _outbox.isBlocked(booking) ? l10n.queuedBehindRefused : l10n.queuedLater,
+            if (booking.error case final error?) l10n.reasonIs(reason: error),
+          ].join(' ');
         }
       });
     } on FoodStockApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e.isOffline ? '${e.message} Deine Eingaben sind noch da.' : e.message;
+        _error = e.isOffline ? l10n.inputKept(message: e.message) : e.message;
       });
       if (booking.inventoryId == null || (e.statusCode != 404 && e.statusCode != 409)) return;
       // Der gezeigte Bestand stimmt nicht mehr. Der Grund bleibt beim Neuladen stehen.
@@ -800,7 +888,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       // Hinter der Frage kann neu geladen worden sein. Zuerst der Lagerort, sonst gälte beim
       // zweiten Anlauf schon der übliche als gewählt.
       if (place != _locationId) {
-        setState(() => _error = 'Den gewählten Lagerort gibt es nicht mehr. Bitte prüfen und noch einmal einlagern.');
+        setState(() => _error = l10n.locationGone);
         return;
       }
       if (missing != _missingStock) return _store(); // Die Frage war eine andere.
@@ -813,12 +901,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         alreadyTaken: already,
         locationId: _locationId,
       ),
-      '$_quantity × $_title eingelagert',
+      l10n.storedDone(n: _quantity, title: _title),
     );
   }
 
   Future<void> _take() =>
-      _book(_booking(takeId: _operationId('take $_quantity $_packageId')), '$_quantity × $_title ausgelagert');
+      _book(_booking(takeId: _operationId('take $_quantity $_packageId')),
+          l10n.takenOutDone(n: _quantity, title: _title));
 
   /// Geöffnet: ein Stück entnehmen und mit kürzerem MHD wieder einlagern.
   Future<void> _open() async {
@@ -834,7 +923,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         until: until,
         locationId: source.storageLocationId,
       ),
-      '$_title geöffnet, haltbar bis ${formatDate(until)}',
+      l10n.openedDone(title: _title, date: formatDate(until)),
     );
   }
 
@@ -845,10 +934,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final height = MediaQuery.sizeOf(context).height;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scannen'),
+        // Neben „Neu beginnen“ ist je nach Sprache wenig Platz. Lieber kleiner als abgeschnitten.
+        title: FittedBox(fit: BoxFit.scaleDown, child: Text(l10n.scan)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          tooltip: 'Zur Startseite',
+          tooltip: l10n.toStart,
           onPressed: widget.onNavigateToHome,
         ),
         actions: [
@@ -859,7 +949,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               child: TextButton.icon(
                 onPressed: _busy ? null : _reset,
                 icon: const Icon(Icons.restart_alt),
-                label: const Text('Neu beginnen'),
+                label: Text(l10n.startOver),
               ),
             ),
         ],
@@ -874,9 +964,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: SegmentedButton<_Mode>(
-                      segments: const [
-                        ButtonSegment(value: _Mode.stockIn, label: Text('Einlagern'), icon: Icon(Icons.south)),
-                        ButtonSegment(value: _Mode.stockOut, label: Text('Auslagern'), icon: Icon(Icons.north)),
+                      segments: [
+                        ButtonSegment(value: _Mode.stockIn, label: Text(l10n.store), icon: const Icon(Icons.south)),
+                        ButtonSegment(value: _Mode.stockOut, label: Text(l10n.takeOut), icon: const Icon(Icons.north)),
                       ],
                       selected: {_mode},
                       onSelectionChanged: _busy ? null : (s) => _reset(mode: s.first),
@@ -888,7 +978,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   if (_step == _Step.barcode)
                     SizedBox(
                       height: height * 0.46,
-                      child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten. Bei mehreren zählt die Mitte.'),
+                      child: CameraPane(engine: _engine, label: l10n.holdBarcode),
                     ),
                   if (_step == _Step.choose) _chooseBarcode(),
                   if (_step == _Step.date) ..._dateCamera(height),
@@ -916,10 +1006,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           children: [
             NoteBox(
               [
-                '„$_title“ wurde aus der Produktliste entfernt.',
+                l10n.removedFromList(name: _title),
                 _mode == _Mode.stockIn
-                    ? 'Einlagern geht erst, wenn ein Administrator es zurückholt.'
-                    : 'Was noch da ist, kannst du auslagern.',
+                    ? l10n.removedCannotStore
+                    : l10n.removedCanTakeOut,
               ].join(' '),
               icon: Icons.visibility_off_outlined,
             ),
@@ -929,7 +1019,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 child: TextButton.icon(
                   onPressed: _busy ? null : _restore,
                   icon: const Icon(Icons.undo),
-                  label: const Text('Zurückholen'),
+                  label: Text(l10n.restore),
                 ),
               ),
             ),
@@ -946,13 +1036,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('${_choices.length} Barcodes im Bild', style: theme.textTheme.titleMedium),
-            const Text('Welchen Artikel meinst du?'),
+            Text(l10n.severalBarcodes(n: _choices.length), style: theme.textTheme.titleMedium),
+            Text(l10n.whichItem),
             const SizedBox(height: 8),
             for (final (position, hit) in _choices)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(_choiceNames[hit.value] ?? 'Name wird gesucht …'),
+                title: Text(_choiceNames[hit.value] ?? l10n.searchingName),
                 subtitle: Text('$position, ${hit.value}'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _barcodeFound(hit.value),
@@ -961,7 +1051,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             OutlinedButton.icon(
               onPressed: _reset,
               icon: const Icon(Icons.replay),
-              label: const Text('Neu scannen'),
+              label: Text(l10n.scanAgain),
             ),
           ],
         ),
@@ -977,10 +1067,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             builder: (_, hint, _) => CameraPane(
               engine: _engine,
               label: switch (hint) {
-                DateHint.none => 'MHD mittig in den Rahmen halten',
-                DateHint.nearEdge => 'Datum weiter in die Mitte halten',
-                DateHint.sideways => 'Packung oder Handy drehen',
-                DateHint.holdStill => 'Ruhig halten',
+                DateHint.none => l10n.holdDate,
+                DateHint.nearEdge => l10n.dateNearEdge,
+                DateHint.sideways => l10n.dateSideways,
+                DateHint.holdStill => l10n.dateHoldStill,
               },
               windowHeight: 96,
             ),
@@ -992,8 +1082,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_showDateHint) ...[
-                const Text(
-                  'Noch kein Datum erkannt. Licht einschalten, Abstand ändern oder das Datum von Hand wählen.',
+                Text(
+                  l10n.noDateYet,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
@@ -1001,7 +1091,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               FilledButton.icon(
                 onPressed: _shooting ? null : _shoot,
                 icon: _shooting ? const SmallSpinner() : const Icon(Icons.camera_alt),
-                label: const Text('Foto auswerten'),
+                label: Text(l10n.takeDatePhoto),
               ),
               _dateAlternatives(),
               if (_debug)
@@ -1021,12 +1111,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           TextButton.icon(
             onPressed: _shooting ? null : _pickDate,
             icon: const Icon(Icons.edit_calendar),
-            label: const Text('Von Hand'),
+            label: Text(l10n.byHand),
           ),
           TextButton.icon(
             onPressed: _shooting ? null : _photoWithPhoneCamera,
             icon: const Icon(Icons.photo_camera_outlined),
-            label: const Text('Handy-Kamera'),
+            label: Text(l10n.phoneCamera),
           ),
           TextButton(
             onPressed: _shooting
@@ -1036,7 +1126,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     _noDate = true;
                     _goTo(_Step.form);
                   },
-            child: const Text('Ohne MHD'),
+            child: Text(l10n.withoutDate),
           ),
         ],
       );
@@ -1062,41 +1152,39 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               ),
             const SizedBox(height: 12),
             if (reading != null) ...[
-              Text('Erkanntes Datum', textAlign: TextAlign.center, style: theme.textTheme.labelLarge),
+              Text(l10n.foundDate, textAlign: TextAlign.center, style: theme.textTheme.labelLarge),
               Text(formatDate(reading.date), textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
               if (reading.monthOnly)
-                const Text(
-                  'Nur Monat und Jahr gelesen, deshalb gilt der letzte Tag. Steht auf der Packung auch ein Tag? '
-                  'Dann bitte neu aufnehmen.',
+                Text(
+                  l10n.monthOnly,
                   textAlign: TextAlign.center,
                 ),
               if (reading.yearAdded)
                 Text(
-                  'Kein Jahr gelesen, deshalb ist ${reading.date.year} ergänzt. Steht auf der Packung ein Jahr? '
-                  'Dann bitte neu aufnehmen.',
+                  l10n.yearAdded(year: reading.date.year),
                   textAlign: TextAlign.center,
                 ),
               if (daysUntil(reading.date) <= 0)
                 Text(expiryText(reading.date),
                     textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
               if (reading.maybeMade == MaybeMade.likely)
-                const Text(
-                  'Ist das vielleicht das Herstelldatum? Dann bitte das MHD neu aufnehmen.',
+                Text(
+                  l10n.maybeMade,
                   textAlign: TextAlign.center,
                 ),
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: () => _acceptDate(reading.date),
                 icon: const Icon(Icons.check),
-                label: const Text('Übernehmen'),
+                label: Text(l10n.accept),
               ),
             ] else
-              Text('Kein Datum erkannt.', textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+              Text(l10n.noDateFound, textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _retakeDate,
               icon: const Icon(Icons.replay),
-              label: const Text('Neu aufnehmen'),
+              label: Text(l10n.retake),
             ),
             _dateAlternatives(),
             if (_debug) SelectableText('OCR: ${capture.text}'),
@@ -1118,10 +1206,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(14)],
         onSubmitted: (_) => _submitEan(),
         decoration: InputDecoration(
-          labelText: _step == _Step.barcode ? 'EAN von Hand eingeben' : 'EAN',
+          labelText: _step == _Step.barcode ? l10n.eanByHand : 'EAN',
           border: const OutlineInputBorder(),
           suffixIcon: _step == _Step.barcode
-              ? IconButton(tooltip: 'EAN suchen', onPressed: _submitEan, icon: const Icon(Icons.search))
+              ? IconButton(tooltip: l10n.searchEan, onPressed: _submitEan, icon: const Icon(Icons.search))
               : null,
         ),
       ),
@@ -1134,7 +1222,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           child: TextButton.icon(
             onPressed: _busy ? null : _lookUp,
             icon: const Icon(Icons.refresh),
-            label: const Text('Produkt erneut suchen'),
+            label: Text(l10n.searchAgain),
           ),
         ),
       if (_lookup == _Lookup.loading) ...[gap, const Center(child: CircularProgressIndicator())],
@@ -1151,10 +1239,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             controller: _brand,
             readOnly: _busy,
             maxLength: 255,
-            decoration: const InputDecoration(
-              labelText: 'Marke',
+            decoration: InputDecoration(
+              labelText: l10n.brand,
               counterText: '',
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
             ),
           ),
           gap,
@@ -1172,14 +1260,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 maxLength: _lookup == _Lookup.known ? null : 255,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: 'Produkt',
+                  labelText: l10n.product,
                   counterText: '',
                   helperText: switch (_lookup) {
-                    _Lookup.known => '${_removed ? 'Entfernt' : 'Bekannt'}, aktuell $_stock im Bestand',
-                    _Lookup.suggestion => 'Neu. Vorschlag von Open Food Facts, bitte prüfen',
-                    _Lookup.unknown => 'Neues Produkt, bitte Namen eingeben',
-                    _ => 'Bitte Marke und Namen eingeben. '
-                        'Kennt der Server den Barcode schon, gilt das vorhandene Produkt.',
+                    _Lookup.known => _removed ? l10n.productRemoved(n: _stock) : l10n.productKnown(n: _stock),
+                    _Lookup.suggestion => l10n.productSuggested,
+                    _Lookup.unknown => l10n.productNew,
+                    _ => l10n.productOffline,
                   },
                   helperMaxLines: 3,
                   border: const OutlineInputBorder(),
@@ -1188,6 +1275,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             ),
           ],
         ),
+        if (_canLink) _linkButton(),
         gap,
         if (_step == _Step.form) ...[
           Row(
@@ -1196,12 +1284,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 child: OutlinedButton.icon(
                   onPressed: _busy ? null : _pickDate,
                   icon: const Icon(Icons.event),
-                  label: Text(_date == null ? 'Ohne MHD' : 'MHD ${formatDate(_date!)}'),
+                  label: Text(_date == null ? l10n.withoutDate : l10n.bestBeforeOn(date: formatDate(_date!))),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton.filledTonal(
-                tooltip: 'MHD neu aufnehmen',
+                tooltip: l10n.retakeDate,
                 onPressed: _busy ? null : _retakeDate,
                 icon: const Icon(Icons.camera_alt),
               ),
@@ -1209,29 +1297,40 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
           gap,
         ],
-        _quantityRow(maxQuantity),
-        ..._packageFields(),
+        // Die Menge kommt erst nach der Antwort: Mit ihr wird aus 1 eine ganze Packung, und
+        // wer vorher für zwei Kartons 2 einstellt, hätte sonst 2 einzelne Stück.
+        if (_asksForSize)
+          PackageQuestion(
+            suggestion: _sizeHint,
+            enabled: !_busy,
+            onAnswer: _setSize,
+            onOther: _askSize,
+          )
+        else ...[
+          _quantityRow(maxQuantity),
+          ..._packageFields(),
+        ],
         gap,
         Row(
           children: [
             Expanded(
               child: InputDecorator(
-                decoration: const InputDecoration(labelText: 'Lagerort', border: OutlineInputBorder()),
+                decoration: InputDecoration(labelText: l10n.storageLocation, border: const OutlineInputBorder()),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<int>(
                     value: _locationId,
                     isDense: true,
                     isExpanded: true,
                     hint: Text(switch (_locations) {
-                      null => 'Nicht geladen',
-                      [] => 'Keine vorhanden',
-                      _ => 'Bitte wählen',
+                      null => l10n.notLoaded,
+                      [] => l10n.noneAvailable,
+                      _ => l10n.pleaseChoose,
                     }),
                     items: [
                       for (final l in _locations ?? const <StorageLocation>[])
                         DropdownMenuItem(value: l.id, child: Text(l.name)),
                     ],
-                    onChanged: _busy ? null : (v) => setState(() => _locationId = v),
+                    onChanged: _busy ? null : (v) => setState(() => _choosePlace(v)),
                   ),
                 ),
               ),
@@ -1239,13 +1338,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             const SizedBox(width: 8),
             if (_locations == null)
               IconButton.filledTonal(
-                tooltip: 'Lagerorte neu laden',
+                tooltip: l10n.reloadLocations,
                 onPressed: _busy ? null : _loadLocations,
                 icon: const Icon(Icons.refresh),
               )
             else
               IconButton.filledTonal(
-                tooltip: 'Lagerort hinzufügen',
+                tooltip: l10n.addLocation,
                 onPressed: _busy ? null : _addLocation,
                 icon: const Icon(Icons.add_location_alt),
               ),
@@ -1269,13 +1368,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           contentPadding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
         );
+    final own = _picture == _Picture.photo;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: InputDecorator(
-        decoration: const InputDecoration(labelText: 'Produktbild', border: OutlineInputBorder()),
+        decoration: InputDecoration(labelText: l10n.productPicture, border: const OutlineInputBorder()),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (own) ...[
+              PreviewFrame(child: PreviewFrame.picture(context, _photo!, label: l10n.ownPhoto)),
+              TextButton.icon(
+                onPressed: enabled ? _takePicture : null,
+                icon: const Icon(Icons.replay),
+                label: Text(l10n.retake),
+              ),
+            ] else if (_hasPublicPicture)
+              // Abgewählt bleibt es blass stehen, damit man es sich anders überlegen kann.
+              Opacity(
+                opacity: _picture == _Picture.public ? 1 : 0.4,
+                child: PublicPicture(_product!.remoteImageUrl!),
+              ),
             RadioGroup(
               groupValue: _picture,
               onChanged: (picture) => picture == _Picture.photo && _photo == null
@@ -1283,30 +1395,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   : setState(() => _chosenPicture = picture),
               child: Column(
                 children: [
-                  if (_hasPublicPicture) option(_Picture.public, 'Bild von Open Food Facts', Icons.image_search),
+                  if (_hasPublicPicture) option(_Picture.public, l10n.publicPicture, Icons.image_search),
                   _photo == null
-                      ? option(_Picture.photo, 'Foto aufnehmen', Icons.photo_camera_outlined)
-                      : option(_Picture.photo, 'Eigenes Foto', Icons.photo_outlined),
-                  option(_Picture.none, 'Kein Bild', Icons.hide_image_outlined),
+                      ? option(_Picture.photo, l10n.takePhoto, Icons.photo_camera_outlined)
+                      : option(_Picture.photo, l10n.ownPhoto, Icons.photo_outlined),
+                  option(_Picture.none, l10n.noPictureChoice, Icons.hide_image_outlined),
                 ],
               ),
             ),
-            if (_picture == _Picture.photo)
-              Wrap(
-                spacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(_photo!, height: 96, fit: BoxFit.contain, cacheHeight: 288),
-                  ),
-                  TextButton.icon(
-                    onPressed: enabled ? _takePicture : null,
-                    icon: const Icon(Icons.replay),
-                    label: const Text('Neu aufnehmen'),
-                  ),
-                ],
-              ),
           ],
         ),
       ),
@@ -1317,16 +1413,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (_lookup == _Lookup.failed) {
       return [
         if (!_api.reachable)
-          const Text('Ohne Verbindung lassen sich nur Artikel auslagern, die auf dem Handy bekannt sind.'),
+          Text(l10n.offlineTakeOutOnly),
       ];
     }
     final theme = Theme.of(context);
     if (_entries.isEmpty) {
       return [
         if (_name.text.isNotEmpty) Text(_name.text, style: theme.textTheme.titleLarge),
-        const Text('Dieses Produkt ist aktuell nicht eingelagert.'),
+        Text(l10n.notInStock),
+        if (_canLink) _linkButton(),
         gap,
-        FilledButton.tonal(onPressed: _reset, child: const Text('Nächstes Produkt')),
+        FilledButton.tonal(onPressed: _reset, child: Text(l10n.nextProduct)),
       ];
     }
     final places = _places;
@@ -1340,7 +1437,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(_name.text, style: theme.textTheme.titleLarge),
-                Text('$_inStock ${_entries.first.unit} im Bestand'),
+                Text(inStock(_inStock, _entries.first.unit)),
               ],
             ),
           ),
@@ -1349,7 +1446,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       gap,
       _quantityRow(_available),
       gap,
-      Text(_package == null ? 'Zuerst entnehmen' : 'Aus dieser Packung entnehmen', style: theme.textTheme.labelLarge),
+      Text(_package == null ? l10n.takeFirst : l10n.takeFromThis, style: theme.textTheme.labelLarge),
       for (final (entry, quantity) in _plan)
         ListTile(
           contentPadding: EdgeInsets.zero,
@@ -1363,7 +1460,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           child: TextButton.icon(
             onPressed: _busy ? null : _choosePackage,
             icon: const Icon(Icons.swap_horiz),
-            label: const Text('Andere Packung wählen'),
+            label: Text(l10n.chooseOtherPackage),
           ),
         ),
     ];
@@ -1392,12 +1489,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       });
 
   Future<void> _askSize() async {
-    final run = _run, size = await askPackageSize(context, current: _size);
+    final run = _run;
+    final size = await askPackageSize(context,
+        current: _asksForSize ? null : _size,
+        note: ServerVersion.hasSeveralBarcodes ? l10n.remembersForBarcode(app: ApiConfig.productName) : null);
     if (size != null && mounted && run == _run && !_busy) _setSize(size);
   }
 
-  /// Wie viele Packungen das sind und wie viel in einer ist. Ein Vorschlag dazu
-  /// gilt erst nach dem Antippen: Auch auf Kaugummi steht „15 Stück“.
+  /// Wie viele Packungen das sind und wie viel in einer ist. Steht im Namen eines
+  /// bekannten Produkts eine Zahl, gilt sie erst nach dem Antippen.
   List<Widget> _packageFields() {
     final size = _size, hint = _chosenSize == null && size == 1 && _canSetSize ? _sizeHint : null;
     Widget step(String label, int packages) {
@@ -1415,36 +1515,31 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(packageCount(_quantity, size)),
-            Wrap(children: [step('− Packung', -1), step('+ Packung', 1)]),
+            Wrap(children: [step(l10n.packageLess, -1), step(l10n.packageMore, 1)]),
           ],
         ),
       if (size > 1 || _canSetSize)
         Row(
           children: [
-            Expanded(child: Text('Stück pro Packung: $size')),
+            Expanded(child: Text(l10n.piecesPerPackageIs(n: size))),
             if (_canSetSize)
               TextButton.icon(
                 onPressed: _busy ? null : _askSize,
                 icon: const Icon(Icons.edit_outlined),
-                label: const Text('Ändern'),
+                label: Text(l10n.change),
               ),
           ],
         ),
       if (_lookup == _Lookup.known && size != _savedSize && _savedSize > 1)
-        NoteBox('Bisher gemerkt: $_savedSize Stück pro Packung.', icon: Icons.inventory_2_outlined),
+        NoteBox(l10n.rememberedSize(size: sizeText(_savedSize)), icon: Icons.inventory_2_outlined),
       if (hint != null) ...[
-        NoteBox(
-          _lookup == _Lookup.known
-              ? 'Im Namen stehen $hint Stück. Ist das der Inhalt einer Packung?'
-              : 'Laut Open Food Facts sind $hint Stück in einer Packung. Stimmt das?',
-          icon: Icons.inventory_2_outlined,
-        ),
+        NoteBox(l10n.sizeInName(amount: l10n.pieces(n: hint)), icon: Icons.inventory_2_outlined),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
             onPressed: _busy ? null : () => _setSize(hint),
             icon: const Icon(Icons.check),
-            label: Text('$hint übernehmen'),
+            label: Text(l10n.acceptNumber(n: hint)),
           ),
         ),
       ],
@@ -1456,7 +1551,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Widget _quantityRow(int max) => Row(
         key: const ValueKey('Menge'),
         children: [
-          const Expanded(child: Text('Menge')),
+          Expanded(child: Text(l10n.quantity)),
           IgnorePointer(
             ignoring: _busy,
             child: QuantityStepper(value: _quantity, max: max, onChanged: _chooseQuantity),
@@ -1482,12 +1577,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_lookup != _Lookup.loading && _missing.isNotEmpty)
+                if (_lookup != _Lookup.loading && _missing.isNotEmpty && !_typing)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('Es fehlt noch: ${_missing.join(', ')}'),
+                    child: Text(l10n.stillMissing(what: _missing.join(', '))),
                   ),
-                button('$_quantity Stück einlagern', Icons.south, Colors.green.shade700, _canStore ? _store : null),
+                button(l10n.storePieces(amount: l10n.pieces(n: _quantity)), Icons.south, Colors.green.shade700,
+                    _canStore ? _store : null),
               ],
             )
           : Row(
@@ -1498,13 +1594,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(52), padding: const EdgeInsets.symmetric(horizontal: 8)),
                     onPressed: _canTake ? _open : null,
-                    child: const Text('Geöffnet'),
+                    child: Text(l10n.opened),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 2,
-                  child: button('Auslagern', Icons.north, Colors.orange.shade900, _canTake ? _take : null),
+                  child: button(l10n.takeOut, Icons.north, Colors.orange.shade900, _canTake ? _take : null),
                 ),
               ],
             ),

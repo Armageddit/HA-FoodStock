@@ -92,9 +92,27 @@ class CameraFrame {
 /// Rechnet einen Rahmen auf dem Bildschirm in den Ausschnitt des Kamerabildes
 /// um. Die Vorschau füllt [view] wie `BoxFit.cover`, das Bild ragt also über.
 Rect frameAreaFor({required Rect window, required Size view, required Size image}) {
+  final shown = _shown(view, image);
+  return Rect.fromLTRB(
+    (window.left - shown.left) / shown.width,
+    (window.top - shown.top) / shown.height,
+    (window.right - shown.left) / shown.width,
+    (window.bottom - shown.top) / shown.height,
+  );
+}
+
+/// Der umgekehrte Weg: wo in [view] zu sehen ist, was im Ausschnitt [area] des
+/// Kamerabildes bei [box] liegt. [box] zählt innerhalb des Ausschnitts von 0 bis 1.
+Rect viewRectFor({required Rect box, required Rect area, required Size view, required Size image}) {
+  final shown = _shown(view, image);
+  double x(double inArea) => shown.left + (area.left + inArea * area.width) * shown.width;
+  double y(double inArea) => shown.top + (area.top + inArea * area.height) * shown.height;
+  return Rect.fromLTRB(x(box.left), y(box.top), x(box.right), y(box.bottom));
+}
+
+/// Wo das ganze Kamerabild liegt, samt dem, was über [view] hinausragt.
+Rect _shown(Size view, Size image) {
   final scale = math.max(view.width / image.width, view.height / image.height);
-  final shown = image * scale;
-  final offset = Offset((shown.width - view.width) / 2, (shown.height - view.height) / 2);
-  final r = window.shift(offset);
-  return Rect.fromLTRB(r.left / shown.width, r.top / shown.height, r.right / shown.width, r.bottom / shown.height);
+  return Rect.fromCenter(
+      center: view.center(Offset.zero), width: image.width * scale, height: image.height * scale);
 }

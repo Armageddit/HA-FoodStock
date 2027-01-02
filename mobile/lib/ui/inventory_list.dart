@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import '../models/pending_booking.dart';
@@ -82,7 +83,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
       {String? place, bool exact = false}) async {
     final id = entry.productId;
     setState(() => _booking.add(id));
-    String message = '1 ${entry.unit} ${_title(entry)} verbraucht';
+    String message = l10n.usedOne(amount: amountText(1, entry.unit), title: _title(entry));
     try {
       final result = await _outbox.book(PendingBooking(
         server: ApiConfig.baseUrl,
@@ -90,7 +91,8 @@ class _InventoryListPageState extends State<InventoryListPage> {
         takeId: const Uuid().v4(),
         // Negativ: Das Produkt wartet selbst noch darauf, angelegt zu werden.
         productId: id < 0 ? null : id,
-        barcode: barcode,
+        // Geht das Produkt inzwischen in einem anderen auf, ist es dort nur darüber zu finden.
+        barcode: barcode ?? await OfflineCache.barcodeOf(id, ApiConfig.baseUrl),
         name: entry.productName,
         brand: entry.manufacturer,
         quantity: 1,
@@ -99,7 +101,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
       ));
       final reloaded = reload();
       if (result == BookingResult.queued) {
-        message = '$message. Gespeichert, wird später gesendet.';
+        message = l10n.savedForLater(message: message);
       } else {
         await reloaded;
       }
@@ -115,7 +117,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Bestand')),
+      appBar: AppBar(title: Text(l10n.stock)),
       body: Column(
         children: [
           SearchField(
@@ -125,7 +127,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
               builder: (context, _) {
                 final count = _filter.known(_names(_stock)).count;
                 return IconButton(
-                  tooltip: 'Filtern und sortieren',
+                  tooltip: l10n.filterAndSort,
                   onPressed: _openFilter,
                   icon: Badge(isLabelVisible: count > 0, label: Text('$count'), child: const Icon(Icons.filter_list)),
                 );
@@ -181,11 +183,13 @@ class _InventoryListPageState extends State<InventoryListPage> {
             for (final (text, without) in [
               if (filter.places.isNotEmpty)
                 (
-                  filter.places.length == 1 ? names[filter.places.single] ?? 'Ohne Lagerort' : '${filter.places.length} Lagerorte',
+                  filter.places.length == 1
+                      ? names[filter.places.single] ?? l10n.noLocation
+                      : l10n.locations(n: filter.places.length),
                   filter.withPlaces(const {}),
                 ),
-              if (filter.expiry case final rule?) ('MHD: ${rule.label}', filter.withExpiry(null)),
-              if (filter.added case final rule?) ('Eingelagert: ${rule.label}', filter.withAdded(null)),
+              if (filter.expiry case final rule?) (l10n.filterExpiry(rule: rule.label), filter.withExpiry(null)),
+              if (filter.added case final rule?) (l10n.filterStored(rule: rule.label), filter.withAdded(null)),
             ])
               InputChip(
                 // Ein langer Name soll die übrigen Filter nicht aus dem Bild schieben.
@@ -193,7 +197,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
                   constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.6),
                   child: Text(text, overflow: TextOverflow.ellipsis),
                 ),
-                deleteButtonTooltipMessage: 'Filter aufheben',
+                deleteButtonTooltipMessage: l10n.removeFilter,
                 onPressed: _openFilter,
                 onDeleted: () => setState(() => _filter = without),
               ),
@@ -207,7 +211,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
     final choice = ServerVersion.isRecent;
     final products = filter.apply(entries, names, _search);
     final Widget list = products.isEmpty
-        ? EmptyHint(entries.isEmpty ? 'Noch nichts eingelagert.' : 'Kein Treffer.')
+        ? EmptyHint(entries.isEmpty ? l10n.nothingStored : l10n.noMatch)
         : _products(products, names, images, barcodes, choice, reload);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -228,7 +232,9 @@ class _InventoryListPageState extends State<InventoryListPage> {
         final (shown: batches, :all) = products[i];
         final first = batches.first; // frühestes MHD, das Backend sortiert danach
         final barcode = barcodes[first.productId];
-        final amount = batches.length == all.length ? '${sum(all)}' : '${sum(batches)} von ${sum(all)}';
+        final total = amountText(sum(all), first.unit);
+        final amount =
+            batches.length == all.length ? total : l10n.amountOf(part: sum(batches), amount: total);
         return ExpansionTile(
           key: PageStorageKey(first.productId),
           leading: Row(
@@ -240,7 +246,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
             ],
           ),
           title: Text(_title(first)),
-          subtitle: Text('$amount ${first.unit}, ${expiryText(first.expirationDate)}'),
+          subtitle: Text('$amount, ${expiryText(first.expirationDate)}'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: [
             for (final e in batches)
@@ -252,7 +258,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
                 child: FilledButton.tonalIcon(
                   onPressed: _booking.contains(first.productId) ? null : () => _consume(first, barcode, reload),
                   icon: const Icon(Icons.restaurant),
-                  label: const Text('1 verbraucht'),
+                  label: Text(l10n.useOne),
                 ),
               ),
           ],
@@ -277,7 +283,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
                 children: [
                   Text('${e.quantity} × ${expiryText(e.expirationDate)}'),
                   if (place != null || e.added != null)
-                    Text([?place, if (e.added case final day?) 'eingelagert am ${formatDate(day)}'].join(', '),
+                    Text([?place, if (e.added case final day?) l10n.storedOn(date: formatDate(day))].join(', '),
                         style: Theme.of(context).textTheme.bodySmall),
                 ],
               ),
@@ -289,9 +295,9 @@ class _InventoryListPageState extends State<InventoryListPage> {
                       onPressed: _booking.contains(e.productId)
                           ? null
                           : () => _consume(e, barcode, reload, place: place, exact: e.isStored),
-                      child: const Text('1 verbraucht'),
+                      child: Text(l10n.useOne),
                     )
-                  : Text('wartet noch', style: Theme.of(context).textTheme.bodySmall),
+                  : Text(l10n.stillWaiting, style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
       );
@@ -309,10 +315,10 @@ class SearchField extends StatelessWidget {
             Expanded(
               child: TextField(
                 onChanged: (v) => onChanged(v.trim().toLowerCase()),
-                decoration: const InputDecoration(
-                  hintText: 'Suchen',
-                  prefixIcon: Icon(Icons.search),
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  hintText: l10n.search,
+                  prefixIcon: const Icon(Icons.search),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),

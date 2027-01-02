@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/app_language.dart';
 import 'core/app_theme.dart';
 import 'services/api_config.dart';
 import 'services/auth_service.dart';
@@ -24,22 +25,58 @@ Future<void> main() async {
   } catch (e) {
     debugPrint('Darstellung nicht lesbar: $e');
   }
+  await AppLanguage.load();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const FoodStockApp());
 }
 
-class FoodStockApp extends StatelessWidget {
+class FoodStockApp extends StatefulWidget {
   const FoodStockApp({super.key});
+  @override
+  State<FoodStockApp> createState() => _FoodStockAppState();
+}
+
+class _FoodStockAppState extends State<FoodStockApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    AppLanguage.current.addListener(_languageChanged);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    AppLanguage.current.removeListener(_languageChanged);
+    super.dispose();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (AppLanguage.chosen.value == null) AppLanguage.apply();
+  }
+
+  /// Die Texte kommen nicht über den [BuildContext], sonst hätten die Dienste keine. Deshalb baut
+  /// sich nach dem Umschalten alles neu, auch Seiten unter der offenen. Eingaben bleiben stehen.
+  void _languageChanged() {
+    void rebuild(Element element) {
+      element.markNeedsBuild();
+      element.visitChildren(rebuild);
+    }
+
+    setState(() {});
+    context.visitChildElements(rebuild);
+  }
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
       valueListenable: AppTheme.mode,
       builder: (context, mode, _) => MaterialApp(
-        title: 'FoodStock Mobile',
+        title: ApiConfig.appName,
         debugShowCheckedModeBanner: false,
-        locale: const Locale('de'),
-        supportedLocales: const [Locale('de')],
+        locale: AppLanguage.material(AppLanguage.current.value),
+        supportedLocales: AppLanguage.all.map(AppLanguage.material),
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: AppTheme.light,
         darkTheme: AppTheme.dark,
@@ -84,7 +121,7 @@ class _AuthGateState extends State<AuthGate> {
   Future<void> _expired() async {
     if (!mounted || _session?.state != SessionState.valid) return;
     setState(
-      () => _session = const SessionCheck(SessionState.expired, message: 'Anmeldung abgelaufen. Bitte neu anmelden.'),
+      () => _session = SessionCheck(SessionState.expired, message: () => l10n.sessionExpired),
     );
     // Eine offene Seite würde die Anmeldung verdecken und zeigt nur noch Altes.
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -98,14 +135,14 @@ class _AuthGateState extends State<AuthGate> {
       await _auth.loadToken();
       session = await _auth.checkSession();
     } catch (e) {
-      session = SessionCheck(SessionState.none, message: 'Gespeicherte Anmeldung nicht lesbar: $e');
+      session = SessionCheck(SessionState.none, message: () => l10n.savedLoginUnreadable(error: e));
     }
     if (mounted) setState(() => _session = session);
   }
 
   Future<void> _logout() async {
     // Ohne gültigen Token kommt das vom Wechsel der Adresse in den Einstellungen.
-    final message = _auth.hasToken ? null : AuthService.otherServer;
+    final message = _auth.hasToken ? null : () => AuthService.otherServer;
     await _auth.logout();
     if (mounted) setState(() => _session = SessionCheck(SessionState.none, message: message));
   }
@@ -195,12 +232,12 @@ class _MainNavigationState extends State<MainNavigation> {
     _loadingUser = false;
   }
 
-  static const _tabs = [
-    (Icons.home_outlined, 'Start'),
-    (Icons.qr_code_scanner, 'Scannen'),
-    (Icons.inventory_2_outlined, 'Bestand'),
-    (Icons.settings_outlined, 'Optionen'),
-  ];
+  static List<(IconData, String)> get _tabs => [
+        (Icons.home_outlined, l10n.start),
+        (Icons.qr_code_scanner, l10n.scan),
+        (Icons.inventory_2_outlined, l10n.stock),
+        (Icons.settings_outlined, l10n.options),
+      ];
 
   void _open(int index) => setState(() => _index = index);
 

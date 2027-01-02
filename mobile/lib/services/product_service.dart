@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../core/app_language.dart';
 import '../models/ai_prompt.dart';
 import '../models/brand.dart';
 import '../models/consume_result.dart';
@@ -14,7 +15,7 @@ import 'product_images.dart';
 import 'server_version.dart';
 
 /// Angaben aus Open Food Facts, passend gekürzt. Fehlendes ist null.
-typedef PublicProductData = ({String? name, String? manufacturer, String? category, int? packageSize});
+typedef PublicProductData = ({String? name, String? manufacturer, String? category, int? packageSize, String? imageUrl});
 
 class ProductService {
   static const maxImageBytes = 10 * 1024 * 1024;
@@ -50,7 +51,7 @@ class ProductService {
       required String operationId,
       List<(InventoryEntry, int)> packages = const []}) async {
     // Ein älterer Server übersieht die Packungen und trägt gar keine aus.
-    if (delta < 0 || packages.isNotEmpty) await ServerVersion.require('Zum Verringern');
+    if (delta < 0 || packages.isNotEmpty) await ServerVersion.require(l10n.forReducing);
     final data = await AuthService().asAdmin(() => _api.postJson('/products/$id/correct', {
           'quantity_delta': delta,
           'reason': reason,
@@ -107,6 +108,29 @@ class ProductService {
     return Product.fromJson(data as Map<String, dynamic>);
   }
 
+  /// Ein weiterer Barcode für dasselbe Produkt, zum Beispiel der vom Sechserpack.
+  /// Hat es ihn schon, bleibt dessen Packungsgröße. 409, wenn er zu einem anderen gehört.
+  Future<Product> addBarcode(int id, String barcode, int packageSize) => _changeBarcodes(
+      () => _api.postJson('/products/$id/barcodes', {'barcode': barcode, 'package_size': packageSize}));
+
+  /// Nur für Administratoren. Gilt für weitere Barcodes, nicht für den Hauptbarcode.
+  Future<Product> setBarcodeSize(int id, String barcode, int packageSize) => _changeBarcodes(() =>
+      AuthService().asAdmin(() => _api.patchJson(_barcodePath(id, barcode), {'package_size': packageSize})));
+
+  /// Nur für Administratoren. Der Hauptbarcode lässt sich so nicht entfernen.
+  Future<Product> removeBarcode(int id, String barcode) =>
+      _changeBarcodes(() => AuthService().asAdmin(() => _api.deleteJson(_barcodePath(id, barcode))));
+
+  static String _barcodePath(int id, String barcode) => '/products/$id/barcodes/${Uri.encodeComponent(barcode)}';
+
+  Future<Product> _changeBarcodes(Future<dynamic> Function() request) async {
+    final server = ApiConfig.baseUrl;
+    await ServerVersion.require(l10n.forThis, ServerVersion.severalBarcodes);
+    final product = Product.fromJson(await request() as Map<String, dynamic>);
+    await OfflineCache.remember(ProductSuggestion.fromJson(product.toJson()), server: server);
+    return product;
+  }
+
   /// Schlägt ein bekanntes Produkt bei Open Food Facts nach, ohne es zu ändern.
   /// null, wenn der Barcode dort unbekannt ist.
   Future<PublicProductData?> publicData(int id) async {
@@ -115,8 +139,8 @@ class ProductService {
       data = await _api.getJson('/products/$id/external');
     } on FoodStockApiException catch (e) {
       // So antwortet ein Server, der die Adresse noch nicht kennt.
-      if (e.statusCode == 404 && e.message == 'Not Found') {
-        throw const FoodStockApiException(404, 'Dafür braucht der Server FoodStock 1.0.3 oder neuer.');
+      if (e.statusCode == 404 && (e.code == 'unknown_address' || e.code == null && e.message == 'Not Found')) {
+        throw FoodStockApiException(404, ServerVersion.tooOld(l10n.forThis, '1.0.3'));
       }
       rethrow;
     }
@@ -127,6 +151,7 @@ class ProductService {
       manufacturer: _limit(firstEntry(found.manufacturer), 255),
       category: _firstCategory(found.category),
       packageSize: found.packageSize,
+      imageUrl: found.remoteImageUrl,
     );
   }
 
@@ -138,8 +163,8 @@ class ProductService {
   /// Nur für Administratoren. Ersetzt ein vorhandenes Bild.
   Future<Product> uploadImage(int id, Uint8List bytes) async {
     final type = imageType(bytes);
-    if (type == null) throw const FoodStockApiException(415, 'FoodStock nimmt nur JPEG, PNG und WebP.');
-    if (bytes.length > maxImageBytes) throw const FoodStockApiException(413, 'Das Foto ist größer als 10 MB.');
+    if (type == null) throw FoodStockApiException(415, l10n.imageTypeNotAllowed(app: ApiConfig.productName));
+    if (bytes.length > maxImageBytes) throw FoodStockApiException(413, l10n.photoTooLarge);
     return _changeImage(
         id, () => _api.postFile('/products/$id/image', bytes, type, timeout: ProductImages.timeout));
   }

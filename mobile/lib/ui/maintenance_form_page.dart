@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_language.dart';
 import '../models/maintenance_task.dart';
+import '../services/api_config.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/maintenance_service.dart';
 import '../services/offline_cache.dart';
 import 'widgets/completes_tasks.dart' show showNote;
 import 'widgets/dialogs.dart' show confirmLeaving;
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
-import 'widgets/tab_loader.dart' show formatDate;
+import 'widgets/tab_loader.dart' show dateEntryMode, formatDate;
 
 /// Legt eine Aufgabe an oder ändert [task]. Nur für Administratoren.
 class MaintenanceFormPage extends StatefulWidget {
@@ -77,27 +79,34 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
   /// Eine erledigte einmalige Aufgabe darf ohne neuen Termin bleiben.
   bool get _finished => _old != null && _old.dueDate == null && !_repeats;
 
-  String? get _nameProblem => _name.text.trim().isEmpty ? 'Bitte einen Namen eingeben' : null;
-  String? get _countProblem => _repeats && _interval == null ? '1 bis ${MaintenanceInterval.maxCount}' : null;
-  String? get _dueProblem => _due == null && !_finished ? 'Bitte einen Termin wählen' : null;
+  String? get _nameProblem => _name.text.trim().isEmpty ? l10n.enterName : null;
+  String? get _countProblem =>
+      _repeats && _interval == null ? l10n.upTo(min: 1, max: MaintenanceInterval.maxCount) : null;
+  String? get _dueProblem => _due == null && !_finished ? l10n.chooseDate : null;
 
   Future<DateTime?> _pick(DateTime? current, {required DateTime first, required DateTime last, required String help}) {
     FocusScope.of(context).unfocus();
     var initial = current ?? _today;
     if (initial.isBefore(first)) initial = first;
     if (initial.isAfter(last)) initial = last;
-    return showDatePicker(context: context, initialDate: initial, firstDate: first, lastDate: last, helpText: help);
+    return showDatePicker(
+        context: context,
+        initialDate: initial,
+        firstDate: first,
+        lastDate: last,
+        initialEntryMode: dateEntryMode,
+        helpText: help);
   }
 
   Future<void> _pickDue() async {
     final picked = await _pick(_due,
-        first: DateTime(_today.year - 10), last: DateTime(_today.year + 50, 12, 31), help: 'Nächster Termin');
+        first: DateTime(_today.year - 10), last: DateTime(_today.year + 50, 12, 31), help: l10n.nextDueDate);
     if (picked != null && mounted) setState(() => _chosen = picked);
   }
 
   Future<void> _pickLast() async {
     final picked =
-        await _pick(_last, first: DateTime(_today.year - 10), last: _today, help: 'Zuletzt erledigt am');
+        await _pick(_last, first: DateTime(_today.year - 10), last: _today, help: l10n.lastDoneOn);
     if (picked != null && mounted) setState(() => _last = picked);
   }
 
@@ -138,10 +147,10 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
       showNote(
           messenger,
           !saved.active
-              ? '„$name“ wurde inzwischen entfernt.'
+              ? l10n.removedMeanwhile(name: name)
               : _old == null
-                  ? '„$name“ angelegt.'
-                  : '„$name“ gespeichert.');
+                  ? l10n.created(name: name)
+                  : l10n.savedItem(name: name));
       Navigator.pop(context);
     } catch (e) {
       final problem = e is FoodStockApiException ? e : null;
@@ -152,10 +161,10 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
         MaintenanceService.changed.value++;
       }
       if (!mounted) return;
-      final message = problem?.message ?? 'Unerwartete Antwort. Ist das die FoodStock-Adresse?';
+      final message = problem?.message ?? l10n.unexpectedAnswer(app: ApiConfig.productName);
       setState(() {
         _saving = false;
-        _error = open ? '$message\nOb es angekommen ist, ist offen. Du kannst noch einmal speichern.' : message;
+        _error = open ? l10n.unclearSave(message: message) : message;
       });
     }
   }
@@ -167,7 +176,7 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(_old == null ? 'Neue Aufgabe' : 'Aufgabe bearbeiten')),
+        appBar: AppBar(title: Text(_old == null ? l10n.newTask : l10n.editTask)),
         body: PopScope(
           canPop: !_saving && _entered == _start,
           onPopInvokedWithResult: (didPop, _) async {
@@ -186,8 +195,8 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
                     textCapitalization: TextCapitalization.sentences,
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
-                      labelText: 'Name',
-                      hintText: 'z. B. Wasserfilter wechseln',
+                      labelText: l10n.name,
+                      hintText: l10n.taskExample,
                       errorText: _checked ? _nameProblem : null,
                       border: const OutlineInputBorder(),
                     ),
@@ -200,18 +209,18 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
                     inputFormatters: [LengthLimitingTextInputFormatter(1000)],
                     textCapitalization: TextCapitalization.sentences,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Hinweis (freiwillig)',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.noteOptional,
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Wiederholen'),
+                    title: Text(l10n.repeat),
                     subtitle: Text(_repeats
-                        ? 'Nach „Erledigt“ kommt der nächste Termin von selbst.'
-                        : 'Einmalige Aufgabe, nach „Erledigt“ ist sie fertig.'),
+                        ? l10n.repeatHint
+                        : l10n.onceHint),
                     value: _repeats,
                     onChanged: (v) => setState(() => _repeats = v),
                   ),
@@ -221,27 +230,27 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
                     if (_old == null)
                       _dateTile(
                         Icons.event_available_outlined,
-                        'Zuletzt erledigt am',
-                        _last == null ? 'Freiwillig, nur um den Termin auszurechnen' : formatDate(_last!),
+                        l10n.lastDoneOn,
+                        _last == null ? l10n.lastDoneHint : formatDate(_last!),
                         _pickLast,
-                        reset: _last == null ? null : ('Datum entfernen', () => setState(() => _last = null)),
+                        reset: _last == null ? null : (l10n.removeDate, () => setState(() => _last = null)),
                       ),
                   ],
                   _dateTile(
                     Icons.event_outlined,
-                    'Nächster Termin',
-                    _due == null ? (_finished ? 'Keiner, die Aufgabe ist erledigt' : 'Bitte wählen') : formatDate(_due!),
+                    l10n.nextDueDate,
+                    _due == null ? (_finished ? l10n.noDueDate : l10n.pleaseChoose) : formatDate(_due!),
                     _pickDue,
                     error: _checked ? _dueProblem : null,
                     reset: _chosen == null || _proposal == null || _chosen == _proposal
                         ? null
-                        : ('Termin aus dem Abstand ausrechnen', () => setState(() => _chosen = null)),
+                        : (l10n.calculateDueDate, () => setState(() => _chosen = null)),
                   ),
                   if (_error != null) ...[const SizedBox(height: 12), MessageBox(_error!)],
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: _saving ? null : _save,
-                    child: _saving ? const SmallSpinner() : Text(_old == null ? 'Anlegen' : 'Speichern'),
+                    child: _saving ? const SmallSpinner() : Text(_old == null ? l10n.create : l10n.save),
                   ),
                 ],
               ),
@@ -261,7 +270,7 @@ class _MaintenanceFormPageState extends State<MaintenanceFormPage> {
               inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                labelText: 'Alle',
+                labelText: l10n.every,
                 errorText: _countProblem,
                 border: const OutlineInputBorder(),
               ),

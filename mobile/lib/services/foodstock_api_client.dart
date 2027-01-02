@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/app_language.dart';
 import 'api_config.dart';
 
 /// Fehler beim Zugriff auf das Backend. [message] ist für die Anzeige gedacht.
@@ -12,7 +13,10 @@ class FoodStockApiException implements Exception {
   /// HTTP-Status, oder 0 wenn keine Antwort kam.
   final int statusCode;
   final String message;
-  const FoodStockApiException(this.statusCode, this.message);
+
+  /// Kürzel des Fehlers, gleich in jeder Sprache. Server vor 1.0.8 schicken keins.
+  final String? code;
+  const FoodStockApiException(this.statusCode, this.message, {this.code});
 
   bool get isOffline => statusCode == 0;
   bool get isUnauthorized => statusCode == 401;
@@ -95,10 +99,10 @@ class FoodStockApiClient {
       try {
         return jsonDecode(text);
       } on FormatException {
-        throw FoodStockApiException(response.statusCode, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+        throw FoodStockApiException(response.statusCode, l10n.unexpectedAnswer(app: ApiConfig.productName));
       }
     }
-    throw FoodStockApiException(response.statusCode, _errorText(response, text));
+    throw FoodStockApiException(response.statusCode, _errorText(response, text), code: _errorCode(text));
   }
 
   /// Schickt eine Anfrage. Verbindungsfehler werden zu [FoodStockApiException]
@@ -127,6 +131,8 @@ class FoodStockApiClient {
 
     Future<http.Response> attempt() async {
       final request = file == null ? http.Request(method, uri) : http.MultipartRequest(method, uri);
+      // In dieser Sprache antwortet der Server. Ein älterer übersieht es und antwortet deutsch.
+      request.headers['Accept-Language'] = l10n.localeName;
       request.headers.addAll(headers);
       // Der Token geht nur an den Server, der ihn ausgestellt hat, nie an eine
       // Adresse, die gerade erst geprüft wird.
@@ -163,15 +169,24 @@ class FoodStockApiClient {
       // Nur Bilder werden mit eigenem Zeitlimit gesendet. Der Server sucht dann womöglich noch
       // bei Open Food Facts, und die nächste Buchung soll deshalb nicht warten.
       if (timeout != null && method == 'POST') {
-        throw FoodStockApiException(0, 'Der Server ist nach ${limit.inSeconds} s noch nicht fertig.');
+        throw FoodStockApiException(0, l10n.serverStillBusy(seconds: limit.inSeconds));
       }
-      throw noAnswer('Der Server antwortet nicht (${limit.inSeconds} s gewartet).');
+      throw noAnswer(l10n.serverNoAnswer(seconds: limit.inSeconds));
     } on SocketException {
-      throw noAnswer('Server nicht erreichbar. WLAN oder VPN prüfen.');
+      throw noAnswer(l10n.serverOffline);
     } on http.ClientException {
-      throw noAnswer('Server nicht erreichbar. WLAN oder VPN prüfen.');
+      throw noAnswer(l10n.serverOffline);
     } on HandshakeException {
-      throw noAnswer('Sichere Verbindung fehlgeschlagen (Zertifikat prüfen).');
+      throw noAnswer(l10n.tlsFailed);
+    }
+  }
+
+  static String? _errorCode(String body) {
+    try {
+      final data = jsonDecode(body);
+      return data is Map && data['code'] is String ? data['code'] as String : null;
+    } on FormatException {
+      return null;
     }
   }
 
@@ -191,13 +206,13 @@ class FoodStockApiClient {
     if (detail != null && detail.isNotEmpty) return detail;
     final status = response.statusCode, wait = int.tryParse(response.headers['retry-after'] ?? '');
     return switch (status) {
-      401 => 'Anmeldung abgelaufen. Bitte neu anmelden.',
-      403 => 'Dafür fehlt die Berechtigung.',
-      404 => 'Nicht gefunden.',
-      429 when wait != null => 'Zu viele Versuche. Bitte in $wait Sekunden noch einmal versuchen.',
-      429 => 'Zu viele Versuche. Bitte später noch einmal versuchen.',
-      >= 500 => 'Serverfehler (HTTP $status).',
-      _ => 'Anfrage fehlgeschlagen (HTTP $status).',
+      401 => l10n.sessionExpired,
+      403 => l10n.notAllowed,
+      404 => l10n.notFound,
+      429 when wait != null => l10n.tooManyAttempts(n: wait),
+      429 => l10n.tooManyAttemptsLater,
+      >= 500 => l10n.serverError(status: status),
+      _ => l10n.requestFailed(status: status),
     };
   }
 }

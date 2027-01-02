@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import '../services/inventory_service.dart';
@@ -7,15 +8,29 @@ import 'widgets/tab_loader.dart';
 
 /// Zeiträume wie auf der Startseite, in Tagen bis zum MHD.
 enum ExpiryRange {
-  all('Alle', null, 14, 'In den nächsten 14 Tagen läuft nichts ab.'),
-  expired('Abgelaufen', null, -1, 'Nichts ist abgelaufen.'),
-  urgent('Dringend', 0, 3, 'Heute und in den nächsten 3 Tagen läuft nichts ab.'),
-  soon('Bald', 4, 7, 'In 4 bis 7 Tagen läuft nichts ab.');
+  all(null, 14),
+  expired(null, -1),
+  urgent(0, 3),
+  soon(4, 7);
 
-  final String label, empty;
   final int? from;
   final int to;
-  const ExpiryRange(this.label, this.from, this.to, this.empty);
+  const ExpiryRange(this.from, this.to);
+
+  String get label => switch (this) {
+        all => l10n.all,
+        expired => l10n.expired,
+        urgent => l10n.urgent,
+        soon => l10n.soon,
+      };
+
+  /// Steht da, wenn es nichts zu zeigen gibt.
+  String get empty => switch (this) {
+        all => l10n.nothingExpiring,
+        expired => l10n.nothingExpired,
+        urgent => l10n.nothingUrgent,
+        soon => l10n.nothingSoon,
+      };
 
   bool contains(InventoryEntry e) {
     if (e.expirationDate == null) return false;
@@ -37,7 +52,7 @@ class _ExpiringListPageState extends State<ExpiringListPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Ablauf')),
+        appBar: AppBar(title: Text(l10n.expiry)),
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -80,7 +95,7 @@ class _ExpiringListPageState extends State<ExpiringListPage> {
               leading: Icon(Icons.schedule, color: color),
               title: Text(brandedName(e.productName, e.manufacturer)),
               subtitle: Text(expiryText(e.expirationDate), style: TextStyle(color: color)),
-              trailing: Text('${e.quantity} ${e.unit}'),
+              trailing: Text(amountText(e.quantity, e.unit)),
             );
           },
         );

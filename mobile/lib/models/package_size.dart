@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import '../core/app_language.dart';
+
 /// So viel lässt sich mit einer Buchung einlagern, mehr nimmt der Server nicht an.
 const maxQuantity = 1000;
 
@@ -18,7 +20,9 @@ int quantityForSize(int quantity, {required int from, required int to, required 
 /// Was gebucht wird, in Packungen zu [size] Stück ausgedrückt.
 String packageCount(int quantity, int size) {
   final packages = quantity ~/ size, rest = quantity % size;
-  if (packages == 0) return '$quantity Stück, keine ganze Packung';
-  final whole = packages == 1 ? '1 Packung' : '$packages Packungen';
-  return '$whole${rest == 0 ? '' : ' und $rest Stück'} = $quantity Stück';
+  if (packages == 0) return l10n.packagesNone(amount: l10n.pieces(n: quantity));
+  final whole = l10n.packages(n: packages), total = l10n.pieces(n: quantity);
+  return rest == 0
+      ? l10n.packagesExact(packages: whole, total: total)
+      : l10n.packagesAndRest(packages: whole, rest: l10n.pieces(n: rest), total: total);
 }

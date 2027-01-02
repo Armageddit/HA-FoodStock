@@ -1,3 +1,4 @@
+import '../core/app_language.dart';
 import '../models/brand.dart';
 import '../models/inventory_entry.dart';
 import 'widgets/tab_loader.dart' show daysUntil, formatDate;
@@ -5,12 +6,13 @@ import 'widgets/tab_loader.dart' show daysUntil, formatDate;
 /// Eine Bedingung an ein Datum. „Heute“ ist immer der aktuelle Tag, auch wenn
 /// die App über Nacht offen bleibt.
 class DateRule {
-  final String label;
+  final String Function() _label;
+  String get label => _label();
   final bool Function(DateTime? date) matches;
-  const DateRule._(this.label, this.matches);
+  const DateRule._(this._label, this.matches);
 
   /// Tage ab heute, Vergangenes ist negativ. [from] und [to] zählen mit, null heißt offen.
-  DateRule.days(String label, {int? from, int? to})
+  DateRule.days(String Function() label, {int? from, int? to})
       : this._(label, (date) {
           if (date == null) return false;
           final days = daysUntil(date);
@@ -19,33 +21,33 @@ class DateRule {
 
   /// Beide Tage zählen mit.
   DateRule.between(DateTime from, DateTime to)
-      : this._('${formatDate(from)} – ${formatDate(to)}', (date) {
+      : this._(() => '${formatDate(from)} – ${formatDate(to)}', (date) {
           return date != null && daysUntil(date, now: from) >= 0 && daysUntil(date, now: to) <= 0;
         });
 
   static final expiry = [
-    DateRule.days('Abgelaufen', to: -1),
-    DateRule.days('Nächste 3 Tage', from: 0, to: 3),
-    DateRule.days('Nächste 7 Tage', from: 0, to: 7),
-    DateRule.days('Nächste 30 Tage', from: 0, to: 30),
-    DateRule._('Ohne MHD', (date) => date == null),
+    DateRule.days(() => l10n.expired, to: -1),
+    for (final n in [3, 7, 30]) DateRule.days(() => l10n.nextDays(n: n), from: 0, to: n),
+    DateRule._(() => l10n.withoutDate, (date) => date == null),
   ];
 
   static final added = [
-    DateRule.days('Heute', from: 0),
-    DateRule.days('Letzte 7 Tage', from: -7),
-    DateRule.days('Letzte 30 Tage', from: -30),
-    DateRule.days('Vor mehr als 30 Tagen', to: -31),
+    DateRule.days(() => l10n.today, from: 0),
+    for (final n in [7, 30]) DateRule.days(() => l10n.lastDays(n: n), from: -n),
+    DateRule.days(() => l10n.olderThanDays(n: 30), to: -31),
   ];
 }
 
 enum StockOrder {
-  name('Name'),
-  expiry('Ablaufdatum'),
-  added('Zuletzt eingelagert');
+  name,
+  expiry,
+  added;
 
-  final String label;
-  const StockOrder(this.label);
+  String get label => switch (this) {
+        name => l10n.name,
+        expiry => l10n.expiryDate,
+        added => l10n.lastStored,
+      };
 }
 
 /// Welche Packungen „Bestand“ zeigt und in welcher Reihenfolge.

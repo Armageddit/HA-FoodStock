@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/app_language.dart';
 import '../models/inventory_entry.dart';
 import '../models/maintenance_task.dart';
 import '../models/pending_booking.dart';
+import '../models/product_barcode.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
 import '../scan/fefo.dart';
@@ -28,7 +31,7 @@ abstract final class OfflineCache {
     final server = ApiConfig.baseUrl;
     final list = await FoodStockApiClient().getJson(path);
     if (list is! List<dynamic> || list.any((e) => e is! Map<String, dynamic>)) {
-      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+      throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
     }
     if (server == ApiConfig.baseUrl) await _write(path, server, DateTime.now(), list);
     return list;
@@ -64,16 +67,24 @@ abstract final class OfflineCache {
     return {for (final p in known?.$1 ?? const <ProductSuggestion>[]) p.id!: ?p.imageVersion};
   }
 
-  /// Bekanntes Produkt zu einem Barcode, mit seinen Chargen und deren Stand.
+  /// Bekanntes Produkt zu einem seiner Barcodes, mit seinen Chargen und deren Stand.
   static Future<(ProductSuggestion, List<InventoryEntry>, DateTime)?> find(String barcode) async {
     final known = _parse(await _read(products), ProductSuggestion.fromJson);
-    final product = known?.$1.where((p) => p.barcode == barcode).firstOrNull;
+    final product = known?.$1.where((p) => p.barcodes.contains(barcode)).firstOrNull;
     if (product == null) return null;
     final stock = await readInventory();
     return (product, [...?stock?.$1.where((e) => e.productId == product.id)], stock?.$2 ?? known!.$2);
   }
 
-  /// Ein Produkt, wie der Server es gerade genannt hat.
+  /// Ein Barcode des gemerkten Produkts [id].
+  static Future<String?> barcodeOf(int id, String server) async {
+    final known = _parse(await _read(products, server), ProductSuggestion.fromJson);
+    return known?.$1.where((p) => p.id == id).firstOrNull?.barcodes.firstOrNull;
+  }
+
+  /// Ein Produkt, wie der Server es gerade genannt hat. Ein Barcode gehört immer nur zu
+  /// einem. Steht er hier noch bei einem anderen, stimmt das nicht mehr: Meist ist es auf
+  /// einem anderen Handy in diesem aufgegangen.
   static Future<void> remember(ProductSuggestion product, {String? server}) async {
     server ??= ApiConfig.baseUrl;
     final known = await _read(products, server);
@@ -81,11 +92,44 @@ abstract final class OfflineCache {
     final now = product.toJson();
     bool same(Map<String, dynamic> p) =>
         p['id'] == product.id &&
-        ['active', 'stock', 'surplus', 'package_size'].every((k) => p[k] == now[k]) &&
+        ['active', 'stock', 'surplus', 'barcode', 'package_size'].every((k) => p[k] == now[k]) &&
+        jsonEncode(p['extra_barcodes']) == jsonEncode(now['extra_barcodes']) &&
         ProductSuggestion.fromJson(p).imageVersion == product.imageVersion;
-    if (known.$1.any((p) => same(p as Map<String, dynamic>))) return;
-    final others = known.$1.where((p) => p['id'] != product.id);
-    await _write(products, server, known.$2, [...others, now]);
+    final others = known.$1.cast<Map<String, dynamic>>().where((p) => p['id'] != product.id).toList();
+    final codes = product.barcodes.toSet();
+    final left = others.where((p) => !ProductSuggestion.fromJson(p).barcodes.any(codes.contains)).toList();
+    if (left.length == others.length && known.$1.any((p) => same(p as Map<String, dynamic>))) return;
+    await _write(products, server, known.$2, [...left, now]);
+    // Nebenher, denn nötig ist es selten: Zu wem die Packungen gehören und ob es das andere
+    // mit anderen Barcodes noch gibt, weiß nur der Server.
+    if (left.length < others.length) unawaited(_reload(server, [products, inventory]));
+  }
+
+  static Future<void> _reload(String server, List<String> paths) async {
+    if (server != ApiConfig.baseUrl) return;
+    try {
+      for (final path in paths) {
+        await fetch(path);
+      }
+    } on FoodStockApiException catch (e) {
+      debugPrint('Nicht neu geladen: $e');
+    }
+  }
+
+  /// Nach dem Zusammenführen: Das Produkt [gone] steckt jetzt in [product].
+  static Future<void> merge(int gone, ProductSuggestion product, String server) async {
+    if (await _read(products, server) case (final known, final time)?) {
+      await _write(products, server, time, [
+        for (final p in known) if (p['id'] != gone && p['id'] != product.id) p,
+        product.toJson(),
+      ]);
+    }
+    if (await _read(inventory, server) case (final known, final time)?) {
+      final now = {'product_id': product.id, 'product_name': product.name, 'manufacturer': product.manufacturer};
+      await _write(inventory, server, time, [
+        for (final e in known) e['product_id'] == gone ? {...e as Map<String, dynamic>, ...now} : e,
+      ]);
+    }
   }
 
   /// Eine Wartungsaufgabe, wie der Server sie gerade genannt hat. Scheitert danach das
@@ -113,12 +157,8 @@ abstract final class OfflineCache {
     final stock = booking(known.$1, b);
     await _write(inventory, b.server, known.$2, [for (final e in stock) e.toJson()]);
     final counted = stock.where((e) => e.productId == b.stockId).fold(0, (sum, e) => sum + e.quantity);
-    if (total == null || counted == max(0, total) || b.server != ApiConfig.baseUrl) return;
-    try {
-      await fetch(inventory);
-    } on FoodStockApiException catch (e) {
-      debugPrint('Bestand nicht neu geladen: $e');
-    }
+    if (total == null || counted == max(0, total)) return;
+    await _reload(b.server, [inventory]);
   }
 
   /// Ein Minus steht nur beim Produkt, in den Packungen ist es nicht zu sehen.
@@ -126,11 +166,24 @@ abstract final class OfflineCache {
   static Future<void> _rememberStock(PendingBooking b, int total) async {
     final known = await _read(products, b.server);
     if (known == null) return;
-    final size = ServerVersion.canChangePackageSize ? b.packageSize : null;
     await _write(products, b.server, known.$2, [
       for (final p in known.$1)
-        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total, 'package_size': ?size} else p,
+        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total, ..._newSize(p, b)} else p,
     ]);
+  }
+
+  /// Der Server merkt sich die Größe bei dem Barcode, der gescannt wurde. Gehört er
+  /// nicht zum Produkt, ändert er nichts.
+  static Map<String, dynamic> _newSize(Map<String, dynamic> product, PendingBooking b) {
+    final size = ServerVersion.canChangePackageSize ? b.packageSize : null, code = b.barcode;
+    if (size == null) return const {};
+    if (!ServerVersion.hasSeveralBarcodes || code == null || code == product['barcode']) return {'package_size': size};
+    return {
+      'extra_barcodes': [
+        for (final e in product['extra_barcodes'] as List<dynamic>? ?? const [])
+          e['barcode'] == code ? ProductBarcode(code, size).toJson() : e,
+      ],
+    };
   }
 
   static (List<T>, DateTime)? _parse<T>((List<dynamic>, DateTime)? saved, T Function(Map<String, dynamic>) fromJson) =>
@@ -196,7 +249,7 @@ List<InventoryEntry> stockAfterAdding(List<InventoryEntry> stock, PendingBooking
         productId: b.stockId,
         productName: b.name,
         manufacturer: b.brand,
-        unit: stock.where((e) => e.productId == b.stockId).firstOrNull?.unit ?? 'Stück',
+        unit: stock.where((e) => e.productId == b.stockId).firstOrNull?.unit ?? defaultUnit,
         quantity: left,
         expirationDate: date,
         storageLocationId: b.locationId,

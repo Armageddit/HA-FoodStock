@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
 import '../core/app_theme.dart';
 import '../models/maintenance_task.dart';
+import '../services/api_config.dart';
 import '../services/auth_service.dart';
 import '../services/maintenance_service.dart';
 import '../services/offline_cache.dart';
@@ -29,20 +31,20 @@ class _MaintenancePageState extends State<MaintenancePage> with CompletesTasks {
   }
 
   static String _group(MaintenanceTask t) => switch (t.dueDate) {
-        null => 'Erledigt',
-        final due => switch (daysUntil(due)) { <= 0 => 'Fällig', <= 7 => 'Demnächst', _ => 'Später' },
+        null => l10n.done,
+        final due => switch (daysUntil(due)) { <= 0 => l10n.due, <= 7 => l10n.dueSoon, _ => l10n.dueLater },
       };
 
   Future<void> _push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Wartung')),
+        appBar: AppBar(title: Text(l10n.maintenance)),
         floatingActionButton: AdminOnly(
           child: FloatingActionButton.extended(
             onPressed: () => _push(const MaintenanceFormPage()),
             icon: const Icon(Icons.add),
-            label: const Text('Neue Aufgabe'),
+            label: Text(l10n.newTask),
           ),
         ),
         body: TabLoader(
@@ -57,10 +59,9 @@ class _MaintenancePageState extends State<MaintenancePage> with CompletesTasks {
   Widget _empty() => ValueListenableBuilder(
         valueListenable: AuthService.user,
         builder: (_, _, _) => EmptyHint([
-          'Noch keine Aufgaben.',
-          'Hier steht, was regelmäßig dran ist, zum Beispiel „Wasserfilter wechseln, alle 4 Wochen“. '
-              'Nach „Erledigt“ rechnet FoodStock den nächsten Termin aus.',
-          if (!AuthService.isAdmin) 'Anlegen können sie nur Administratoren.',
+          l10n.noTasks,
+          l10n.tasksHint(app: ApiConfig.productName),
+          if (!AuthService.isAdmin) l10n.tasksAdminsOnly,
         ].join('\n\n')),
       );
 

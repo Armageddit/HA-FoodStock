@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/core/app_language.dart';
 import 'package:foodstockmobile/models/inventory_entry.dart';
 import 'package:foodstockmobile/models/maintenance_task.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
@@ -22,6 +23,7 @@ import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
+import 'package:foodstockmobile/services/product_merge.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
@@ -359,6 +361,151 @@ void main() {
     }
   }, skip: skip);
 
+  test('ab 1.0.7 hat ein Produkt mehrere Barcodes, jeder mit eigener Packungsgröße', () async {
+    final auth = AuthService(), products = ProductService(), scan = ScanService();
+    await auth.login(user!, password!);
+    await ServerVersion.refresh();
+    final run = '97${DateTime.now().millisecondsSinceEpoch}', bottle = '${run}1', six = '${run}2', crate = '${run}3';
+    final product = await products.createProduct(barcode: bottle, name: 'Cola $run 4 Stück');
+    if (!ServerVersion.hasSeveralBarcodes) {
+      expect(product.extraBarcodes, isNull);
+      await expectLater(products.addBarcode(product.id, six, 6), failsWith(409, 'FoodStock 1.0.7 oder neuer'));
+      return markTestSkipped('braucht FoodStock 1.0.7');
+    }
+    final other = await products.createProduct(barcode: '${run}4', name: 'Reis $run');
+    List<(String, int)> extra(Product p) => [for (final e in p.extraBarcodes!) (e.barcode, e.packageSize)];
+    expect(extra(product), isEmpty);
+
+    // Zweimal dasselbe trägt ihn einmal ein und lässt die Größe stehen.
+    expect(extra(await products.addBarcode(product.id, six, 6)), [(six, 6)]);
+    expect(extra(await products.addBarcode(product.id, six, 9)), [(six, 6)]);
+    expect(extra(await products.addBarcode(product.id, crate, 24)), [(six, 6), (crate, 24)]);
+    expect(extra(await products.addBarcode(product.id, bottle, 9)), hasLength(2), reason: 'der Hauptbarcode');
+    await expectLater(products.addBarcode(other.id, six, 6),
+        failsWith(409, 'Der Barcode gehört schon zu „Cola $run 4 Stück“'));
+    await expectLater(products.createProduct(barcode: six, name: 'Doppelt'), failsWith(409, ''));
+
+    // Jeder findet das Produkt und nennt seine eigene Größe, auch ohne Verbindung.
+    await products.getProducts();
+    for (final (code, size, hint) in [(bottle, 1, 4), (six, 6, null), (crate, 24, null)]) {
+      final found = await scan.lookup(code), known = (await OfflineCache.find(code))!.$1;
+      expect((found.product!.id, found.packageSize, found.packageSizeHint), (product.id, size, hint));
+      expect((found.product!.sizeOf(code), found.product!.packageSize), (size, 1));
+      expect((known.id, known.sizeOf(code)), (product.id, size));
+    }
+
+    // Die Größe aus der Buchung landet beim gescannten Barcode, sonst nirgends.
+    PendingBooking add(String code, int size) => PendingBooking(
+        server: url!, createdAt: DateTime.now(), addId: id(), productId: product.id, barcode: code, //
+        name: product.name, quantity: size, packageSize: size);
+    Future<List<int?>> sizes() async {
+      final now = await products.getProduct(product.id);
+      return [for (final code in [bottle, six, crate]) now.sizeOf(code)];
+    }
+
+    expect(await Outbox().book(add(six, 8)), BookingResult.sent);
+    expect(await sizes(), [1, 8, 24]);
+    expect(await Outbox().book(add(bottle, 2)), BookingResult.sent);
+    expect(await sizes(), [2, 8, 24]);
+    expect(await Outbox().book(add('${run}4', 5)), BookingResult.sent, reason: 'gehört einem anderen Produkt');
+    expect(await sizes(), [2, 8, 24]);
+    expect((await products.getProduct(other.id)).packageSize, 1);
+    expect((await products.getProduct(product.id)).stock, 15);
+
+    // Auf einem zweiten Handy war der Sechserpack noch unbekannt.
+    final unknown = PendingBooking(
+        server: url!, createdAt: DateTime.now(), addId: id(), barcode: six, name: 'Neu', quantity: 3, packageSize: 3);
+    expect(await Outbox().book(unknown), BookingResult.sent);
+    expect(unknown.productId, product.id);
+    expect(await sizes(), [2, 8, 24]);
+
+    expect(extra(await products.setBarcodeSize(product.id, crate, 20)), [(six, 8), (crate, 20)]);
+    await expectLater(products.setBarcodeSize(product.id, crate, 0), failsWith(422, ''));
+    await expectLater(products.setBarcodeSize(product.id, bottle, 3), failsWith(404, ''));
+    expect(extra(await products.removeBarcode(product.id, crate)), [(six, 8)]);
+    await expectLater(products.removeBarcode(product.id, crate), failsWith(404, ''));
+
+    // Hinzufügen dürfen alle, ändern, entfernen und zusammenführen nur Administratoren.
+    final name = 'barcode-$run', secret = id();
+    await UserService().create(username: name, password: secret, admin: false);
+    await auth.login(name, secret);
+    expect(extra(await products.addBarcode(product.id, crate, 24)), [(six, 8), (crate, 24)]);
+    for (final attempt in <Future<void> Function()>[
+      () => products.setBarcodeSize(product.id, crate, 12),
+      () => products.removeBarcode(product.id, crate),
+      () => mergeProducts(product, other),
+    ]) {
+      await expectLater(attempt(), failsWith(403, 'Das dürfen nur Administratoren.'));
+    }
+  }, skip: skip);
+
+  test('ab 1.0.7 lassen sich zwei Produkte zusammenführen', () async {
+    final products = ProductService(), inventory = InventoryService();
+    await AuthService().login(user!, password!);
+    await ServerVersion.refresh();
+    if (!ServerVersion.hasSeveralBarcodes) return markTestSkipped('braucht FoodStock 1.0.7');
+    final run = '98${DateTime.now().millisecondsSinceEpoch}', bottle = '${run}1', six = '${run}2', crate = '${run}3';
+    final target = await products.createProduct(barcode: bottle, name: 'Cola $run', manufacturer: 'Hof');
+    final source = await products.createProduct(barcode: six, name: 'Sechserpack $run', packageSize: 6);
+    await products.addBarcode(source.id, crate, 24);
+    final soon = DateTime(2031, 5, 1), late = DateTime(2031, 8, 1);
+    await inventory.add(productId: target.id, quantity: 3, expirationDate: late, operationId: id());
+    await inventory.add(productId: source.id, quantity: 6, expirationDate: soon, operationId: id());
+    await products.uploadImage(source.id, img.encodeJpg(img.Image(width: 60, height: 40)));
+    await products.getProducts(); // merkt sich die App
+    final folder = Directory.systemTemp.createTempSync('foodstock-test');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    ProductImages.root = folder;
+
+    // Auf einem anderen Handy warten noch Buchungen für das Produkt, das gleich verschwindet.
+    final [package] = await inventory.getInventoryForProduct(source.id);
+    PendingBooking booking({String? addId, String? takeId, int quantity = 1}) => PendingBooking(
+        server: url!, createdAt: DateTime.now(), addId: addId, takeId: takeId, productId: source.id, barcode: six, //
+        name: source.name, quantity: quantity, expirationDate: addId == null ? null : soon,
+        inventoryId: takeId == null ? null : package.id);
+    final sentBefore = booking(addId: id(), quantity: 6);
+    expect(await Outbox().book(sentBefore), BookingResult.sent);
+
+    await expectLater(mergeProducts(target, target), failsWith(422, ''));
+    final removed = await products.createProduct(barcode: '${run}4', name: 'Entfernt $run');
+    await products.remove(removed.id);
+    await expectLater(mergeProducts(removed, source), failsWith(409, 'wurde entfernt'));
+    final merged = await mergeProducts(target, await products.getProduct(source.id));
+    expect((merged.id, merged.name, merged.manufacturer, merged.packageSize, merged.stock),
+        (target.id, 'Cola $run', 'Hof', 1, 15));
+    expect({for (final code in merged.barcodes) code: merged.sizeOf(code)}, {bottle: 1, six: 6, crate: 24});
+    expect(merged.imageVersion, isNotNull, reason: 'das Bild geht mit');
+    expect((await ProductImages.load(url!, merged.id, merged.imageVersion!)).$1, isNotEmpty);
+    expect((await OfflineCache.find(six))!.$1.id, target.id);
+    await expectLater(products.getProduct(source.id), failsWith(404, ''));
+    expect((await products.setBarcodeSize(target.id, six, 8)).sizeOf(six), 8, reason: 'in der Rückfrage genannt');
+    expect([for (final e in await inventory.getInventoryForProduct(target.id)) (e.quantity, e.expirationDate)],
+        [(6, soon), (6, soon), (3, late)]);
+
+    // Ein zweiter Versuch, etwa nach einer verlorenen Antwort, gilt als erledigt.
+    expect((await mergeProducts(target, source)).stock, 15);
+
+    // Die wartenden Buchungen finden über den Barcode hin, doppelt zählt nichts.
+    expect(await Outbox().book(booking(addId: sentBefore.addId, quantity: 6)), BookingResult.sent);
+    expect((await products.getProduct(target.id)).stock, 15);
+    final take = booking(takeId: id(), quantity: 2), add = booking(addId: id(), quantity: 6);
+    expect(await Outbox().book(take), BookingResult.sent);
+    expect(await Outbox().book(add), BookingResult.sent);
+    expect((take.productId, add.productId), (target.id, target.id));
+    expect((await products.getProduct(target.id)).stock, 19);
+
+    final history = (await TransactionService().getTransactions()).where((t) => t.productId == target.id).toList();
+    final line = history.singleWhere((t) => t.event == 'merged');
+    expect((line.quantityDelta, line.reason, line.undone), (0, 'Zusammengeführt mit „Sechserpack $run“', null));
+    expect(history.map((t) => t.productName).toSet(), {'Cola $run'});
+    expect(history.where((t) => t.event == 'added').map((t) => t.quantityDelta).toList()..sort(), [3, 6, 6, 6]);
+
+    // Ohne Barcode gibt es später keinen Beleg mehr, dass es wirklich hier angekommen ist.
+    final plain = await products.createProduct(barcode: '', name: 'Ohne Barcode $run');
+    expect((await mergeProducts(target, plain)).stock, 19);
+    await expectLater(mergeProducts(target, plain), failsWith(404, 'lässt sich nicht feststellen'));
+  }, skip: skip);
+
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung
   test('Verwaltung passt zum echten Backend', () async {
     final auth = AuthService(), products = ProductService(), inventory = InventoryService(), users = UserService();
@@ -559,5 +706,30 @@ void main() {
     expect((await service.getHistory(melder.id)).first.canUndo, isTrue);
     await service.undo(melder.id, mine.entryId);
     expect((await service.getHistory(melder.id)).map((e) => e.canUndo), [false, false], reason: 'der davor ist fremd');
+  }, skip: skip);
+
+  test('ab 1.0.8 antwortet der Server in der Sprache der App', () async {
+    addTearDown(() => AppLanguage.save('de'));
+    await AuthService().login(user!, password!);
+    final answers = <String, (String, String?)>{};
+    for (final language in AppLanguage.all) {
+      await AppLanguage.save(language.languageCode);
+      try {
+        await FoodStockApiClient().getJson('/products/999999');
+        fail('Das Produkt dürfte es nicht geben');
+      } on FoodStockApiException catch (e) {
+        expect(e.statusCode, 404);
+        answers[language.languageCode] = (e.message, e.code);
+      }
+    }
+    if (answers['de']!.$2 == null) {
+      expect(answers.values.toSet(), {('Produkt nicht gefunden', null)});
+      return markTestSkipped('braucht FoodStock 1.0.8');
+    }
+    expect(answers.values.map((a) => a.$2).toSet(), {'product_not_found'});
+    expect(answers.values.map((a) => a.$1).toSet(), hasLength(AppLanguage.all.length));
+    expect(answers['de']!.$1, 'Produkt nicht gefunden');
+    expect(answers['en']!.$1, 'Product not found');
+    expect(answers['fr']!.$1, 'Produit introuvable');
   }, skip: skip);
 }
