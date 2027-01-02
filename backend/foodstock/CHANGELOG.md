@@ -4,7 +4,7 @@
 
 ### Neu
 
-- **Barcode scannen im Browser:** In der Übersicht gibt es den Knopf „Barcode scannen“. Er öffnet die Kamera, und aus dem Foto liest FoodStock den Barcode. Ein bekanntes Produkt ist danach zum Einlagern ausgewählt, samt Packungsgröße. Ein unbekanntes lässt sich gleich anlegen, Name und Marke kommen wenn möglich von Open Food Facts. Das hilft auf Tablets und Handys, auf denen die App nicht läuft.
+- **Barcode scannen im Browser:** Unter der Navigation steht auf jeder Seite der Knopf „Barcode scannen“. Er öffnet die Kamera, und aus dem Foto liest FoodStock den Barcode. Ein bekanntes Produkt ist danach zum Einlagern ausgewählt, samt Packungsgröße. Ein unbekanntes lässt sich gleich anlegen, Name und Marke kommen wenn möglich von Open Food Facts. Das hilft auf Tablets und Handys, auf denen die App nicht läuft.
 - **1 verbraucht:** Der Knopf steht jetzt auch neben „Einlagern“ und gilt für das ausgewählte Produkt.
 - **Kürzere Adresse:** Im Browser reicht `http://<Home-Assistant-IP>:8000`, das `/ui/` am Ende ergänzt FoodStock selbst.
 
