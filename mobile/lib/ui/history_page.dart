@@ -55,6 +55,7 @@ class _HistoryPageState extends State<HistoryPage> {
           ? l10n.undoTakeOutBy(title: title, amount: amountText(quantity, unit))
           : l10n.undoTakeOutTo(title: title, before: stock, amount: amountText(stock + quantity, unit)),
       l10n.putBack,
+      otherwise: l10n.leaveIt,
     );
     if (!sure || !mounted) return;
     setState(() => _undoing = lines.last);
@@ -166,7 +167,7 @@ class _HistoryPageState extends State<HistoryPage> {
     if (other != null) return l10n.mergedWith(product: other);
     const settled = ', Fehlmenge ausgeglichen'; // hängt der Server an einen eingetippten Grund an
     if (reason.endsWith(settled)) {
-      return l10n.settledToo(reason: reason.substring(0, reason.length - settled.length));
+      return l10n.settledToo(reason: _reasonText(reason.substring(0, reason.length - settled.length)));
     }
     return switch (reason) {
       'eingelagert' => l10n.stored,
@@ -179,6 +180,10 @@ class _HistoryPageState extends State<HistoryPage> {
       'schon vor dem Zusammenführen entnommen' => l10n.takenBeforeMerging,
       'Fehlmenge beim Zusammenführen verrechnet' => l10n.settledByMerging,
       'danach schon entnommen' => l10n.takenAfterwards,
+      // Die Knöpfe beim Korrigieren
+      'Nachgezählt' => l10n.reasonCounted,
+      'Weggeworfen' => l10n.reasonThrownAway,
+      'Verschenkt' => l10n.reasonGivenAway,
       'Fehlmenge mit der zurückgelegten Packung verrechnet' => l10n.settledWithPutBack,
       _ => reason,
     };

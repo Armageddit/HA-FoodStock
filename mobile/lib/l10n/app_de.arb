@@ -347,6 +347,7 @@
   "differentUnits": "Achtung, verschiedene Einheiten: „{source}“ zählt in {sourceUnit}, „{target}“ in {targetUnit}. Die Zahlen werden trotzdem einfach zusammengezählt.",
   "mergeRest": "Auch der Verlauf und die Barcodes gehen mit.",
   "cancel": "Abbrechen",
+  "leaveIt": "Abbrechen",
   "mergeSize": "Der Barcode {barcode} steht dort mit {amount} pro Packung. Stimmt das nicht, tippe die richtige Zahl an.",
   "remembersForBarcode": "{app} merkt sich die Zahl für diesen Barcode.",
   "barcodeSizeAfter": "Barcode {barcode}: danach {size}",

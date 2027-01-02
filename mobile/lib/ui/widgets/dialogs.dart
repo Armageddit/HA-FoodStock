@@ -13,15 +13,15 @@ void closeWith<T>(BuildContext context, T result) {
   if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, result);
 }
 
-/// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst.
-Future<bool> confirm(BuildContext context, String title, String text, String action) async =>
+/// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst, [otherwise] den anderen.
+Future<bool> confirm(BuildContext context, String title, String text, String action, {String? otherwise}) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l10n.cancel)),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(otherwise ?? l10n.cancel)),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
         ],
       ),

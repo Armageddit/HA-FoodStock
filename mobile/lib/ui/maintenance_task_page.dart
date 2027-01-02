@@ -71,6 +71,7 @@ class _MaintenanceTaskPageState extends State<MaintenanceTaskPage> with Complete
       l10n.takeBackQuestion(date: formatDate(e.doneOn)),
       l10n.takeBackHint,
       l10n.takeBack,
+      otherwise: l10n.leaveIt,
     )) {
       return;
     }

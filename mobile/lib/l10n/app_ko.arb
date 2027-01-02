@@ -347,6 +347,7 @@
   "differentUnits": "단위가 서로 다릅니다. ‘{source}’ 단위: {sourceUnit}, ‘{target}’ 단위: {targetUnit}. 그래도 숫자는 그대로 더해집니다.",
   "mergeRest": "기록과 바코드도 함께 옮겨집니다.",
   "cancel": "취소",
+  "leaveIt": "닫기",
   "mergeSize": "바코드 {barcode}번은 그 제품에서 포장당 {amount}로 되어 있습니다. 맞지 않으면 올바른 숫자를 눌러 주세요.",
   "remembersForBarcode": "{app}에서 이 바코드의 숫자를 기억합니다.",
   "barcodeSizeAfter": "바코드 {barcode}: 합친 뒤 {size}",

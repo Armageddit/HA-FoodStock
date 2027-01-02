@@ -1549,6 +1549,9 @@ class TextsIt extends Texts {
   String get cancel => 'Annulla';
 
   @override
+  String get leaveIt => 'Indietro';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return 'Lì il codice a barre $barcode ha $amount per confezione. Se non è giusto, toccare il numero corretto.';
   }
@@ -1763,7 +1766,7 @@ class TextsIt extends Texts {
 
   @override
   String get acceptedNotSaved =>
-      'Ripreso. Per conservare le modifiche toccare anche «Salva».';
+      'Accettato. Per conservare le modifiche toccare anche «Salva».';
 
   @override
   String get packageSizeHint =>
@@ -1841,7 +1844,7 @@ class TextsIt extends Texts {
   }
 
   @override
-  String get accept => 'Riprendi';
+  String get accept => 'Accetta';
 
   @override
   String get barcodeTooShort => 'Il codice a barre è troppo corto.';

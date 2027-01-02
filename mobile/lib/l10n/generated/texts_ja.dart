@@ -1405,6 +1405,9 @@ class TextsJa extends Texts {
   String get cancel => 'キャンセル';
 
   @override
+  String get leaveIt => 'キャンセル';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return 'バーコード$barcodeは、そちらでは1パッケージ$amountになっています。違う場合は、正しい数をタップしてください。';
   }

@@ -1542,6 +1542,9 @@ class TextsFr extends Texts {
   String get cancel => 'Annuler';
 
   @override
+  String get leaveIt => 'Retour';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return 'Le code-barres $barcode y figure avec $amount par paquet. Si c’est faux, touchez le bon nombre.';
   }
@@ -1757,7 +1760,7 @@ class TextsFr extends Texts {
 
   @override
   String get acceptedNotSaved =>
-      'Repris. Touchez encore « Enregistrer » pour conserver les modifications.';
+      'Accepté. Touchez encore « Enregistrer » pour conserver les modifications.';
 
   @override
   String get packageSizeHint =>
@@ -1835,7 +1838,7 @@ class TextsFr extends Texts {
   }
 
   @override
-  String get accept => 'Reprendre';
+  String get accept => 'Accepter';
 
   @override
   String get barcodeTooShort => 'Le code-barres est trop court.';
@@ -2179,7 +2182,7 @@ class TextsFr extends Texts {
 
   @override
   String acceptNumber({required Object n}) {
-    return 'Reprendre $n';
+    return 'Accepter $n';
   }
 
   @override
@@ -2670,7 +2673,7 @@ class TextsFr extends Texts {
       'Le serveur récupère l’image. Cela prend jusqu’à 20 secondes.';
 
   @override
-  String get pictureAccepted => 'Image reprise.';
+  String get pictureAccepted => 'Image enregistrée.';
 
   @override
   String get takeThisPicture => 'Utiliser cette image ?';

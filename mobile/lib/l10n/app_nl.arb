@@ -347,6 +347,7 @@
   "differentUnits": "Let op, verschillende eenheden: “{source}” telt in {sourceUnit}, “{target}” in {targetUnit}. De getallen worden toch gewoon opgeteld.",
   "mergeRest": "De geschiedenis en de barcodes gaan ook mee.",
   "cancel": "Annuleren",
+  "leaveIt": "Annuleren",
   "mergeSize": "De barcode {barcode} staat daar met {amount} per verpakking. Klopt dat niet, tik dan het juiste getal aan.",
   "remembersForBarcode": "{app} onthoudt het getal voor deze barcode.",
   "barcodeSizeAfter": "Barcode {barcode}: daarna {size}",

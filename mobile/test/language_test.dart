@@ -6,7 +6,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/core/app_language.dart';
 import 'package:foodstockmobile/main.dart';
+import 'package:foodstockmobile/models/inventory_entry.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
+import 'package:foodstockmobile/models/product.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/connection_check.dart';
@@ -20,6 +22,7 @@ import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/history_page.dart';
 import 'package:foodstockmobile/ui/maintenance_form_page.dart';
 import 'package:foodstockmobile/ui/outbox_page.dart';
+import 'package:foodstockmobile/ui/widgets/correct_stock_dialog.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -370,7 +373,9 @@ void main() {
       ..log(1, 'merged', 0, 'Zusammengeführt mit „Alte Milch“')
       ..log(1, 'corrected', -1, 'Schimmel, Fehlmenge ausgeglichen')
       ..log(1, 'corrected', 1, 'Auslagerung rückgängig gemacht')
-      ..log(1, 'corrected', -1, 'Nachgezählt');
+      ..log(1, 'corrected', -1, 'Nachgezählt')
+      ..log(1, 'corrected', -1, 'Verschenkt, Fehlmenge ausgeglichen')
+      ..log(1, 'corrected', -1, 'Fiel herunter');
     FoodStockApiClient().setAccessToken('test');
     await AuthService().loadUser();
     t.view
@@ -384,11 +389,54 @@ void main() {
     expect(shown, contains('Reason: opened'));
     expect(shown, contains('Reason: Schimmel, shortage settled'));
     expect(shown, contains('Reason: Taking out was undone'));
-    expect(shown, contains('Reason: Nachgezählt'));
+    expect(shown, contains('Reason: Counted again'));
+    expect(shown, contains('Reason: Given away, shortage settled'));
+    expect(shown, contains('Reason: Fiel herunter'));
     // Diese beiden sagen nur, was ohnehin dasteht.
     expect(shown, isNot(contains('Reason: Used')));
     expect(shown, isNot(contains('Reason: Stored')));
     expect(shown, isNot(contains('verbraucht')));
+  });
+
+  testWidgets('die Knöpfe beim Korrigieren gehen in jeder Sprache und speichern denselben Grund', (t) async {
+    backend
+      ..addProduct(milk, 'Milch', location: 2)
+      ..stockUp(1, 40, '2031-05-12', location: 2);
+    FoodStockApiClient().setAccessToken('test');
+    await ServerVersion.refresh();
+    final sent = <String>[];
+    for (final Locale(languageCode: code) in AppLanguage.all) {
+      await AppLanguage.save(code);
+      for (final chip in [l10n.reasonCounted, l10n.reasonThrownAway, l10n.reasonGivenAway]) {
+        final stock = [for (final i in backend.inventory) InventoryEntry.fromJson(i)], n = stock.single.quantity;
+        final product = Product.fromJson({...backend.products.single, 'stock': n, 'surplus': 0});
+        await t.pumpWidget(MaterialApp(
+          key: UniqueKey(),
+          home: CorrectStockDialog(product: product, stock: n, packages: stock, places: const {2: 'B'}),
+        ));
+        await tap(t, find.byIcon(Icons.remove).first);
+        final save = find.byType(FilledButton);
+        await t.enterText(find.byType(TextField).last, '卵卵');
+        await wait(t);
+        expect(t.widget<FilledButton>(save).onPressed, isNull);
+        expect(find.text(l10n.atLeast(n: 3)), findsOneWidget, reason: code);
+        await tap(t, find.widgetWithText(ActionChip, chip));
+        expect(find.text(l10n.atLeast(n: 3)), findsNothing, reason: '$code $chip');
+        await tap(t, save);
+        sent.add(jsonDecode(backend.requests.lastWhere((r) => r.url.path.endsWith('/correct')).body)['reason'] as String);
+      }
+    }
+    expect(sent, [for (final _ in AppLanguage.all) ...['Nachgezählt', 'Weggeworfen', 'Verschenkt']]);
+  });
+
+  test('„Übernehmen“ und „Neu aufnehmen“ sind in keiner Sprache zu verwechseln', () async {
+    for (final Locale(languageCode: code) in AppLanguage.all) {
+      await AppLanguage.save(code);
+      final accept = l10n.accept.toLowerCase();
+      for (final retake in [l10n.retake, l10n.retakeDate]) {
+        expect(retake.toLowerCase(), isNot(startsWith(accept)), reason: code);
+      }
+    }
   });
 
   testWidgets('im Englischen gibt es nur den Kalender, kein mehrdeutiges Eintippen', (t) async {

@@ -566,6 +566,10 @@ void main() {
     await tap(t, 'Übernehmen');
     expect(find.textContaining('Weder der Server noch Open Food Facts ist erreichbar.'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextField, 'Marke'), 'Reishof');
+    expect(find.textContaining('Es fehlt noch: Produktname'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Produkt'), '卵'); // Ei: Auch ein Zeichen kann ein ganzer Name sein.
+    await run(t, 2);
+    expect(find.textContaining('Produktname'), findsNothing);
     await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Basmati');
     await run(t, 2);
     await tapStore(t);

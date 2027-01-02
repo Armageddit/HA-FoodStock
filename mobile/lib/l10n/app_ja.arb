@@ -347,6 +347,7 @@
   "differentUnits": "単位が異なります。「{source}」は{sourceUnit}、「{target}」は{targetUnit}です。それでも数字はそのまま足されます。",
   "mergeRest": "履歴とバーコードも移されます。",
   "cancel": "キャンセル",
+  "leaveIt": "キャンセル",
   "mergeSize": "バーコード{barcode}は、そちらでは1パッケージ{amount}になっています。違う場合は、正しい数をタップしてください。",
   "remembersForBarcode": "{app}はこのバーコードの数を記憶します。",
   "barcodeSizeAfter": "バーコード{barcode}: 統合後は{size}",

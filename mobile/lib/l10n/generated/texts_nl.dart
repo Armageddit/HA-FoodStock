@@ -1544,6 +1544,9 @@ class TextsNl extends Texts {
   String get cancel => 'Annuleren';
 
   @override
+  String get leaveIt => 'Annuleren';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return 'De barcode $barcode staat daar met $amount per verpakking. Klopt dat niet, tik dan het juiste getal aan.';
   }

@@ -1564,6 +1564,9 @@ class TextsDe extends Texts {
   String get cancel => 'Abbrechen';
 
   @override
+  String get leaveIt => 'Abbrechen';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return 'Der Barcode $barcode steht dort mit $amount pro Packung. Stimmt das nicht, tippe die richtige Zahl an.';
   }
