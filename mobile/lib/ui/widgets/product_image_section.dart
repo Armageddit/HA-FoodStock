@@ -148,7 +148,7 @@ class _ProductImageSectionState extends State<ProductImageSection> {
               if (_photo != null) button('Foto noch einmal hochladen', Icons.cloud_upload_outlined, _upload),
               button('Foto aufnehmen', Icons.photo_camera_outlined, _takePhoto),
               if (_version != null) button('Bild entfernen', Icons.hide_image_outlined, _remove),
-              if ((widget.product.barcode ?? '').isNotEmpty)
+              if (widget.product.barcodes.isNotEmpty)
                 button('Bild aus Open Food Facts holen', Icons.image_search, _fetch),
             ],
           ),
