@@ -107,6 +107,29 @@ class ProductService {
     return Product.fromJson(data as Map<String, dynamic>);
   }
 
+  /// Ein weiterer Barcode für dasselbe Produkt, zum Beispiel der vom Sechserpack.
+  /// Hat es ihn schon, bleibt dessen Packungsgröße. 409, wenn er zu einem anderen gehört.
+  Future<Product> addBarcode(int id, String barcode, int packageSize) => _changeBarcodes(
+      () => _api.postJson('/products/$id/barcodes', {'barcode': barcode, 'package_size': packageSize}));
+
+  /// Nur für Administratoren. Gilt für weitere Barcodes, nicht für den Hauptbarcode.
+  Future<Product> setBarcodeSize(int id, String barcode, int packageSize) => _changeBarcodes(() =>
+      AuthService().asAdmin(() => _api.patchJson(_barcodePath(id, barcode), {'package_size': packageSize})));
+
+  /// Nur für Administratoren. Der Hauptbarcode lässt sich so nicht entfernen.
+  Future<Product> removeBarcode(int id, String barcode) =>
+      _changeBarcodes(() => AuthService().asAdmin(() => _api.deleteJson(_barcodePath(id, barcode))));
+
+  static String _barcodePath(int id, String barcode) => '/products/$id/barcodes/${Uri.encodeComponent(barcode)}';
+
+  Future<Product> _changeBarcodes(Future<dynamic> Function() request) async {
+    final server = ApiConfig.baseUrl;
+    await ServerVersion.require('Dafür', ServerVersion.severalBarcodes);
+    final product = Product.fromJson(await request() as Map<String, dynamic>);
+    await OfflineCache.remember(ProductSuggestion.fromJson(product.toJson()), server: server);
+    return product;
+  }
+
   /// Schlägt ein bekanntes Produkt bei Open Food Facts nach, ohne es zu ändern.
   /// null, wenn der Barcode dort unbekannt ist.
   Future<PublicProductData?> publicData(int id) async {

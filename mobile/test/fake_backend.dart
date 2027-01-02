@@ -17,7 +17,7 @@ import 'package:http/testing.dart';
 /// Kleines Backend im Speicher, mit den Antwortformaten von FoodStock 1.0.3.
 /// Mit [version] 1.0.4 beachtet es die gewählten Packungen, liefert Bilder,
 /// trägt beim Korrigieren Packungen aus und beendet Anmeldungen nach einem neuen Passwort.
-/// Mit 1.0.6 kennt es Wartungsaufgaben.
+/// Mit 1.0.6 kennt es Wartungsaufgaben, mit 1.0.7 mehrere Barcodes pro Produkt.
 ///
 /// Es antwortet unter jeder Adresse. Nach jedem Test prüft es, dass kein Token
 /// an einen anderen Server ging als den, der ihn zuerst bekommen hat.
@@ -108,12 +108,72 @@ class FakeBackend {
 
   Map<String, dynamic> addProduct(String barcode, String name, {int? location, String? brand, int packageSize = 1}) {
     final p = {
-      'id': products.length + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
+      'id': products.fold(0, (last, p) => max(last, p['id'] as int)) + 1, 'barcode': barcode, 'name': name, 'manufacturer': brand, 'category': null, //
       'unit': 'Stück', 'image_path': null, 'default_storage_location_id': location, 'minimum_stock': 0,
       'ideal_stock': null, if (_since('1.0.5')) 'package_size': packageSize, 'active': true, 'updated_at': '2026-01-01T00:00:00',
+      if (_since('1.0.7')) 'extra_barcodes': <Map<String, dynamic>>[],
     };
     products.add(p);
     return p;
+  }
+
+  /// Ein weiterer Barcode, ab [version] 1.0.7.
+  void addBarcode(int productId, String barcode, int packageSize) =>
+      _extra(products.firstWhere((p) => p['id'] == productId)).add({'barcode': barcode, 'package_size': packageSize});
+
+  static List<Map<String, dynamic>> _extra(Map<String, dynamic> p) =>
+      p['extra_barcodes'] as List<Map<String, dynamic>>? ?? [];
+
+  /// Das Produkt mit diesem Barcode und der Eintrag, der dessen Packungsgröße hat.
+  (Map<String, dynamic>, Map<String, dynamic>)? _withBarcode(Object? barcode) {
+    for (final p in products) {
+      for (final entry in [p, ..._extra(p)]) {
+        if (barcode != null && entry['barcode'] == barcode) return (p, entry);
+      }
+    }
+    return null;
+  }
+
+  (int, Object) _barcodes(http.Request r, int id, String? code, Map<String, dynamic> Function(Map<String, dynamic>) out) {
+    final product = products.where((p) => p['id'] == id).firstOrNull;
+    if (product == null) return (404, {'detail': 'Produkt nicht gefunden'});
+    final b = r.body.isEmpty ? const {} : jsonDecode(r.body) as Map<String, dynamic>;
+    if (r.method == 'POST') {
+      if (_withBarcode(b['barcode']) case (final owner, _)?) {
+        return owner == product
+            ? (200, out(product))
+            : (409, {'detail': 'Der Barcode gehört schon zu „${owner['name']}“'});
+      }
+      addBarcode(id, b['barcode'] as String, b['package_size'] as int? ?? 1);
+      return (201, out(product));
+    }
+    if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
+    final entry = _extra(product).where((e) => e['barcode'] == code).firstOrNull;
+    if (entry == null) return (404, {'detail': 'Diesen weiteren Barcode hat das Produkt nicht'});
+    r.method == 'DELETE' ? _extra(product).remove(entry) : entry['package_size'] = b['package_size'];
+    return (200, out(product));
+  }
+
+  /// [sourceId] geht in [id] auf. false, wenn es eines davon nicht gibt.
+  bool merge(int id, int sourceId) {
+    final target = products.where((p) => p['id'] == id).firstOrNull;
+    final source = products.where((p) => p['id'] == sourceId).firstOrNull;
+    if (target == null || source == null) return false;
+    for (final i in inventory.where((i) => i['product_id'] == sourceId)) {
+      i.addAll({'product_id': id, 'product_name': target['name'], 'manufacturer': target['manufacturer']});
+    }
+    for (final t in transactions.where((t) => t['Transaction']['product_id'] == sourceId)) {
+      t['name'] = target['name'];
+      t['Transaction']['product_id'] = id;
+    }
+    _extra(target).addAll([
+      ..._extra(source),
+      if (source['barcode'] != null) {'barcode': source['barcode'], 'package_size': source['package_size']},
+    ]);
+    if (images.remove(sourceId) case final image? when images[id] == null) setImage(id, image);
+    products.remove(source);
+    log(id, 'merged', 0, 'Zusammengeführt mit „${source['name']}“');
+    return true;
   }
 
   /// Der Pfad bleibt beim Ersetzen gleich, nur `updated_at` ändert sich.
@@ -260,12 +320,12 @@ class FakeBackend {
     if (path == '/shopping-list') return (200, shopping);
     if (path.startsWith('/scan/')) {
       final code = path.substring(6);
-      final known = products.where((p) => p['barcode'] == code);
-      if (known.isNotEmpty) {
-        final hint = known.first['package_size'] == 1 ? packages[code] : null;
+      if (_withBarcode(code) case (final known, final entry)?) {
+        final hint = entry == known && known['package_size'] == 1 ? packages[code] : null;
         return (200, {
-          'found': true, 'source': 'local', 'product': withStock(known.first), //
+          'found': true, 'source': 'local', 'product': withStock(known), //
           if (_since('1.0.6')) 'package_size_hint': hint,
+          if (_since('1.0.7')) 'package_size': entry['package_size'],
         });
       }
       final name = suggestions[code];
@@ -282,6 +342,19 @@ class FakeBackend {
     }
     final image = RegExp(r'^/products/(\d+)/image(/external)?$').firstMatch(path);
     if (image != null) return _image(r, int.parse(image[1]!), withStock, external: image[2] != null);
+    final barcodes = RegExp(r'^/products/(\d+)/(barcodes|merge)(?:/(.+))?$').firstMatch(path);
+    if (barcodes != null && _since('1.0.7')) {
+      final id = int.parse(barcodes[1]!);
+      if (barcodes[2] == 'barcodes') return _barcodes(r, id, barcodes[3], withStock);
+      if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
+      final target = products.where((p) => p['id'] == id).firstOrNull;
+      if (target?['active'] == false) {
+        return (409, {'detail': '„${target!['name']}“ wurde entfernt. Bitte ein anderes Produkt behalten'});
+      }
+      return merge(id, body()['source_id'] as int)
+          ? (200, withStock(products.firstWhere((p) => p['id'] == id)))
+          : (404, {'detail': 'Produkt nicht gefunden'});
+    }
     final managed = _manage(r, path, withStock);
     if (managed != null) return managed;
     if (path == '/products') {
@@ -290,7 +363,7 @@ class FakeBackend {
         return (200, products.where((p) => all || p['active'] == true).map(withStock).toList());
       }
       final b = body();
-      if (products.any((p) => p['barcode'] == b['barcode'])) return (409, {'detail': 'Barcode existiert bereits'});
+      if (_withBarcode(b['barcode']) != null) return (409, {'detail': 'Barcode existiert bereits'});
       return (201, withStock(addProduct(b['barcode'] as String, b['name'] as String,
           location: b['default_storage_location_id'] as int?, brand: b['manufacturer'] as String?,
           packageSize: b['package_size'] as int? ?? 1)));
@@ -309,7 +382,9 @@ class FakeBackend {
       if (!products.any((p) => p['id'] == id)) return (404, {'detail': 'Produkt nicht gefunden'});
       _applied.add(b['client_operation_id'] as String);
       if (_since('1.0.6') && b['package_size'] != null) {
-        products.firstWhere((p) => p['id'] == id)['package_size'] = b['package_size'];
+        final product = products.firstWhere((p) => p['id'] == id), code = _since('1.0.7') ? b['barcode'] : null;
+        final entry = code == null ? product : [product, ..._extra(product)].where((e) => e['barcode'] == code).firstOrNull;
+        entry?['package_size'] = b['package_size'];
       }
       var used = 0;
       if (_recent && !inventory.any((i) => i['product_id'] == id && i['status'] == 'active' && i['quantity'] != 0)) {
@@ -329,7 +404,8 @@ class FakeBackend {
     if (path == '/ai/prompt') return (200, {'prompt': 'Erstelle 3 Rezeptvorschläge'});
     final external = RegExp(r'^/products/(\d+)/external$').firstMatch(path);
     if (external != null && !oldServer) {
-      final data = publicData[products.firstWhere((p) => p['id'] == int.parse(external[1]!))['barcode']];
+      final product = products.firstWhere((p) => p['id'] == int.parse(external[1]!));
+      final data = publicData[product['barcode'] ?? _extra(product).firstOrNull?['barcode']];
       return (200, {'found': data != null, 'source': data == null ? null : 'openfoodfacts', 'suggestion': data});
     }
     final edit = RegExp(r'^/products/(\d+)$').firstMatch(path);
@@ -337,14 +413,18 @@ class FakeBackend {
       if (!admin) return (403, {'detail': 'Administratorrechte erforderlich'});
       final p = products.firstWhere((p) => p['id'] == int.parse(edit[1]!)), b = body();
       if (b['name'] == null) return _invalid('name', 'Field required');
-      if (products.any((o) => o != p && b['barcode'] != null && o['barcode'] == b['barcode'])) {
-        return (409, {'detail': 'Barcode existiert bereits'});
+      if (b['barcode'] != p['barcode']) {
+        if (_withBarcode(b['barcode']) case (final owner, _)?) {
+          final own = owner == p ? 'Der Barcode ist schon ein weiterer Barcode dieses Produkts' : null;
+          return (409, {'detail': own ?? 'Barcode existiert bereits'});
+        }
       }
       return (200, withStock(p..addAll(b)));
     }
     final consume = RegExp(r'^/products/(\d+)/consume$').firstMatch(path);
     if (consume != null) {
       final id = int.parse(consume[1]!), b = body();
+      if (!products.any((p) => p['id'] == id)) return (404, {'detail': 'Produkt nicht gefunden'});
       if (_applied.contains(b['client_operation_id'])) return (200, {'status': 'already_applied', 'stock': _stock(id)});
       var open = b['quantity'] as int;
       var batches = inventory.where((i) => i['product_id'] == id && i['status'] == 'active').toList();

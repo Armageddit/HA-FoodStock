@@ -110,7 +110,7 @@ class _ProductPageState extends State<ProductPage> {
   /// Korrektur ein zweites Mal dazu. Gibt den Grund zurück, wenn etwas bleibt.
   Future<String?> _sendWaiting() async {
     await _outbox.flush();
-    final left = _outbox.about(widget.product.id, widget.product.barcode);
+    final left = _outbox.about(widget.product.id, widget.product.barcodes);
     if (left.isEmpty) return null;
     final rejected = left.where((b) => b.rejected).firstOrNull;
     return [

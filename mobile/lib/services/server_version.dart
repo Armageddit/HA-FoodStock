@@ -11,7 +11,7 @@ import 'foodstock_api_client.dart';
 /// Packungswahl und Produktbilder brauchen [needed]. Ein älterer Server übersieht
 /// die gewählte Packung stillschweigend und bucht dann womöglich eine andere.
 abstract final class ServerVersion {
-  static const needed = '1.0.4', maintenance = '1.0.6';
+  static const needed = '1.0.4', maintenance = '1.0.6', severalBarcodes = '1.0.7';
   static const _key = 'server_version';
 
   static String? _server, _version;
@@ -27,6 +27,9 @@ abstract final class ServerVersion {
 
   /// Ob sie sich bei einem bekannten Produkt mit dem Einlagern ändern lässt.
   static bool get canChangePackageSize => _server == ApiConfig.baseUrl && isAtLeast(_version, '1.0.6');
+
+  /// Ob ein Produkt mehrere Barcodes haben kann, jeder mit eigener Packungsgröße.
+  static bool get hasSeveralBarcodes => _server == ApiConfig.baseUrl && isAtLeast(_version, severalBarcodes);
 
   /// Liest, was für die Zeit ohne Verbindung gemerkt ist.
   static Future<void> load() async {
@@ -53,13 +56,13 @@ abstract final class ServerVersion {
   }
 
   /// Fragt den Server und wirft [FoodStockApiException], wenn er nicht antwortet
-  /// oder zu alt ist. [what] nennt in der Meldung, wofür.
-  static Future<void> require([String what = 'Dafür']) async {
+  /// oder älter als [minimum] ist. [what] nennt in der Meldung, wofür.
+  static Future<void> require([String what = 'Dafür', String minimum = needed]) async {
     final server = ApiConfig.baseUrl, version = await _fetch();
     // Was jetzt folgt, war für den gefragten Server gedacht.
     if (server != ApiConfig.baseUrl) throw const FoodStockApiException(0, 'Die Serveradresse wurde geändert.');
-    if (!isAtLeast(version, needed)) {
-      throw FoodStockApiException(409, tooOld(what));
+    if (!isAtLeast(version, minimum)) {
+      throw FoodStockApiException(409, tooOld(what, minimum));
     }
   }
 

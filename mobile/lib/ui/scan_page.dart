@@ -28,6 +28,7 @@ import '../services/product_service.dart';
 import '../services/scan_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
+import 'link_barcode_page.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
@@ -170,7 +171,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Timer? _hintTimer;
 
   bool _foreground = true;
-  bool _phoneCamera = false;
+  bool _phoneCamera = false; // oder etwas anderes verdeckt die Seite
   late final AppLifecycleListener _lifecycle;
 
   // Eine Buchung behält ihre ID, bis sie bestätigt ist oder sich ihr Inhalt ändert.
@@ -391,13 +392,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!_api.reachable) await _showOffline(run);
     try {
       // Erst senden, was zu diesem Artikel wartet, sonst fehlt es im Bestand.
-      if (_waitingFor(code).isNotEmpty) {
+      final before = _outbox.waiting.isEmpty ? null : (await OfflineCache.find(code))?.$1;
+      if (_waitingFor(code, before).isNotEmpty) {
         await _outbox.flush();
         if (!_api.reachable) await _showOffline(run);
       }
       // Nebenher, damit es beim Einlagern nicht bremst. Vielleicht ist der Server inzwischen neuer.
       final version =
-          _mode == _Mode.stockOut || !ServerVersion.canChangePackageSize ? ServerVersion.refresh() : null;
+          _mode == _Mode.stockOut || !ServerVersion.hasSeveralBarcodes ? ServerVersion.refresh() : null;
       final result = await _scan.lookup(code);
       final id = result.product?.id;
       // Vor der Rückfrage zum Minus und der nach der Packungsgröße muss klar sein,
@@ -409,7 +411,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (!mounted || run != _run || _busy) return;
       _seen = DateTime.now();
       setState(() => _apply(result.product ?? result.suggestion, entries,
-          known: id != null, sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
+          known: id != null,
+          size: result.packageSize ?? result.product?.packageSize,
+          sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
       if (result.product case final product?) await OfflineCache.remember(product);
       if (_locations == null) await _loadLocations();
     } on FoodStockApiException catch (e) {
@@ -435,7 +439,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         _lookup = _Lookup.failed;
         _error = message;
       } else {
-        _apply(found.$1, found.$2, known: true, asOf: found.$3);
+        _apply(found.$1, found.$2, known: true, size: found.$1.sizeOf(_ean.text), asOf: found.$3);
       }
     });
   }
@@ -455,12 +459,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     return (product, const <InventoryEntry>[], own.createdAt);
   }
 
-  List<PendingBooking> _waitingFor(String code) =>
-      [for (final b in _outbox.waiting) if (b.barcode == code && !b.rejected) b];
+  /// Was für den Artikel mit diesem Barcode wartet, auch über andere Barcodes von [product].
+  List<PendingBooking> _waitingFor(String code, [ProductSuggestion? product]) =>
+      [for (final b in _outbox.waiting) if (!b.rejected && b.isFor(product?.id, [code, ...?product?.barcodes])) b];
 
-  void _apply(ProductSuggestion? product, List<InventoryEntry> entries, {required bool known, DateTime? asOf, int? sizeHint}) {
+  /// [size] ist die Packungsgröße zum gescannten Barcode, nicht die vom Hauptbarcode.
+  void _apply(ProductSuggestion? product, List<InventoryEntry> entries,
+      {required bool known, int? size, DateTime? asOf, int? sizeHint}) {
     final again = _lookup == _Lookup.known;
-    final waiting = _waitingFor(_ean.text);
+    final waiting = _waitingFor(_ean.text, product);
     _product = product;
     _entries = stockAfter(entries, waiting);
     final lost = _packageId != null && (_package == null || !ServerVersion.isRecent);
@@ -489,12 +496,48 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (_name.text.trim().isEmpty) _name.text = name;
       if (_brand.text.trim().isEmpty) _brand.text = firstEntry(product?.manufacturer) ?? '';
     }
-    _savedSize = waiting.map((b) => b.packageSize).nonNulls.lastOrNull ?? (known ? product?.packageSize : null) ?? 1;
+    final chosen = waiting.where((b) => b.barcode == _ean.text).map((b) => b.packageSize).nonNulls.lastOrNull;
+    _savedSize = chosen ?? (known ? size : null) ?? 1;
     _sizeHint = sizeHint;
     if (_mode == _Mode.stockIn && !_quantityChosen) _quantity = _size;
     if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
     final standard = product?.defaultStorageLocationId;
     if (_hasLocation(standard)) _locationId = standard;
+  }
+
+  /// Ein unbekannter Barcode kann auf einer anderen Packung eines vorhandenen Produkts
+  /// stehen. Nur wenn der Server geantwortet hat, ist er wirklich unbekannt.
+  bool get _canLink =>
+      ServerVersion.hasSeveralBarcodes && (_lookup == _Lookup.suggestion || _lookup == _Lookup.unknown);
+
+  Widget _linkButton() => Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: _busy || _phoneCamera ? null : _link,
+          icon: const Icon(Icons.link),
+          label: const Text('Gehört zu einem vorhandenen Produkt'),
+        ),
+      );
+
+  /// Danach geht es mit dem bekannten Produkt weiter, das MHD bleibt stehen.
+  Future<void> _link() async {
+    if (_phoneCamera) return; // Zweimal getippt, bevor der Knopf gesperrt war.
+    final run = _run;
+    setState(() => _phoneCamera = true); // Hinter der Auswahl bleibt die Kamera aus.
+    _syncCamera();
+    final size = await Navigator.push(
+        context, MaterialPageRoute<int>(builder: (_) => LinkBarcodePage(barcode: _ean.text, size: _chosenSize)));
+    _phoneCamera = false;
+    if (!mounted) return;
+    final linked = size != null && run == _run;
+    setState(() {
+      if (!linked) return;
+      _operationIds.clear();
+      if (_quantityChosen) _quantity = quantityForSize(_quantity, from: _size, to: size, byHand: _byHand);
+      _chosenSize = null;
+    });
+    _syncCamera();
+    if (linked) await _lookUp();
   }
 
   /// Nur für Administratoren.
@@ -1188,6 +1231,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             ),
           ],
         ),
+        if (_canLink) _linkButton(),
         gap,
         if (_step == _Step.form) ...[
           Row(
@@ -1325,6 +1369,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       return [
         if (_name.text.isNotEmpty) Text(_name.text, style: theme.textTheme.titleLarge),
         const Text('Dieses Produkt ist aktuell nicht eingelagert.'),
+        if (_canLink) _linkButton(),
         gap,
         FilledButton.tonal(onPressed: _reset, child: const Text('Nächstes Produkt')),
       ];
@@ -1392,7 +1437,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       });
 
   Future<void> _askSize() async {
-    final run = _run, size = await askPackageSize(context, current: _size);
+    final run = _run;
+    final size = await askPackageSize(context,
+        current: _size,
+        note: ServerVersion.hasSeveralBarcodes ? 'FoodStock merkt sich die Zahl für diesen Barcode.' : null);
     if (size != null && mounted && run == _run && !_busy) _setSize(size);
   }
 

@@ -20,7 +20,7 @@ class ImageJob {
   /// Kennung der Buchung, zu der es gehört.
   final String id;
   final String server;
-  final int productId;
+  int productId;
   final String title;
 
   /// Datei mit dem eigenen Foto. null: Der Server holt es bei Open Food Facts.
@@ -189,6 +189,15 @@ class ImageQueue extends ChangeNotifier {
       ..denied = false;
     await _save();
     await flush();
+  }
+
+  /// Nach dem Zusammenführen: Das Bild zu [gone] gehört jetzt zu [id].
+  Future<void> moveTo(int id, {required int gone}) async {
+    await _load();
+    for (final job in _here.where((j) => j.productId == gone)) {
+      job.productId = id;
+    }
+    await _save();
   }
 
   /// Der Nutzer verzichtet auf das Bild.

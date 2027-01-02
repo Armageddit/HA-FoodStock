@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/inventory_entry.dart';
 import '../models/maintenance_task.dart';
 import '../models/pending_booking.dart';
+import '../models/product_barcode.dart';
 import '../models/scan_result.dart';
 import '../models/storage_location.dart';
 import '../scan/fefo.dart';
@@ -64,13 +65,19 @@ abstract final class OfflineCache {
     return {for (final p in known?.$1 ?? const <ProductSuggestion>[]) p.id!: ?p.imageVersion};
   }
 
-  /// Bekanntes Produkt zu einem Barcode, mit seinen Chargen und deren Stand.
+  /// Bekanntes Produkt zu einem seiner Barcodes, mit seinen Chargen und deren Stand.
   static Future<(ProductSuggestion, List<InventoryEntry>, DateTime)?> find(String barcode) async {
     final known = _parse(await _read(products), ProductSuggestion.fromJson);
-    final product = known?.$1.where((p) => p.barcode == barcode).firstOrNull;
+    final product = known?.$1.where((p) => p.barcodes.contains(barcode)).firstOrNull;
     if (product == null) return null;
     final stock = await readInventory();
     return (product, [...?stock?.$1.where((e) => e.productId == product.id)], stock?.$2 ?? known!.$2);
+  }
+
+  /// Ein Barcode des gemerkten Produkts [id].
+  static Future<String?> barcodeOf(int id, String server) async {
+    final known = _parse(await _read(products, server), ProductSuggestion.fromJson);
+    return known?.$1.where((p) => p.id == id).firstOrNull?.barcodes.firstOrNull;
   }
 
   /// Ein Produkt, wie der Server es gerade genannt hat.
@@ -81,11 +88,28 @@ abstract final class OfflineCache {
     final now = product.toJson();
     bool same(Map<String, dynamic> p) =>
         p['id'] == product.id &&
-        ['active', 'stock', 'surplus', 'package_size'].every((k) => p[k] == now[k]) &&
+        ['active', 'stock', 'surplus', 'barcode', 'package_size'].every((k) => p[k] == now[k]) &&
+        jsonEncode(p['extra_barcodes']) == jsonEncode(now['extra_barcodes']) &&
         ProductSuggestion.fromJson(p).imageVersion == product.imageVersion;
     if (known.$1.any((p) => same(p as Map<String, dynamic>))) return;
     final others = known.$1.where((p) => p['id'] != product.id);
     await _write(products, server, known.$2, [...others, now]);
+  }
+
+  /// Nach dem Zusammenführen: Das Produkt [gone] steckt jetzt in [product].
+  static Future<void> merge(int gone, ProductSuggestion product, String server) async {
+    if (await _read(products, server) case (final known, final time)?) {
+      await _write(products, server, time, [
+        for (final p in known) if (p['id'] != gone && p['id'] != product.id) p,
+        product.toJson(),
+      ]);
+    }
+    if (await _read(inventory, server) case (final known, final time)?) {
+      final now = {'product_id': product.id, 'product_name': product.name, 'manufacturer': product.manufacturer};
+      await _write(inventory, server, time, [
+        for (final e in known) e['product_id'] == gone ? {...e as Map<String, dynamic>, ...now} : e,
+      ]);
+    }
   }
 
   /// Eine Wartungsaufgabe, wie der Server sie gerade genannt hat. Scheitert danach das
@@ -126,11 +150,24 @@ abstract final class OfflineCache {
   static Future<void> _rememberStock(PendingBooking b, int total) async {
     final known = await _read(products, b.server);
     if (known == null) return;
-    final size = ServerVersion.canChangePackageSize ? b.packageSize : null;
     await _write(products, b.server, known.$2, [
       for (final p in known.$1)
-        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total, 'package_size': ?size} else p,
+        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total, ..._newSize(p, b)} else p,
     ]);
+  }
+
+  /// Der Server merkt sich die Größe bei dem Barcode, der gescannt wurde. Gehört er
+  /// nicht zum Produkt, ändert er nichts.
+  static Map<String, dynamic> _newSize(Map<String, dynamic> product, PendingBooking b) {
+    final size = ServerVersion.canChangePackageSize ? b.packageSize : null, code = b.barcode;
+    if (size == null) return const {};
+    if (!ServerVersion.hasSeveralBarcodes || code == null || code == product['barcode']) return {'package_size': size};
+    return {
+      'extra_barcodes': [
+        for (final e in product['extra_barcodes'] as List<dynamic>? ?? const [])
+          e['barcode'] == code ? ProductBarcode(code, size).toJson() : e,
+      ],
+    };
   }
 
   static (List<T>, DateTime)? _parse<T>((List<dynamic>, DateTime)? saved, T Function(Map<String, dynamic>) fromJson) =>
