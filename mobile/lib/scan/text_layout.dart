@@ -1,11 +1,16 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'date_parser.dart' show parseBestBefore;
+
 /// Steht dort, wo am Bildrand etwas fehlen könnte.
 const cutMark = '…';
 
 /// Am Ende des Textes, wenn ein hochkant laufendes Datum nicht ganz ins Bild passt.
 const sidewaysMark = '⟳';
+
+/// Am Anfang des Textes, wenn das Datum davon abhängt, welche Zeile zu welcher gehört.
+const unclearMark = '≠';
 
 /// Ein Wort aus der Texterkennung und seine Lage im aufrechten Bild, in Pixeln.
 typedef Word = ({String text, Rect box});
@@ -24,7 +29,25 @@ typedef Word = ({String text, Rect box});
 /// damit „daneben“ auch bei einer Packung auf dem Kopf stimmt. Von schrägen
 /// Zeilen bleibt nur [cutMark]. Hochkant passt ein Datum meist nicht in den
 /// schmalen Ausschnitt, dann steht am Ende [sidewaysMark].
-String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
+///
+/// Nebeneinander stehende Spalten ordnet [_readingOrder]. Ergibt die Reihenfolge
+/// von ML Kit schon ein Datum, ändert das nur etwas daran, wenn danach jedes Datum
+/// unter seiner eigenen Beschriftung steht. Sonst zählt keins von beiden.
+String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns, DateTime? now}) {
+  var clear = true;
+  final read = _join(lines, image, turns);
+  final sorted = _join(lines, image, turns, order: (lines, tilt) {
+    final (result, allClear) = _readingOrder(lines, tilt);
+    clear &= allClear;
+    return result;
+  });
+  if (sorted == read) return read;
+  final date = parseBestBefore(read, now: now);
+  return clear || date == null || date == parseBestBefore(sorted, now: now) ? sorted : '$unclearMark\n$read';
+}
+
+String _join(List<List<Word>> lines, Size image, List<int?>? turns,
+    {List<List<Word>> Function(List<List<Word>>, double tilt)? order}) {
   final result = <String>[];
   var uprightDigits = false, sidewaysCut = false;
   for (final turn in turns == null ? const {0} : turns.nonNulls.toSet()) {
@@ -44,7 +67,7 @@ String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
     ];
     final same = [for (final (i, line) in upright.indexed) if (turns == null || turns[i] == turn) line];
     final tilt = _tilt(same);
-    for (final line in tilt == null ? same : _readingOrder(same, tilt)) {
+    for (final line in tilt == null || order == null ? same : order(same, tilt)) {
       final text = _joinLine(line, cut, alone, size, tilt);
       result.add(text);
       if (!line.any((w) => w.text.contains(RegExp(r'\d')))) continue;
@@ -61,7 +84,8 @@ String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
 /// „haltbar bis:“ und „13.01“. Eine Beschriftung rückt deshalb direkt vor das Datum,
 /// das unter ihr steht. Aber nur, wenn das eindeutig ist, sonst bleibt die Reihenfolge
 /// von ML Kit: Ein Datum hinter dem falschen Schlüsselwort ist schlimmer als keins.
-List<List<Word>> _readingOrder(List<List<Word>> lines, double tilt) {
+/// Nennt auch, ob am Ende vor jedem Datum seine eigene Beschriftung steht.
+(List<List<Word>>, bool) _readingOrder(List<List<Word>> lines, double tilt) {
   final boxes = {for (final line in lines) line: _straight(line, tilt)};
   final values = {for (final line in lines) if (line.any((w) => w.text.contains(RegExp(r'\d')))) line};
   final labels = {
@@ -71,17 +95,20 @@ List<List<Word>> _readingOrder(List<List<Word>> lines, double tilt) {
   bool lone(List<Word> line) => line.length == 1 && _loneNumber.hasMatch(line.single.text);
   bool level(Rect a, Rect b) => (a.center.dy - b.center.dy).abs() < math.max(a.height, b.height) / 2;
 
+  final dates = {for (final value in values) if (value.map((w) => w.text).join(' ').contains(_likeDate)) value};
   final result = [...lines];
   for (final MapEntry(key: value, value: label) in labels.entries) {
-    if (!value.map((w) => w.text).join(' ').contains(_likeDate)) continue;
+    if (!dates.contains(value)) continue;
     final box = boxes[value]!, head = boxes[label]!;
     final from = result.indexOf(label), to = result.indexOf(value);
     if (to <= from + 1) continue;
     final unclear = lines.any((other) {
       if (other == value || other == label) return false;
       final o = boxes[other]!, isValue = values.contains(other);
-      // Rechts neben der Beschriftung steht schon ein Wert.
-      if (isValue && level(o, head) && o.center.dx > head.center.dx) return true;
+      // Rechts neben der Beschriftung steht schon ein Wert. Ein gestempelter sitzt oft höher oder tiefer.
+      if (isValue && o.center.dx > head.center.dx && (o.center.dy - head.center.dy).abs() < math.max(o.height, head.height)) {
+        return true;
+      }
       // Auch dieser Wert könnte zu ihr gehören.
       if (isValue && (labels[other] ?? label) == label && o.center.dy > head.top && o.center.dy < box.bottom) {
         return true;
@@ -89,15 +116,20 @@ List<List<Word>> _readingOrder(List<List<Word>> lines, double tilt) {
       // Links neben dem Wert steht, wozu er gehört.
       return !isValue && level(o, box) && o.center.dx < box.center.dx;
     });
+    if (unclear) return (lines, false); // Sonst stünde eine richtige neben einer falschen Zuordnung.
     // Eine einzelne Zahl könnte immer der Tag sein, sie bleibt vor dem Monat.
-    if (unclear || result.sublist(from, to + 1).any(lone)) continue;
+    if (result.sublist(from, to + 1).any(lone)) continue;
+    // Darunter könnte das Jahr stehen.
+    if (lines.any((other) => _year.hasMatch(other.map((w) => w.text).join(' ')) && _lineAbove(other, boxes) == value)) continue;
     result.insert(to - 1, result.removeAt(from));
   }
-  return result;
+  return (result, dates.every((d) => labels[d] != null && result.indexOf(labels[d]!) == result.indexOf(d) - 1));
 }
 
 /// Was ein Datum sein könnte, aber nicht „0,512 kg“ oder „DE-140003“.
 final _likeDate = RegExp(r'\d ?[.,/\- ] ?(?:\d{2}|\d{4})(?!\d)');
+
+final _year = RegExp(r'^(?:\d{2}|\d{4})$');
 
 /// Die nächste Zeile, unter der [line] steht.
 List<Word>? _lineAbove(List<Word> line, Map<List<Word>, Rect> boxes) {

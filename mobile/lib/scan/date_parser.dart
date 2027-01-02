@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 
-import 'text_layout.dart' show cutMark;
+import 'text_layout.dart' show cutMark, unclearMark;
 
 /// Ob ein gelesenes Datum auch das Herstelldatum sein könnte, während das MHD
 /// noch nicht im Bild ist. [no]: Es liegt in der Zukunft, oder „MHD“ steht direkt
@@ -232,6 +232,7 @@ final _madeAlone = RegExp('(?:\\b(?:AM|ON|PROD|MF[GD]|HERST|VERP)\\b|(?:LLT|CKT)
 /// Abgelaufene Daten werden als solche zurückgegeben, nie umgedeutet. Ob es auch
 /// das Herstelldatum sein könnte, sagt [DateReading.maybeMade].
 DateReading? parseBestBefore(String text, {DateTime? now}) {
+  if (text.startsWith(unclearMark)) return null;
   final time = now ?? DateTime.now(), today = DateTime(time.year, time.month, time.day);
   final reading = _parse(text, today);
   if (reading != null) return reading;

@@ -13,7 +13,7 @@ void main() {
   Word word(String text, double left, double right, {double top = 80, double bottom = 120}) =>
       (text: text, box: Rect.fromLTRB(left, top, right, bottom));
   String? date(List<List<Word>> lines) {
-    final reading = parseBestBefore(joinWords(lines, image), now: now);
+    final reading = parseBestBefore(joinWords(lines, image, now: now), now: now);
     return reading == null ? null : '${reading.date.day}.${reading.date.month}.${reading.date.year}';
   }
 
@@ -169,6 +169,40 @@ void main() {
         expect(date(lines), '20.6.2027', reason: below);
         unchanged([line('Gewichtsklasse', 390, 20), ...lines], reason: '$below, und über dem Datum steht auch etwas');
       }
+    });
+
+    test('auch ein Stempel, der höher oder tiefer sitzt als der Vordruck, behält sein Schlüsselwort', () {
+      for (final label in ['haltbar bis:', 'Mindestens haltbar bis:']) {
+        for (var off = -20.0; off <= 20; off += 2) {
+          for (final below in ['10.31', '05/28', '08.03.2027', '20.12.2026']) {
+            final lines = [
+              line(label, 100, 50), line('20.06.2027', 100 + (label.length + 4) * 11, 50 + off), line(below, 100, 80), //
+            ];
+            expect(date(lines), '20.6.2027', reason: '$label, $off tiefer, darunter $below: ${joinWords(lines, image)}');
+          }
+        }
+      }
+    });
+
+    test('steht unter einem Datum ohne Jahr eine Zahl, rückt nichts: Sie könnte das Jahr sein', () {
+      for (final year in ['28', '2028']) {
+        final lines = [
+          line('mindestens haltbar bis:', 100, 50), line('Gew.kl. M', 420, 60), line('13.01.', 100, 80), //
+          line('DE-140003', 420, 90), line(year, 100, 110),
+        ];
+        unchanged(lines, reason: year);
+        expect(date(lines), isNull, reason: joinWords(lines, image));
+      }
+    });
+
+    test('ergibt das Ordnen ein anderes Datum, zählt keins', () {
+      // Die Uhrzeit steht über „Best before“ und das Datum rechts oben davon.
+      final lines = [
+        line('Best before', 100, 60), line('20.06.2027', 300, 20), line('05/28', 100, 90), //
+      ];
+      expect(parseBestBefore(lines.map((l) => l.map((w) => w.text).join(' ')).join('\n'), now: now)?.date, DateTime(2027, 6, 20));
+      expect(joinWords(lines, image, now: now), '$unclearMark\nBest before\n20.06.2027\n05/28');
+      expect(date(lines), isNull);
     });
 
     test('untereinander stehende Reihen bleiben zusammen', () {
