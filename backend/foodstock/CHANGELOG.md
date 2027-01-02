@@ -4,7 +4,7 @@
 
 ### Neu
 
-- **Acht Sprachen:** Die Weboberfläche gibt es jetzt auf Deutsch, Englisch, Französisch, Italienisch, Spanisch, Niederländisch, Japanisch und Koreanisch. Umschalten lässt sie sich oben neben der Darstellung, auch schon vor der Anmeldung. Ohne Auswahl gilt die Sprache des Browsers. Die App bekommt die Auswahl mit Version 0.6.0.
+- **Acht Sprachen:** Die Weboberfläche gibt es jetzt auf Deutsch, Englisch, Französisch, Italienisch, Spanisch, Niederländisch, Japanisch und Koreanisch. Umschalten lässt sie sich oben neben der Darstellung, auch schon vor der Anmeldung. Vor jeder Sprache steht die passende Flagge. Ohne Auswahl gilt die Sprache des Browsers. Die App bekommt die Auswahl mit Version 0.6.0.
 - **Sprache in Home Assistant:** Mit der neuen Option „Sprache“ in der Konfiguration des Add-ons erscheinen die Namen der Sensoren, die Tagesmeldung und das Protokoll in einer dieser Sprachen. Ohne Änderung bleiben sie deutsch.
 - **Beschriftete Felder in acht Sprachen:** Die Konfiguration des Add-ons ist in der Sprache beschriftet, die du in deinem Home-Assistant-Profil gewählt hast.
 

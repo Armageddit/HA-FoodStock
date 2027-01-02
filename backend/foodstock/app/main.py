@@ -61,7 +61,7 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 app = FastAPI(title="FoodStock API", version=API_VERSION, description="Private authenticated FoodStock API. Texts for the user follow the header `Accept-Language`, without it they are German")
-WEB_TEXTS = "const LANGUAGES=" + json.dumps({language: {name: value for name, value in texts.items() if name in ("name", "date", "months", "units", "web")} for language, texts in LANGUAGES.items()}, ensure_ascii=False)
+WEB_TEXTS = "const LANGUAGES=" + json.dumps({language: {name: value for name, value in texts.items() if name in ("name", "flag", "date", "months", "units", "web")} for language, texts in LANGUAGES.items()}, ensure_ascii=False)
 @app.get("/ui/texts.js", include_in_schema=False)  # Has to come before the folder in the next line.
 def web_texts(): return Response(WEB_TEXTS, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 app.mount("/ui", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui")

@@ -1,5 +1,6 @@
 {
   "name": "한국어",
+  "flag": "🇰🇷",
   "date": "{yyyy}년 {m}월 {d}일",
   "units": {
     "Stück": "개"

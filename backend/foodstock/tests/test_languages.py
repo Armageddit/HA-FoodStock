@@ -73,6 +73,11 @@ class Languages(unittest.TestCase):
                     self.assertEqual({name.removesuffix("_one") for name in texts[section]} - set(texts[section]), set(), "A singular without its plural")
                     self.assertTrue(all("".join(text).strip() for text in texts[section].values()))
 
+    def test_every_language_has_its_own_flag(self):
+        flags = [texts.get("flag", "") for texts in LANGUAGES.values()]  # A forgotten one would be the English one.
+        self.assertEqual(len(set(flags)), len(LANGUAGES))
+        for flag in flags: self.assertRegex(flag, "^[\U0001F1E6-\U0001F1FF]{2}$")
+
     def test_gaps_are_the_same_in_all_languages(self):
         for language, texts in LANGUAGES.items():
             for section in SECTIONS:
@@ -230,8 +235,8 @@ class Answers(unittest.TestCase):
     def test_the_web_interface_gets_all_languages(self):
         answer = self.http.get("/ui/texts.js"); self.assertEqual(answer.headers["content-type"].split(";")[0], "text/javascript")
         given = json.loads(answer.text.removeprefix("const LANGUAGES="))
-        self.assertEqual({language: (texts["name"], texts["web"]) for language, texts in given.items()}, {language: (texts["name"], {**texts["web"]}) for language, texts in LANGUAGES.items()})
-        self.assertFalse({name for texts in given.values() for name in texts} - {"name", "date", "months", "units", "web"}, "The log is nobody's business")
+        self.assertEqual({language: (texts["name"], texts["flag"], texts["web"]) for language, texts in given.items()}, {language: (texts["name"], texts["flag"], {**texts["web"]}) for language, texts in LANGUAGES.items()})
+        self.assertFalse({name for texts in given.values() for name in texts} - {"name", "flag", "date", "months", "units", "web"}, "The log is nobody's business")
 
 
 if __name__ == "__main__":
