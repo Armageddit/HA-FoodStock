@@ -27,6 +27,7 @@ import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
 import '../services/public_images.dart';
+import '../services/public_products.dart';
 import '../services/scan_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
@@ -55,6 +56,9 @@ enum _Picture { public, photo, none }
 
 enum _Lookup { none, loading, known, suggestion, unknown, failed }
 
+/// Was Open Food Facts zum Barcode sagt, wenn die App dort ohne den Server selbst nachfragt.
+enum _Public { none, searching, found, unknown, unreachable }
+
 /// Ein- und Auslagern.
 class ScanPage extends StatefulWidget {
   final bool active;
@@ -75,6 +79,10 @@ class ScanPage extends StatefulWidget {
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   static const _hintAfter = Duration(seconds: 6);
 
+  /// War der Server zuletzt nicht da, bekommt er so lange Zeit, bevor die App selbst bei Open Food
+  /// Facts fragt. Antwortet er doch, fragt nur er.
+  static const _serverFirst = Duration(seconds: 2);
+
   late final ScanEngine _engine = widget.engine ?? ScanPage.createEngine();
   final _scan = ScanService();
   final _inventory = InventoryService();
@@ -93,6 +101,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   _Mode _mode = _Mode.stockIn;
   _Step _step = _Step.barcode;
   _Lookup _lookup = _Lookup.none;
+  _Public _public = _Public.none;
   int _run = 0; // Zählt je Artikel hoch, verspätete Antworten werden verworfen.
 
   ProductSuggestion? _product;
@@ -184,7 +193,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   bool _shooting = false;
   bool _showDateHint = false;
   bool _debug = false;
-  Timer? _hintTimer;
+  Timer? _hintTimer, _publicTimer;
 
   bool _foreground = true;
   bool _phoneCamera = false; // oder etwas anderes verdeckt die Seite
@@ -242,6 +251,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _lifecycle.dispose();
     _outbox.changed.removeListener(_lateSent);
     _hintTimer?.cancel();
+    _publicTimer?.cancel();
     _engine.dispose();
     _ean.dispose();
     _name.dispose();
@@ -321,10 +331,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   void _reset({_Mode? mode}) {
     _run++;
+    _publicTimer?.cancel();
     _operationIds.clear();
     setState(() {
       _mode = mode ?? _mode;
       _lookup = _Lookup.none;
+      _public = _Public.none;
       _product = null;
       _quantity = 1;
       _quantityChosen = false;
@@ -409,6 +421,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!quiet) {
       setState(() {
         _lookup = _Lookup.loading;
+        if (_public == _Public.unreachable) _public = _Public.none;
         _asOf = null;
         _error = null;
       });
@@ -436,10 +449,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       await version;
       if (!mounted || run != _run || _busy) return;
       _seen = DateTime.now();
-      setState(() => _apply(result.product ?? result.suggestion, entries,
+      // Weiß der Server nichts, gilt weiter, was die App selbst gefunden hat.
+      final suggestion = result.suggestion ?? (_public == _Public.found ? _product : null);
+      setState(() => _apply(result.product ?? suggestion, entries,
           known: id != null,
           size: result.packageSize ?? result.product?.packageSize,
-          sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
+          sizeHint: result.packageSizeHint ?? suggestion?.packageSize));
       // Schon während der Suche nach dem MHD, dann ist es im Formular gleich zu sehen.
       if (_mode == _Mode.stockIn && _asksForPicture && _hasPublicPicture) {
         PublicImages.load(_product!.remoteImageUrl!).ignore();
@@ -467,12 +482,60 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           return;
         }
         _lookup = _Lookup.failed;
-        _error = message ?? l10n.serverOffline;
+        if (_public == _Public.none) _error = message ?? l10n.serverOffline;
       } else {
         _apply(found.$1, found.$2, known: true, size: found.$1.sizeOf(_ean.text), asOf: found.$3);
       }
     });
+    if (found != null || _lookup != _Lookup.failed) return;
+    // Ohne [message] ist der Server in diesem Anlauf noch nicht gefragt.
+    _publicTimer?.cancel();
+    if (message != null) return _askPublic(run);
+    _publicTimer = Timer(_serverFirst, () {
+      if (!_api.reachable) _askPublic(run);
+    });
   }
+
+  /// Sucht ein neues Produkt selbst bei Open Food Facts. Nur beim Einlagern, und nur, solange
+  /// der Server nicht antwortet und das Handy den Barcode nicht kennt.
+  Future<void> _askPublic(int run) async {
+    bool outdated() => !mounted || run != _run || _lookup != _Lookup.failed || _busy;
+    final code = _ean.text, asked = _public != _Public.none && _public != _Public.unreachable;
+    if (outdated() || asked || _mode != _Mode.stockIn || !PublicProducts.isBarcode(code)) return;
+    setState(() {
+      _public = _Public.searching;
+      _error = null;
+    });
+    ProductSuggestion? found;
+    var answer = _Public.unreachable;
+    try {
+      found = await PublicProducts.find(code);
+      answer = found == null ? _Public.unknown : _Public.found;
+    } catch (e) {
+      debugPrint('Open Food Facts nicht erreichbar: $e');
+    }
+    if (!mounted || run != _run) return;
+    setState(() {
+      // Inzwischen hat der Server geantwortet, oder es wird schon gebucht.
+      _public = outdated() ? _Public.none : answer;
+      if (_public != _Public.found) return;
+      _product = found;
+      _sizeHint = found!.packageSize;
+      if (_name.text.trim().isEmpty) _name.text = found.name ?? '';
+      if (_brand.text.trim().isEmpty) _brand.text = firstEntry(found.manufacturer) ?? '';
+    });
+    if (_public == _Public.found && _asksForPicture && _hasPublicPicture) {
+      PublicImages.load(found!.remoteImageUrl!).ignore();
+    }
+  }
+
+  String? get _publicNote => switch (_public) {
+        _Public.none => null,
+        _Public.searching => l10n.publicSearching,
+        _Public.found => l10n.publicFound,
+        _Public.unknown => l10n.publicUnknown,
+        _Public.unreachable => l10n.publicUnreachable,
+      };
 
   /// Der gemerkte Stand des Servers oder ein Produkt, das selbst noch wartet.
   Future<(ProductSuggestion, List<InventoryEntry>, DateTime)?> _findOffline(String code) async {
@@ -499,6 +562,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final again = _lookup == _Lookup.known;
     final waiting = _waitingFor(_ean.text, product);
     _product = product;
+    _public = _Public.none;
     _entries = stockAfter(entries, waiting);
     final lost = _packageId != null && (_package == null || !ServerVersion.isRecent);
     if (lost) _packageId = null;
@@ -1215,6 +1279,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       ),
       if (_done != null) ...[gap, MessageBox(_done!, ok: true)],
       if (_asOf != null) ...[gap, NoteBox.asOf(_asOf!)],
+      if (_publicNote case final note?) ...[gap, NoteBox(note)],
       if (_error != null) ...[gap, MessageBox(_error!)],
       if (_lookup == _Lookup.failed)
         Align(
@@ -1266,7 +1331,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     _Lookup.known => _removed ? l10n.productRemoved(n: _stock) : l10n.productKnown(n: _stock),
                     _Lookup.suggestion => l10n.productSuggested,
                     _Lookup.unknown => l10n.productNew,
-                    _ => l10n.productOffline,
+                    _ => _public == _Public.found ? l10n.productOfflineCheck : l10n.productOffline,
                   },
                   helperMaxLines: 3,
                   border: const OutlineInputBorder(),
