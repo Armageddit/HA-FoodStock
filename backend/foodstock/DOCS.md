@@ -22,7 +22,7 @@ Die Testversion kennt die Benutzer des normalen FoodStock nicht. Es gilt, was hi
 2. Lass **Administrator: Passwort neu setzen** eingeschaltet, speichere und starte die Testversion neu.
 3. Melde dich damit an, in der App mit `:8003` am Ende der Adresse.
 
-Startet die Testversion danach nicht, ist das Passwort zu kurz. Der Grund steht im **Protokoll**.
+Startet die Testversion danach nicht, steht der Grund im **Protokoll**. Oft ist das Passwort zu kurz.
 
 ## Gut zu wissen
 

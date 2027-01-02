@@ -269,13 +269,19 @@ def token_matches(user: User, mark: str | None) -> bool:
     if mark is None: return len("".join(user.password_hash.split("$")[4:5])) == len(urlsafe_b64encode(bytes(16)))
     return compare_digest(str(mark).encode("utf-8"), password_mark(user).encode("utf-8"))
 
-def find_user(db: Session, name: str) -> User | None:
-    """Find a user by name. Capital letters and surrounding spaces do not matter, phone keyboards like to add them.
+def same_name(db: Session, name: str) -> list[User]:
+    """All users whose name differs at most in capital letters and surrounding spaces, phone keyboards like to add them.
 
-    If several names differ only in that, the exact one is needed.
+    Compared here and not in the database, which treats umlauts differently depending on its settings. There are only a few users.
     """
-    users = list(db.scalars(select(User).where(func.lower(func.trim(User.username)) == name.strip().lower())))
-    return next((u for u in users if u.username == name), users[0] if len(users) == 1 else None)
+    return [user for user in db.scalars(select(User).order_by(User.id)) if user.username.strip().casefold() == name.strip().casefold()]
+def find_user(db: Session, name: str) -> User | None:
+    """If several users have almost the same name, it has to be spelled exactly."""
+    users = same_name(db, name)
+    for spelling in (name, name.strip()):
+        for user in users:
+            if user.username == spelling: return user
+    return users[0] if len(users) == 1 else None
 
 _failures: dict[tuple[str, str], list[float]] = {}
 _checking: set[tuple[str, str]] = set()
@@ -483,7 +489,9 @@ def recipe_prompt(_: CurrentUser, db: DB):
 
 @app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
-    who = (form.username.strip().lower()[:80], request.client.host if request.client else "")
+    user = find_user(db, form.username)
+    who = (user.username if user else form.username.strip().casefold()[:80], request.client.host if request.client else "")
+    db.rollback()  # Returns the connection, the next line may have to wait.
     with login_attempt(who):
         user = find_user(db, form.username)
         correct = verify_password(form.password, user.password_hash if user else NOBODY)
@@ -496,7 +504,7 @@ def me(user: CurrentUser): return user
 def users(_: Admin, db: DB): return list(db.scalars(select(User).order_by(User.username)))
 @app.post("/users", response_model=UserOut, status_code=201, tags=["users"], responses=problems({409: "User name already exists"}))
 def create_user(data: UserCreate, _: Admin, db: DB):
-    if db.scalar(select(User).where(User.username == data.username)): raise HTTPException(409, "Benutzername existiert bereits")
+    if same_name(db, data.username): raise HTTPException(409, "Benutzername existiert bereits")
     user = User(username=data.username, password_hash=hash_password(data.password), role=data.role); db.add(user)
     with unique(db, "Benutzername existiert bereits"): db.commit()
     db.refresh(user); return user
