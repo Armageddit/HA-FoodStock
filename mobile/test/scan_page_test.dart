@@ -194,38 +194,111 @@ void main() {
     await close(t);
   });
 
-  testWidgets('zwei Barcodes im Bild: die Mitte zählt, sonst wird gefragt', (t) async {
-    backend
-      ..addProduct(milk, 'Milch', location: 1)
-      ..addProduct(rice, 'Reis', location: 1);
-    await open(t);
-    expect(hw.current!.zoom, 1, reason: 'Barcodes brauchen Überblick');
+  group('mehrere Barcodes im Bild', () {
     const left = Rect.fromLTRB(0.05, 0.4, 0.4, 0.6), right = Rect.fromLTRB(0.6, 0.4, 0.95, 0.6);
-    ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
-    await run(t);
-    ocr.nextHits = const [];
-    expect(find.text('2 Barcodes im Bild'), findsOneWidget);
-    expect(find.text('Milch'), findsOneWidget);
-    expect(find.text('links, $milk'), findsOneWidget);
-    expect(find.text('rechts, $rice'), findsOneWidget);
-    await tap(t, 'Neu scannen');
-    expect(find.text('EAN von Hand eingeben'), findsOneWidget);
+    const center = Rect.fromLTRB(0.2, 0.4, 0.55, 0.6);
+    const ask = 'Barcode antippen oder in die Mitte halten', wait = 'Kurz halten oder einen anderen antippen';
+    final list = find.text('2 Barcodes im Bild'), dateStep = find.text('Foto auswerten');
+    Finder mark(String code) => find.byKey(ValueKey(code));
+    setUp(() => backend
+      ..addProduct(milk, 'Milch', location: 1)
+      ..addProduct(rice, 'Reis', location: 1));
 
-    ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
-    await run(t);
-    ocr.nextHits = const [];
-    await tap(t, 'Reis');
-    expect(find.text('Foto auswerten'), findsOneWidget);
-    expect(find.text(rice), findsOneWidget);
-    expect(hw.current!.zoom, 2, reason: 'Das MHD ist klein');
-    await tap(t, 'Neu beginnen');
-    expect(hw.current!.zoom, 1);
+    testWidgets('einen antippen', (t) async {
+      await open(t);
+      expect(hw.current!.zoom, 1, reason: 'Barcodes brauchen Überblick');
+      expect(find.text('Barcode ins Bild halten'), findsOneWidget);
+      ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
+      await run(t, 5);
+      expect(find.text(ask), findsOneWidget);
+      expect([mark(milk), mark(rice)], everyElement(findsOneWidget));
+      expect(t.getCenter(mark(milk)).dx, lessThan(t.getCenter(mark(rice)).dx));
+      // Zwei schnelle Tipps, bevor neu gezeichnet ist: Der erste gilt.
+      await t.tap(mark(rice));
+      await t.tap(mark(milk));
+      await run(t, 5);
+      expect(dateStep, findsOneWidget);
+      expect(find.text(rice), findsOneWidget);
+      expect(find.text('Reis'), findsOneWidget);
+      expect(hw.current!.zoom, 2, reason: 'Das MHD ist klein');
+      expect(mark(rice), findsNothing);
+      await tap(t, 'Neu beginnen');
+      expect(hw.current!.zoom, 1);
+      await close(t);
+    });
 
-    ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, Rect.fromLTRB(0.2, 0.4, 0.55, 0.6))];
-    await run(t);
-    expect(find.text('2 Barcodes im Bild'), findsNothing);
-    expect(find.text('Milch'), findsOneWidget);
-    await close(t);
+    testWidgets('der in der Mitte gilt, wenn man kurz hält, aber nicht vorher', (t) async {
+      await open(t);
+      ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, center)];
+      await run(t, 9);
+      expect(find.text(wait), findsOneWidget);
+      expect(dateStep, findsNothing);
+      await run(t, 5);
+      expect(list, findsNothing);
+      expect(dateStep, findsOneWidget);
+      expect(find.text('Milch'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('liegt keiner in der Mitte, kommt nach einer Weile die Liste mit Namen', (t) async {
+      await open(t);
+      Future<void> wait() async {
+        ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
+        await run(t, 15);
+        expect(list, findsNothing, reason: 'Zeit zum Antippen');
+        await run(t, 10);
+        ocr.nextHits = const [];
+        expect(list, findsOneWidget);
+      }
+
+      await wait();
+      expect(find.text('Milch'), findsOneWidget);
+      expect(find.text('links, $milk'), findsOneWidget);
+      expect(find.text('rechts, $rice'), findsOneWidget);
+      await tap(t, 'Neu scannen');
+      expect(find.text('EAN von Hand eingeben'), findsOneWidget);
+      await wait();
+      await tap(t, 'Reis');
+      expect(dateStep, findsOneWidget);
+      expect(find.text(rice), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('mit TalkBack: Hinweis wird vorgelesen, jeder Barcode ist ein Knopf', (t) async {
+      final semantics = t.ensureSemantics();
+      await open(t);
+      ocr.nextHits = const [BarcodeHit(rice, right), BarcodeHit(milk, left)];
+      await run(t, 5);
+      expect(t.getSemantics(find.text(ask)), isSemantics(label: ask, isLiveRegion: true));
+      for (final (code, where) in [(milk, 'links'), (rice, 'rechts')]) {
+        expect(t.getSemantics(mark(code)),
+            isSemantics(label: 'Barcode $where, $code', isButton: true, hasTapAction: true));
+      }
+      t.semantics.tap(find.semantics.byLabel('Barcode rechts, $rice'));
+      await run(t, 5);
+      expect(find.text('Reis'), findsOneWidget);
+      semantics.dispose();
+      await close(t);
+    });
+
+    testWidgets('auf einem schmalen Handy mit doppelter Schrift bleibt alles antippbar', (t) async {
+      await open(t);
+      t.view.physicalSize = const Size(1080, 1920);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      // Einer unter dem Hinweis, einer unten bei den Knöpfen, ein winziger am Rand.
+      const tiny = '40123455';
+      ocr.nextHits = const [
+        BarcodeHit(milk, Rect.fromLTRB(0.3, 0.05, 0.7, 0.2)),
+        BarcodeHit(rice, Rect.fromLTRB(0.05, 0.85, 0.4, 0.98)),
+        BarcodeHit(tiny, Rect.fromLTRB(0.1, 0.5, 0.13, 0.52)),
+      ];
+      await run(t, 5);
+      expect(t.getSize(mark(tiny)), const Size(48, 48));
+      await t.tap(mark(milk));
+      await run(t, 5);
+      expect(find.text('Milch'), findsOneWidget);
+      await close(t);
+    });
   });
 
   testWidgets('Marke wird bei neuen Artikeln vorgeschlagen und getrennt gespeichert', (t) async {

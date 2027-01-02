@@ -529,12 +529,30 @@ void main() {
     }
 
     // Zwei Packungen nebeneinander: nachfragen statt raten
-    _SceneDriver.scene =
+    final pair =
         await t.runAsync(() => barcodesFrame({const Offset(-170, 0): codes[2], const Offset(190, 0): codes[3]}, module: 2.5));
+    _SceneDriver.scene = pair;
     await wait(t, () => sees('2 Barcodes im Bild') && sees('Testartikel 3') && sees('Testartikel 4'), 'Auswahl');
     _SceneDriver.scene = empty;
     await tap('Testartikel 4');
     await wait(t, () => sees('Foto auswerten') && sees('Testartikel 4'), 'gewählter Artikel');
+    await tap('Neu beginnen');
+
+    // Schneller geht es mit einem Tipp auf die Markierung im Kamerabild.
+    final mark = find.byKey(ValueKey(codes[3]));
+    _SceneDriver.scene = pair;
+    await wait(t, () => mark.evaluate().isNotEmpty, 'Markierungen');
+    await t.tap(mark);
+    _SceneDriver.scene = empty;
+    await wait(t, () => sees('Foto auswerten') && sees('Testartikel 4'), 'angetippter Artikel');
+    await tap('Neu beginnen');
+
+    // Oder man hält einen in der Mitte.
+    _SceneDriver.scene =
+        await t.runAsync(() => barcodesFrame({Offset.zero: codes[2], const Offset(0, 200): codes[3]}, module: 2.5));
+    await wait(t, () => sees('Kurz halten oder einen anderen antippen'), 'Hinweis zum Halten');
+    await wait(t, () => sees('Foto auswerten') && sees('Testartikel 3'), 'Artikel in der Mitte');
+    _SceneDriver.scene = empty;
     await tap('Neu beginnen');
 
     // Auslöser, wenn nichts zu lesen ist

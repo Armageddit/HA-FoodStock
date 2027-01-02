@@ -22,7 +22,7 @@ class FakeHardware {
   FakeDriver? current;
 
   CameraDriver create() => current = FakeDriver(this);
-  void frame() => current!._onFrame?.call(blankFrame);
+  void frame([CameraFrame? frame]) => current!._onFrame?.call(frame ?? blankFrame);
 }
 
 class FakeDriver implements CameraDriver {

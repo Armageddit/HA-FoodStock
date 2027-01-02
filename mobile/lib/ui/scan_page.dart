@@ -359,7 +359,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _lookUp();
   }
 
-  /// Zwei Packungen nebeneinander: nicht raten, sondern fragen.
+  /// Mehrere Barcodes, aber weder angetippt noch einen in die Mitte gehalten: nicht raten, sondern fragen.
   void _severalBarcodes(List<BarcodeHit> hits) {
     if (!mounted) return;
     HapticFeedback.mediumImpact();
@@ -920,7 +920,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   if (_step == _Step.barcode)
                     SizedBox(
                       height: height * 0.46,
-                      child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten. Bei mehreren zählt die Mitte.'),
+                      child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten'),
                     ),
                   if (_step == _Step.choose) _chooseBarcode(),
                   if (_step == _Step.date) ..._dateCamera(height),

@@ -52,6 +52,10 @@ GET /scan/{barcode}
         create product
 ```
 
+A single barcode in the camera image counts at once. If there are several, the camera marks all of them. The user
+taps one or keeps it in the middle for one second, while its mark fills up. If none is in the middle for two seconds,
+the app lists them with their product names.
+
 ## Inventory Intake
 
 Recommended workflow:

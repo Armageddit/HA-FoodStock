@@ -42,8 +42,11 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 - `takePicture()` wird nicht benutzt, weil die Aufnahme auf Samsung-Geräten hängen blieb.
   Ein „Foto“ ist das aktuelle Bild aus dem laufenden Bildstrom.
 - Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
-- Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
-  (`BarcodeVote`), sie rät nie.
+- Ein einzelner Barcode gilt sofort. Sind mehrere im Bild, markiert die Kamera alle (`BarcodeMarks`): Man tippt
+  einen an oder hält ihn eine Sekunde in der Mitte. Liegt zwei Sekunden lang keiner dort, kommt die Liste mit den
+  Namen. Das entscheidet `BarcodeVote`, geraten wird nie.
+- Kleine Barcodes fehlen immer wieder in einzelnen Bildern. Sie zählen deshalb eine halbe Sekunde weiter mit, sonst
+  flackern die Markierungen und der andere Barcode gilt plötzlich als einziger.
 - Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
   Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
   Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
