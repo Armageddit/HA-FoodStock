@@ -49,6 +49,24 @@ void main() {
     expect(area.bottom, closeTo(340 / 640, 1e-9));
   });
 
+  test('was im Ausschnitt liegt, findet sich auf dem Bildschirm wieder', () {
+    // Wie oben. Ein Barcode von Bildpunkt (360, 640) bis (432, 680) liegt ab der Mitte der Vorschau.
+    const view = Size(360, 240), image = Size(720, 1280);
+    for (final window in [const Rect.fromLTRB(36, 100, 324, 140), const Rect.fromLTRB(8, 8, 352, 232)]) {
+      final area = frameAreaFor(window: window, view: view, image: image);
+      final box = Rect.fromLTRB(
+        (360 / 720 - area.left) / area.width,
+        (640 / 1280 - area.top) / area.height,
+        (432 / 720 - area.left) / area.width,
+        (680 / 1280 - area.top) / area.height,
+      );
+      final shown = viewRectFor(box: box, area: area, view: view, image: image);
+      for (final (a, b) in [(shown.left, 180), (shown.top, 120), (shown.right, 216), (shown.bottom, 140)]) {
+        expect(a, closeTo(b, 1e-9));
+      }
+    }
+  });
+
   test('EAN-Prüfziffer', () {
     expect(hasValidEanChecksum('4006381333931'), isTrue);
     expect(hasValidEanChecksum('96385074'), isTrue);

@@ -30,6 +30,7 @@ import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:foodstockmobile/ui/widgets/package_question.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
 import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show formatDate;
 import 'package:http/http.dart' as http;
@@ -528,12 +529,30 @@ void main() {
     }
 
     // Zwei Packungen nebeneinander: nachfragen statt raten
-    _SceneDriver.scene =
+    final pair =
         await t.runAsync(() => barcodesFrame({const Offset(-170, 0): codes[2], const Offset(190, 0): codes[3]}, module: 2.5));
+    _SceneDriver.scene = pair;
     await wait(t, () => sees('2 Barcodes im Bild') && sees('Testartikel 3') && sees('Testartikel 4'), 'Auswahl');
     _SceneDriver.scene = empty;
     await tap('Testartikel 4');
     await wait(t, () => sees('Foto auswerten') && sees('Testartikel 4'), 'gewählter Artikel');
+    await tap('Neu beginnen');
+
+    // Schneller geht es mit einem Tipp auf die Markierung im Kamerabild.
+    final mark = find.byKey(ValueKey(codes[3]));
+    _SceneDriver.scene = pair;
+    await wait(t, () => mark.evaluate().isNotEmpty, 'Markierungen');
+    await t.tap(mark);
+    _SceneDriver.scene = empty;
+    await wait(t, () => sees('Foto auswerten') && sees('Testartikel 4'), 'angetippter Artikel');
+    await tap('Neu beginnen');
+
+    // Oder man hält einen in der Mitte.
+    _SceneDriver.scene =
+        await t.runAsync(() => barcodesFrame({Offset.zero: codes[2], const Offset(0, 200): codes[3]}, module: 2.5));
+    await wait(t, () => sees('Kurz halten oder einen anderen antippen'), 'Hinweis zum Halten');
+    await wait(t, () => sees('Foto auswerten') && sees('Testartikel 3'), 'Artikel in der Mitte');
+    _SceneDriver.scene = empty;
     await tap('Neu beginnen');
 
     // Auslöser, wenn nichts zu lesen ist
@@ -931,6 +950,11 @@ void main() {
       final name = own ? 'Eigenes Foto $run' : 'Nutella $run';
       await t.enterText(find.widgetWithText(TextField, 'Produkt'), name);
       await closeKeyboard(t);
+      if (ServerVersion.hasPackageSize) {
+        expect(sees('Wie viele Stück sind in einer Packung?'), isTrue, reason: 'bei jedem neuen Produkt');
+        await tapOn(t, find.descendant(of: find.byType(PackageQuestion), matching: find.text('1')));
+        await wait(t, () => sees('Stück pro Packung: 1'), 'Packungsgröße beantwortet');
+      }
       if (own) {
         await tapOn(t, find.text('Foto aufnehmen'));
         await wait(t, () => sees('Eigenes Foto'), 'Vorschau', 20);

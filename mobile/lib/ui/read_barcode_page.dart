@@ -22,7 +22,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
   final _engine = ReadBarcodePage.createEngine();
   final _code = TextEditingController();
 
-  /// Mehrere Barcodes im Bild, mit ihrer Lage.
+  /// Mehrere Barcodes im Bild, aber weder angetippt noch einen in die Mitte gehalten.
   List<(String, BarcodeHit)> _choices = [];
   bool _done = false;
   String? _error;
@@ -36,6 +36,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
       ..onBarcodeChoice = (hits) {
         if (!mounted) return;
         HapticFeedback.mediumImpact();
+        _engine.camera.stop();
         setState(() => _choices = nameByPosition(hits));
       }
       ..camera.setZoom(1);
@@ -43,9 +44,9 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
   }
 
   void _start() {
-    if (_done) return;
+    if (_done || _choices.isNotEmpty) return;
     _engine.camera.start();
-    _engine.target = _choices.isEmpty ? ScanTarget.barcode : ScanTarget.none;
+    _engine.target = ScanTarget.barcode;
   }
 
   @override
@@ -89,7 +90,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
                 if (_choices.isEmpty)
                   SizedBox(
                     height: MediaQuery.sizeOf(context).height * 0.46,
-                    child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten. Bei mehreren zählt die Mitte.'),
+                    child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten'),
                   )
                 else
                   ..._choose(context),

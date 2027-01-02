@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/product.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/product_service.dart';
+import 'widgets/barcode_size_dialog.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/product_barcodes.dart' show sizeText;
 import 'widgets/product_picker.dart';
 import 'widgets/server_address.dart' show MessageBox;
 
@@ -12,9 +14,12 @@ import 'widgets/server_address.dart' show MessageBox;
 class LinkBarcodePage extends StatefulWidget {
   final String barcode;
 
-  /// Die Packungsgröße, falls sie schon gewählt ist.
+  /// Die Packungsgröße, falls sie schon gewählt ist. Dann wird nicht noch einmal gefragt.
   final int? size;
-  const LinkBarcodePage({super.key, required this.barcode, this.size});
+
+  /// Was Open Food Facts dazu nennt.
+  final int? suggestion;
+  const LinkBarcodePage({super.key, required this.barcode, this.size, this.suggestion});
   @override
   State<LinkBarcodePage> createState() => _LinkBarcodePageState();
 }
@@ -24,10 +29,14 @@ class _LinkBarcodePageState extends State<LinkBarcodePage> {
   String? _error;
 
   Future<void> _pick(Product product) async {
-    final size = await askPackageSize(context,
-        current: widget.size,
-        note: 'Der Barcode ${widget.barcode} gehört dann zu „${productTitle(product)}“. '
-            'FoodStock merkt sich die Zahl für diesen Barcode.');
+    const title = 'Barcode zuordnen';
+    final text = 'Der Barcode ${widget.barcode} gehört dann zu „${productTitle(product)}“';
+    var size = widget.size;
+    if (size == null) {
+      size = await askBarcodeSize(context, title: title, text: '$text.', suggestion: widget.suggestion);
+    } else if (!await confirm(context, '$title?', '$text, ${sizeText(size)}.', 'Zuordnen')) {
+      return;
+    }
     if (size == null || !mounted) return;
     setState(() {
       _busy = true;

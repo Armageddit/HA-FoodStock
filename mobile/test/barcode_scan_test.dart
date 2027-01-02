@@ -248,6 +248,7 @@ void main() {
       await type(t, six);
       await tap(t, 'Ohne MHD');
       await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Limo');
+      await run(t);
       await tap(t, link);
       await t.pumpAndSettle();
       await tap(t, 'Reis');
@@ -282,20 +283,44 @@ void main() {
       await close(t);
     });
 
-    testWidgets('eine schon gewählte Menge bleibt, ganze Packungen zählen mit der neuen Größe', (t) async {
+    testWidgets('ist die Packungsgröße schon beantwortet, fragt die App nicht noch einmal', (t) async {
       await open(t);
       await type(t, six);
       await tap(t, 'Ohne MHD');
-      await tap(t, 'Ändern');
+      await tap(t, 'Andere');
       await tap(t, '4');
       await tap(t, '+ Packung');
       expect(find.text('2 Packungen = 8 Stück'), findsOneWidget);
       await tap(t, link);
       await t.pumpAndSettle();
-      await tap(t, 'Hof Cola');
-      await tap(t, '6');
+      for (final last in [false, true]) {
+        await tap(t, 'Hof Cola');
+        expect(find.text('Wie viele Stück sind in einer Packung?'), findsNothing);
+        expect(find.text('Der Barcode $six gehört dann zu „Hof Cola“, 4 Stück pro Packung.'), findsOneWidget);
+        await tap(t, last ? 'Zuordnen' : 'Abbrechen');
+        expect(backend.products[0]['extra_barcodes'], hasLength(last ? 1 : 0));
+      }
       await t.pumpAndSettle();
-      expect(find.text('2 Packungen = 12 Stück'), findsOneWidget);
+      expect(sixSize(), 4);
+      expect(find.text('2 Packungen = 8 Stück'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('die Zahl von Open Food Facts ist beim Zuordnen hervorgehoben', (t) async {
+      backend
+        ..suggestions[six] = 'Cola Sechserpack'
+        ..packages[six] = 8;
+      await open(t);
+      await type(t, six);
+      await tap(t, 'Ohne MHD');
+      await tap(t, link);
+      await t.pumpAndSettle();
+      await tap(t, 'Hof Cola');
+      expect(find.widgetWithText(FilledButton, '8'), findsOneWidget);
+      await tap(t, '8');
+      await t.pumpAndSettle();
+      expect(find.text('1 Packung = 8 Stück'), findsOneWidget);
+      expect(find.text('Wie viele Stück sind in einer Packung?'), findsNothing);
       await close(t);
     });
 
@@ -365,6 +390,7 @@ void main() {
       await t.pumpAndSettle();
       await tap(t, 'Hof Sonnenschein Erfrischungsgetränk mit Koffein');
       await t.pumpAndSettle();
+      await tap(t, 'Andere');
       await tap(t, '24');
       await t.pumpAndSettle();
       expect(find.text('1 Packung = 24 Stück'), findsOneWidget);

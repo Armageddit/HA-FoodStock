@@ -52,6 +52,10 @@ GET /scan/{barcode}
         create product
 ```
 
+A single barcode in the camera image counts at once. If there are several, the camera marks all of them. The user
+taps one or keeps it in the middle for one second, while its mark fills up. If none is in the middle for two seconds,
+the app lists them with their product names.
+
 ## Inventory Intake
 
 Recommended workflow:
@@ -79,15 +83,20 @@ With FoodStock 1.0.5, a product can have a package size, for example 10 for a ca
 suggests 10 as the quantity and offers buttons for one package more or less (`2 Packungen = 20 Stück`). Single
 pieces stay possible, and consumption still starts at 1. The button to store names the quantity in pieces.
 
-The user sets the package size while storing: for a new product with FoodStock 1.0.5, for a known one with
-1.0.6, where it is sent with the booking (`package_size`) and also waits offline. Administrators can change it on
-the product page as well. Changing it keeps the number of packages, a quantity of loose pieces entered by hand
-stays. A size read from the product name or from Open Food Facts is only offered: chewing gum says 15 pieces, too.
+For a new product, the app asks how many pieces are in one package and stores nothing before this is answered
+(FoodStock 1.0.5). One tap on 1 is enough for a single item, and a size from Open Food Facts is highlighted. The app
+also asks without a connection if the phone does not know the barcode. For a known product, the size can be changed
+while storing with FoodStock 1.0.6, where it is sent with the booking (`package_size`) and also waits offline.
+Administrators can change it on the product page as well. Changing it keeps the number of packages, a quantity of
+loose pieces entered by hand stays. A size read from the product name or from Open Food Facts is only offered:
+chewing gum says 15 pieces, too.
 
 An administrator can give a new product its image right away: a photo taken with the phone, or the one from
-Open Food Facts, which the server fetches. The image is set in the background after the booking is confirmed, so
-the next item can be scanned at once. If it fails, the package stays stored and the app offers to send it again.
-Without a connection, the image waits together with the booking.
+Open Food Facts. The app shows that image before the choice. It loads only this preview itself, via https and only
+from openfoodfacts.org. If the preview fails, the image can still be chosen, because the server fetches the one that
+is stored. This happens in the background after the booking is confirmed, so the next item can be scanned at once. If
+it fails, the package stays stored and the app offers to send it again. Without a connection, the image waits together
+with the booking.
 
 ## Several Barcodes per Product
 

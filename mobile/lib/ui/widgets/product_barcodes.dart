@@ -8,6 +8,7 @@ import '../../services/product_service.dart';
 import '../../services/scan_service.dart';
 import '../merge_products_page.dart';
 import '../read_barcode_page.dart';
+import 'barcode_size_dialog.dart';
 import 'dialogs.dart';
 import 'product_picker.dart' show productTitle;
 import 'server_address.dart' show MessageBox;
@@ -103,7 +104,8 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
       setState(() => _info = 'Den Barcode $code hat dieses Produkt schon.');
       return;
     }
-    final size = await askPackageSize(context, current: null, note: _note(code));
+    final size = await askBarcodeSize(context,
+        title: 'Barcode hinzufügen', text: 'Der Barcode $code gehört dann zu diesem Produkt.');
     if (size == null || !mounted) return;
     await _run(
       () async {
@@ -156,10 +158,9 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
         'Im Bestand sind ${product.stock} ${product.unit}.');
   }
 
-  static String _note(String code) => 'FoodStock merkt sich die Zahl für den Barcode $code.';
-
   Future<void> _resize(ProductBarcode extra) async {
-    final size = await askPackageSize(context, current: extra.packageSize, note: _note(extra.barcode));
+    final size = await askPackageSize(context, 
+        current: extra.packageSize, note: 'FoodStock merkt sich die Zahl für den Barcode ${extra.barcode}.');
     if (size == null || size == extra.packageSize || !mounted) return;
     await _run(() => _products.setBarcodeSize(_product.id, extra.barcode, size),
         'Barcode ${extra.barcode}: ${sizeText(size)}.');

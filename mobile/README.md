@@ -42,8 +42,11 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 - `takePicture()` wird nicht benutzt, weil die Aufnahme auf Samsung-Geräten hängen blieb.
   Ein „Foto“ ist das aktuelle Bild aus dem laufenden Bildstrom.
 - Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
-- Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
-  (`BarcodeVote`), sie rät nie.
+- Ein einzelner Barcode gilt sofort. Sind mehrere im Bild, markiert die Kamera alle (`BarcodeMarks`): Man tippt
+  einen an oder hält ihn eine Sekunde in der Mitte. Liegt zwei Sekunden lang keiner dort, kommt die Liste mit den
+  Namen. Das entscheidet `BarcodeVote`, geraten wird nie.
+- Kleine Barcodes fehlen immer wieder in einzelnen Bildern. Sie zählen deshalb eine halbe Sekunde weiter mit, sonst
+  flackern die Markierungen und der andere Barcode gilt plötzlich als einziger.
 - Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
   Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
   Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
@@ -133,7 +136,10 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   eines bekannten (`PendingBooking.packageSize`). Vorher fehlt „Ändern“ auf der Scan-Seite. Wie sich die Menge
   dabei ändert, steht in `quantityForSize`. Wurde ein Produkt ohne Verbindung für neu gehalten und hat auf dem
   Server schon eine Packungsgröße, gilt die vorhandene.
-
+- Bei einem neuen Produkt fragt das Formular nach der Packungsgröße (`PackageQuestion`), vorher geht „Einlagern“
+  nicht. Die Zahl von Open Food Facts ist nur hervorgehoben. Gefragt wird auch, wenn der Server nicht antwortet und
+  das Handy den Barcode nicht kennt: Dann ist das Produkt fast immer neu. Kennt der Server es doch, ändert die
+  Antwort 1 daran nichts.
 - Wartungsaufgaben brauchen 1.0.6, mehrere Barcodes pro Produkt 1.0.7, siehe unten.
 
 ### Mehrere Barcodes pro Produkt
@@ -146,7 +152,8 @@ vor 1.0.7 nennt keine weiteren Barcodes (`extraBarcodes` ist dann null), und die
 - Was zu einem Produkt wartet, kann über jeden seiner Barcodes gebucht sein (`PendingBooking.isFor`).
 - Die beim Einlagern gewählte Packungsgröße geht mit dem gescannten Barcode an den Server und gilt nur für ihn.
 - Kennt der Server einen gescannten Barcode nicht, lässt er sich einem vorhandenen Produkt zuordnen
-  (`LinkBarcodePage`). Das darf jeder, braucht aber eine Verbindung.
+  (`LinkBarcodePage`). Das darf jeder, braucht aber eine Verbindung. Nach der Packungsgröße fragt die App dabei
+  mit derselben `PackageQuestion` wie bei einem neuen Produkt, aber nur, wenn sie dort noch nicht beantwortet ist.
 - Auf der Produktseite stehen alle Barcodes eingeklappt (`ProductBarcodes`). Der Hauptbarcode gehört zum
   Formular, Änderungen an den weiteren gelten sofort.
 - Zusammenführen (`mergeProducts`) löscht das andere Produkt auf dem Server und lässt sich nicht zurücknehmen.
@@ -176,13 +183,15 @@ davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Fel
   eigenen Ordner. Neu gefragt wird erst, wenn sich `updated_at` des Produkts ändert, und mit ETag.
 - `ProductImage` lädt nur, was zu sehen ist, und dekodiert auf die gezeigte Größe. Bilder nie mit
   `Image.network` oder in voller Größe anzeigen.
+- Das Bild von Open Food Facts ist vor der Wahl zu sehen, beim Anlegen und auf der Produktseite (`PublicPicture`).
+  Nur diese Vorschau lädt das Handy selbst (`PublicImages`): ohne die Anmeldung des eigenen Servers, nur über https
+  und nur von openfoodfacts.org, auch nach einer Weiterleitung. Klappt sie nicht, bleibt die Wahl möglich.
 - Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
   Die Kamera der App bleibt dabei aus.
 - Ein neues Produkt bekommt sein Bild beim Einlagern (nur Administratoren, ab Server 1.0.4): ein eigenes
-  Foto, oder der Server holt es bei Open Food Facts. Die App selbst lädt dort nichts. `ImageQueue` setzt es
-  erst nach der bestätigten Buchung, im Hintergrund. Die Buchung kann daran nicht scheitern, und ein
-  vorhandenes Bild wird nicht ersetzt. Fotos, die noch warten, liegen im Ordner `fotos` der App. Was dort zu
-  nichts mehr gehört, löscht sie beim Start.
+  Foto, oder der Server holt es bei Open Food Facts. `ImageQueue` setzt es erst nach der bestätigten Buchung,
+  im Hintergrund. Die Buchung kann daran nicht scheitern, und ein vorhandenes Bild wird nicht ersetzt. Fotos, die
+  noch warten, liegen im Ordner `fotos` der App. Was dort zu nichts mehr gehört, löscht sie beim Start.
 - Nach einem Start ohne Verbindung zählt für diese Auswahl die zuletzt bekannte Rolle
   (`AuthService.isProbablyAdmin`), für alles andere weiter nur `isAdmin`.
 

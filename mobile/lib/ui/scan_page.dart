@@ -25,6 +25,7 @@ import '../services/inventory_service.dart';
 import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
+import '../services/public_images.dart';
 import '../services/scan_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
@@ -32,8 +33,10 @@ import 'link_barcode_page.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/package_question.dart';
 import 'widgets/product_image.dart';
 import 'widgets/product_image_section.dart' show photoProblem, takeProductPhoto;
+import 'widgets/public_picture.dart';
 import 'widgets/server_address.dart';
 import 'widgets/tab_loader.dart' show daysUntil, expiryText, formatDate, packageText;
 import 'widgets/waiting_bookings.dart';
@@ -107,6 +110,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int get _size => (_canSetSize ? _chosenSize : null) ?? _savedSize;
   bool get _canSetSize =>
       _lookup == _Lookup.known ? ServerVersion.canChangePackageSize : ServerVersion.hasPackageSize;
+
+  /// Bei einem neuen Produkt steht die Packungsgröße nirgends, also wird gefragt. Auch
+  /// wenn der Server nicht antwortet: Was das Handy nicht kennt, ist fast immer neu, und
+  /// die Menge hängt davon ab. Kennt der Server es doch, behält es seine Packungsgröße.
+  bool get _asksForSize =>
+      _mode == _Mode.stockIn &&
+      (_lookup == _Lookup.suggestion || _lookup == _Lookup.unknown || _lookup == _Lookup.failed) &&
+      _canSetSize &&
+      _chosenSize == null &&
+      _savedSize == 1;
 
   /// Bild zu einem neuen Produkt: eigenes Foto und was gewählt ist.
   Uint8List? _photo;
@@ -209,6 +222,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       return;
     }
     _syncCamera();
+  }
+
+  /// Mit großer Schrift lässt die Bildschirmtastatur für den Hinweis am Knopf keinen Platz.
+  bool _typing = false;
+
+  @override
+  void didChangeMetrics() {
+    final typing = View.of(context).viewInsets.bottom > 0;
+    if (typing != _typing) setState(() => _typing = typing);
   }
 
   @override
@@ -338,7 +360,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _lookUp();
   }
 
-  /// Zwei Packungen nebeneinander: nicht raten, sondern fragen.
+  /// Mehrere Barcodes, aber weder angetippt noch einen in die Mitte gehalten: nicht raten, sondern fragen.
   void _severalBarcodes(List<BarcodeHit> hits) {
     if (!mounted) return;
     HapticFeedback.mediumImpact();
@@ -414,6 +436,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           known: id != null,
           size: result.packageSize ?? result.product?.packageSize,
           sizeHint: result.packageSizeHint ?? result.suggestion?.packageSize));
+      // Schon während der Suche nach dem MHD, dann ist es im Formular gleich zu sehen.
+      if (_mode == _Mode.stockIn && _asksForPicture && _hasPublicPicture) {
+        PublicImages.load(_product!.remoteImageUrl!).ignore();
+      }
       if (result.product case final product?) await OfflineCache.remember(product);
       if (_locations == null) await _loadLocations();
     } on FoodStockApiException catch (e) {
@@ -499,6 +525,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final chosen = waiting.where((b) => b.barcode == _ean.text).map((b) => b.packageSize).nonNulls.lastOrNull;
     _savedSize = chosen ?? (known ? size : null) ?? 1;
     _sizeHint = sizeHint;
+    if (known && !again && _chosenSize == 1 && _savedSize > 1) {
+      // Die 1 galt einem Produkt, das neu schien. Am bekannten soll sie nichts ändern.
+      _chosenSize = null;
+      _quantity = quantityForSize(_quantity, from: 1, to: _savedSize, byHand: _byHand);
+    }
     if (_mode == _Mode.stockIn && !_quantityChosen) _quantity = _size;
     if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
     final standard = product?.defaultStorageLocationId;
@@ -526,7 +557,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     setState(() => _phoneCamera = true); // Hinter der Auswahl bleibt die Kamera aus.
     _syncCamera();
     final size = await Navigator.push(
-        context, MaterialPageRoute<int>(builder: (_) => LinkBarcodePage(barcode: _ean.text, size: _chosenSize)));
+        context,
+        MaterialPageRoute<int>(
+            builder: (_) => LinkBarcodePage(barcode: _ean.text, size: _chosenSize, suggestion: _sizeHint)));
     _phoneCamera = false;
     if (!mounted) return;
     final linked = size != null && run == _run;
@@ -720,6 +753,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         if (_removed) 'Zurückholen des Produkts',
         if (_name.text.trim().length < 2) 'Produktname',
         if (_date == null && !_noDate) 'MHD',
+        if (_asksForSize) 'Stück pro Packung',
         if (_locations == null)
           'Lagerorte vom Server'
         else if (_locationId == null && _locations!.isNotEmpty)
@@ -931,7 +965,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   if (_step == _Step.barcode)
                     SizedBox(
                       height: height * 0.46,
-                      child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten. Bei mehreren zählt die Mitte.'),
+                      child: CameraPane(engine: _engine, label: 'Barcode ins Bild halten'),
                     ),
                   if (_step == _Step.choose) _chooseBarcode(),
                   if (_step == _Step.date) ..._dateCamera(height),
@@ -1253,8 +1287,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
           gap,
         ],
-        _quantityRow(maxQuantity),
-        ..._packageFields(),
+        // Die Menge kommt erst nach der Antwort: Mit ihr wird aus 1 eine ganze Packung, und
+        // wer vorher für zwei Kartons 2 einstellt, hätte sonst 2 einzelne Stück.
+        if (_asksForSize)
+          PackageQuestion(
+            suggestion: _sizeHint,
+            enabled: !_busy,
+            onAnswer: _setSize,
+            onOther: _askSize,
+          )
+        else ...[
+          _quantityRow(maxQuantity),
+          ..._packageFields(),
+        ],
         gap,
         Row(
           children: [
@@ -1313,13 +1358,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           contentPadding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
         );
+    final own = _picture == _Picture.photo;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: InputDecorator(
         decoration: const InputDecoration(labelText: 'Produktbild', border: OutlineInputBorder()),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (own) ...[
+              PreviewFrame(child: PreviewFrame.picture(context, _photo!, label: 'Eigenes Foto')),
+              TextButton.icon(
+                onPressed: enabled ? _takePicture : null,
+                icon: const Icon(Icons.replay),
+                label: const Text('Neu aufnehmen'),
+              ),
+            ] else if (_hasPublicPicture)
+              // Abgewählt bleibt es blass stehen, damit man es sich anders überlegen kann.
+              Opacity(
+                opacity: _picture == _Picture.public ? 1 : 0.4,
+                child: PublicPicture(_product!.remoteImageUrl!),
+              ),
             RadioGroup(
               groupValue: _picture,
               onChanged: (picture) => picture == _Picture.photo && _photo == null
@@ -1335,22 +1393,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            if (_picture == _Picture.photo)
-              Wrap(
-                spacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(_photo!, height: 96, fit: BoxFit.contain, cacheHeight: 288),
-                  ),
-                  TextButton.icon(
-                    onPressed: enabled ? _takePicture : null,
-                    icon: const Icon(Icons.replay),
-                    label: const Text('Neu aufnehmen'),
-                  ),
-                ],
-              ),
           ],
         ),
       ),
@@ -1439,13 +1481,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Future<void> _askSize() async {
     final run = _run;
     final size = await askPackageSize(context,
-        current: _size,
+        current: _asksForSize ? null : _size,
         note: ServerVersion.hasSeveralBarcodes ? 'FoodStock merkt sich die Zahl für diesen Barcode.' : null);
     if (size != null && mounted && run == _run && !_busy) _setSize(size);
   }
 
-  /// Wie viele Packungen das sind und wie viel in einer ist. Ein Vorschlag dazu
-  /// gilt erst nach dem Antippen: Auch auf Kaugummi steht „15 Stück“.
+  /// Wie viele Packungen das sind und wie viel in einer ist. Steht im Namen eines
+  /// bekannten Produkts eine Zahl, gilt sie erst nach dem Antippen.
   List<Widget> _packageFields() {
     final size = _size, hint = _chosenSize == null && size == 1 && _canSetSize ? _sizeHint : null;
     Widget step(String label, int packages) {
@@ -1481,12 +1523,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (_lookup == _Lookup.known && size != _savedSize && _savedSize > 1)
         NoteBox('Bisher gemerkt: $_savedSize Stück pro Packung.', icon: Icons.inventory_2_outlined),
       if (hint != null) ...[
-        NoteBox(
-          _lookup == _Lookup.known
-              ? 'Im Namen stehen $hint Stück. Ist das der Inhalt einer Packung?'
-              : 'Laut Open Food Facts sind $hint Stück in einer Packung. Stimmt das?',
-          icon: Icons.inventory_2_outlined,
-        ),
+        NoteBox('Im Namen stehen $hint Stück. Ist das der Inhalt einer Packung?', icon: Icons.inventory_2_outlined),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
@@ -1530,7 +1567,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_lookup != _Lookup.loading && _missing.isNotEmpty)
+                if (_lookup != _Lookup.loading && _missing.isNotEmpty && !_typing)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text('Es fehlt noch: ${_missing.join(', ')}'),

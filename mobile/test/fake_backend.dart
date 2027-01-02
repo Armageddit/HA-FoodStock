@@ -9,6 +9,7 @@ import 'package:foodstockmobile/services/inventory_service.dart' show isoDate;
 import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
+import 'package:foodstockmobile/services/public_images.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show daysUntil;
 import 'package:http/http.dart' as http;
@@ -32,6 +33,7 @@ class FakeBackend {
     Outbox.restart();
     ServerVersion.restart();
     ProductImages.restart();
+    PublicImages.restart();
   }
 
   String version = '1.0.3';
@@ -223,6 +225,8 @@ class FakeBackend {
   List<http.Request> sent(String method, String path) =>
       requests.where((r) => r.method == method && r.url.path == path).toList();
 
+  static String _publicUrl(String code) => 'https://images.openfoodfacts.org/$code.jpg';
+
   static String? _token(http.Request r) => r.headers['Authorization'];
 
   Future<http.Response> _handle(http.Request r) async {
@@ -250,6 +254,10 @@ class FakeBackend {
     if (failFor == path) {
       failFor = null;
       throw http.ClientException('Verbindung weg');
+    }
+    if (r.url.host == 'images.openfoodfacts.org') {
+      final image = publicImages[path.substring(1).split('.').first];
+      return image == null ? http.Response('', 404) : http.Response.bytes(image, 200);
     }
     final result = _answer(r, path);
     if (failAfter == path) {
@@ -335,7 +343,7 @@ class FakeBackend {
         if (name != null)
           'suggestion': {
             'barcode': code, 'name': name, 'manufacturer': brands[code], 'category': null, //
-            if (publicImages.containsKey(code)) 'remote_image_url': 'https://images.openfoodfacts.org/$code.jpg',
+            if (publicImages.containsKey(code)) 'remote_image_url': _publicUrl(code),
             if (_since('1.0.6')) 'package_size': packages[code],
           },
       });
@@ -405,7 +413,10 @@ class FakeBackend {
     final external = RegExp(r'^/products/(\d+)/external$').firstMatch(path);
     if (external != null && !oldServer) {
       final product = products.firstWhere((p) => p['id'] == int.parse(external[1]!));
-      final data = publicData[product['barcode'] ?? _extra(product).firstOrNull?['barcode']];
+      final code = (product['barcode'] ?? _extra(product).firstOrNull?['barcode']) as String;
+      final data = publicImages.containsKey(code)
+          ? {'barcode': code, ...?publicData[code], 'remote_image_url': _publicUrl(code)}
+          : publicData[code];
       return (200, {'found': data != null, 'source': data == null ? null : 'openfoodfacts', 'suggestion': data});
     }
     final edit = RegExp(r'^/products/(\d+)$').firstMatch(path);

@@ -95,6 +95,12 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  /// Antwort auf „Wie viele Stück sind in einer Packung?“.
+  Future<void> answer(WidgetTester t, int size) async {
+    if (find.text('$size').evaluate().isEmpty) await tap(t, find.text('Andere'));
+    await tap(t, find.text('$size'));
+  }
+
   List<(Object?, Object?)> extra([int product = 1]) => [
         for (final e in backend.products.firstWhere((p) => p['id'] == product)['extra_barcodes'] as List)
           (e['barcode'], e['package_size']),
@@ -148,12 +154,17 @@ void main() {
       await t.enterText(find.byType(TextField).last, crate);
       await t.tap(find.byTooltip('Übernehmen'));
       await t.pumpAndSettle();
-      expect(find.text('FoodStock merkt sich die Zahl für den Barcode $crate.'), findsOneWidget);
-      await tap(t, find.text('24'));
+      expect(find.text('Der Barcode $crate gehört dann zu diesem Produkt.'), findsOneWidget);
+      await answer(t, 24);
       expect(extra(), [(six, 6), (crate, 24)]);
       expect(find.text('Barcode $crate hinzugefügt, 24 Stück pro Packung.'), findsOneWidget);
       expect(find.text('3 Barcodes mit 1, 6 und 24 Stück'), findsOneWidget);
       expect(hw.openNow, 0);
+      await type(t, '4006381333962');
+      await tap(t, find.text('Andere'));
+      await tap(t, find.text('Abbrechen'));
+      await tap(t, find.text('Abbrechen'));
+      expect(extra(), hasLength(2), reason: 'abgebrochen');
 
       await tap(t, find.byTooltip('Barcode $crate ändern'));
       await tap(t, find.text('Packungsgröße ändern'));
@@ -178,22 +189,47 @@ void main() {
       expect(find.text('Produkte'), findsOneWidget, reason: 'nichts davon braucht „Speichern“');
     });
 
-    testWidgets('hinzufügen mit der Kamera, bei mehreren im Bild mit Auswahl', (t) async {
+    testWidgets('hinzufügen mit der Kamera: mehrere im Bild sind markiert und lassen sich antippen', (t) async {
+      await openBarcodes(t);
+      await openCamera(t);
+      ocr.nextHits = const [
+        BarcodeHit(rice, Rect.fromLTRB(0.05, 0.4, 0.3, 0.45)),
+        BarcodeHit(crate, Rect.fromLTRB(0.7, 0.4, 0.95, 0.45)),
+      ];
+      for (var i = 0; i < 6; i++) {
+        hw.frame();
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Barcode antippen oder in die Mitte halten'), findsOneWidget);
+      await t.tap(find.bySemanticsLabel('Barcode rechts, $crate'));
+      await t.pumpAndSettle();
+      await answer(t, 6);
+      expect(extra().last, (crate, 6));
+      expect(hw.openNow, 0);
+    });
+
+    testWidgets('steht keiner in der Mitte und wird keiner angetippt, kommt die Auswahl', (t) async {
       await openBarcodes(t);
       await openCamera(t);
       ocr.nextHits = const [
         BarcodeHit(crate, Rect.fromLTRB(0.05, 0.4, 0.3, 0.45)),
         BarcodeHit(rice, Rect.fromLTRB(0.7, 0.4, 0.95, 0.45)),
       ];
-      await frames(t);
+      for (var i = 0; i < 30; i++) {
+        if (hw.openNow > 0) hw.frame();
+        await t.pump(const Duration(milliseconds: 100));
+      }
       expect(find.text('2 Barcodes im Bild. Welcher gehört dazu?'), findsOneWidget);
+      expect(hw.openNow, 0);
       ocr.nextHits = null;
       await t.tap(find.text('Neu scannen'));
-      await t.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
       ocr.nextBarcode = crate;
       await frames(t);
       expect(hw.openNow, 0, reason: 'die Kamera ist wieder aus');
-      await tap(t, find.text('12'));
+      await answer(t, 12);
       expect(extra().last, (crate, 12));
       expect(hw.maxOpen, 1);
     });
@@ -211,10 +247,10 @@ void main() {
       await openBarcodes(t);
       backend.loseAnswerFor = '/products/1/barcodes';
       await type(t, crate);
-      await tap(t, find.text('12'));
+      await answer(t, 12);
       expect(find.textContaining('Server nicht erreichbar'), findsOneWidget);
       await type(t, crate);
-      await tap(t, find.text('24'));
+      await answer(t, 24);
       expect(extra(), [(six, 6), (crate, 24)]);
     });
 
@@ -318,14 +354,14 @@ void main() {
       backend.products[2]['package_size'] = 1;
       await openBarcodes(t);
       await type(t, crate);
-      await tap(t, find.text('24'));
+      await answer(t, 24);
       expect(find.textContaining('Der Barcode gehört schon zu „Cola Kasten“. Ist das dasselbe Produkt?'), findsOneWidget);
       await tap(t, find.text('Abbrechen'));
       expect(find.text('Der Barcode gehört schon zu „Cola Kasten“'), findsOneWidget);
       expect(extra(), [(six, 6)]);
 
       await type(t, crate);
-      await tap(t, find.text('24'));
+      await answer(t, 24);
       await confirm(t);
       expect(extra(), [(six, 6), (crate, 24)], reason: 'die eben genannte Größe gilt');
       expect(backend.products, hasLength(2));
@@ -443,7 +479,7 @@ void main() {
         ..stockUp(3, 240, '2031-08-01');
       await openBarcodes(t, text: 1.5, theme: theme);
       await type(t, crate);
-      await tap(t, find.text('24'));
+      await answer(t, 24);
       expect(find.textContaining('240 Stück kommen dazu'), findsOneWidget);
       await tap(t, find.text('Abbrechen'));
       await tap(t, find.text(mergeButton));

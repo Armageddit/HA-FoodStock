@@ -20,12 +20,14 @@ import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/product_service.dart';
+import 'package:foodstockmobile/services/public_images.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:foodstockmobile/ui/widgets/server_address.dart' show SmallSpinner;
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
+import 'package:foodstockmobile/ui/widgets/public_picture.dart';
 import 'package:foodstockmobile/ui/widgets/waiting_images.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -215,6 +217,66 @@ void main() {
       }
       expect(await Future.wait(all), hasLength(7));
       expect(started.toSet(), hasLength(7));
+    });
+  });
+
+  group('Bild von Open Food Facts ansehen', () {
+    const url = 'https://images.openfoodfacts.org/a.jpg';
+    late List<http.Request> sent;
+
+    /// [answer] antwortet unter jeder Adresse.
+    void online(FutureOr<http.Response> Function(http.Request) answer) {
+      sent = [];
+      FoodStockApiClient()
+        ..setAccessToken('geheim')
+        ..httpClient = MockClient((r) async {
+          sent.add(r);
+          expect(r.followRedirects, isFalse, reason: 'sonst folgt das Handy ungeprüft');
+          return answer(r);
+        });
+    }
+
+    http.Response to(String target) => http.Response('', 302, headers: {'location': target});
+    final refused = throwsA(anything);
+
+    test('nur von dort und nur über https, ohne die eigene Anmeldung', () async {
+      online((_) => http.Response.bytes(jpeg(20), 200));
+      for (final wrong in [
+        'http://images.openfoodfacts.org/a.jpg', 'https://openfoodfacts.org.example.com/a.jpg', //
+        'https://eviltopenfoodfacts.org/a.jpg', 'https://images.openfoodfacts.org:8443/a.jpg',
+        'https://images.openfoodfacts.org@example.com/a.jpg', 'https://wer@images.openfoodfacts.org/a.jpg',
+        'file:///etc/passwd', '192.168.1.1', '', 'https://[',
+      ]) {
+        await expectLater(PublicImages.load(wrong), refused, reason: wrong);
+      }
+      expect(sent, isEmpty);
+      for (final right in [url, 'https://openfoodfacts.org/a.jpg']) {
+        expect(await PublicImages.load(right), jpeg(20));
+      }
+      expect([for (final r in sent) r.headers.containsKey('Authorization')], [false, false]);
+    });
+
+    test('eine Weiterleitung führt nicht woandershin und nicht im Kreis', () async {
+      online((r) => r.url.path == '/a.jpg' ? to('/b.jpg') : http.Response.bytes(jpeg(20), 200));
+      expect(await PublicImages.load(url), jpeg(20));
+      for (final target in ['https://example.com/b.jpg', 'http://images.openfoodfacts.org/b.jpg', '/a.jpg']) {
+        online((_) => to(target));
+        await expectLater(PublicImages.load(url, again: true), refused, reason: target);
+        expect(sent.every((r) => '${r.url}' == url), isTrue, reason: target);
+        expect(sent.length, lessThan(5));
+      }
+    });
+
+    test('was kein Bild oder zu groß ist, gilt nicht, der nächste Versuch fragt neu', () async {
+      final huge = Uint8List(PublicImages.maxBytes + 1)..setAll(0, jpeg(20));
+      for (final answer in [http.Response('', 404), http.Response('<html>', 200), http.Response.bytes(huge, 200)]) {
+        online((_) => answer);
+        await expectLater(PublicImages.load(url), refused);
+      }
+      online((_) => http.Response.bytes(jpeg(20), 200));
+      await PublicImages.load(url);
+      await PublicImages.load(url);
+      expect(sent, hasLength(1), reason: 'schon da');
     });
   });
 
@@ -433,7 +495,7 @@ void main() {
       expect(pictures(t), hasLength(1));
     });
 
-    testWidgets('beim Scannen ist das bekannte Produkt zu sehen, bei einem neuen wird nichts geladen', (t) async {
+    testWidgets('beim Scannen ist das bekannte Produkt zu sehen, bei einem neuen das von Open Food Facts', (t) async {
       const fresh = '96385074';
       backend
         ..setImage(1, jpeg(200))
@@ -458,20 +520,31 @@ void main() {
       await tap(t, 'Ohne MHD');
       expect(find.text('Reis'), findsOneWidget);
       expect(find.byType(ProductImage), findsNothing);
+      expect(find.byType(PublicPicture), findsOneWidget);
+      expect(pictures(t), hasLength(1));
       expect(backend.requests.where((r) => r.url.path.contains('/image')), hasLength(1));
+      expect(backend.requests.where((r) => r.url.host == 'images.openfoodfacts.org'), hasLength(1));
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 12));
     });
 
-    testWidgets('von Open Food Facts holen, ersetzen nur nach Rückfrage', (t) async {
+    testWidgets('von Open Food Facts holen, erst nach dem Ansehen', (t) async {
       await openProduct(t);
       expect(find.text('Bild entfernen'), findsNothing);
       await tap(t, 'Bild aus Open Food Facts holen');
-      expect(find.text('Open Food Facts hat kein Bild zu diesem Produkt'), findsOneWidget);
+      expect(find.text('Open Food Facts hat kein Bild zu diesem Produkt.'), findsOneWidget);
 
       backend.publicImages[code] = jpeg(200);
+      final preview = find.descendant(of: find.byType(AlertDialog), matching: find.byType(PublicPicture));
+      await tap(t, 'Bild aus Open Food Facts holen');
+      expect(preview, findsOneWidget);
+      expect(pictures(t), hasLength(1));
+      expect(find.textContaining('geht dabei verloren'), findsNothing, reason: 'es gibt noch keins');
+      await tap(t, 'Abbrechen');
+      expect(backend.sent('POST', '/products/1/image/external'), isEmpty);
       backend.hold = Completer();
       await tap(t, 'Bild aus Open Food Facts holen');
+      await tap(t, 'Übernehmen');
       expect(find.textContaining('bis zu 20 Sekunden'), findsOneWidget);
       expect(t.widget<TextButton>(find.widgetWithText(TextButton, 'Foto aufnehmen')).onPressed, isNull);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
@@ -481,10 +554,17 @@ void main() {
       expect(find.text('Bild übernommen.'), findsOneWidget);
       expect(pictures(t), [(400, 300)], reason: 'nie größer als das Original');
 
-      final before = backend.sent('POST', '/products/1/image/external').length;
       await tap(t, 'Bild aus Open Food Facts holen');
+      expect(find.text('Das jetzige Bild geht dabei verloren.'), findsOneWidget);
       await tap(t, 'Abbrechen');
-      expect(backend.sent('POST', '/products/1/image/external'), hasLength(before));
+      expect(backend.sent('POST', '/products/1/image/external'), hasLength(1));
+      // Auf dem Handy nicht zu sehen, aber der Server bekommt es.
+      backend.failFor = '/$code.jpg';
+      PublicImages.restart();
+      await tap(t, 'Bild aus Open Food Facts holen');
+      expect(find.textContaining('lässt sich gerade nicht anzeigen'), findsOneWidget);
+      await tap(t, 'Ersetzen');
+      expect(backend.sent('POST', '/products/1/image/external'), hasLength(2));
       expect(t.takeException(), isNull);
     });
 
@@ -623,6 +703,92 @@ void main() {
         expect(backend.images, {2: backend.publicImages[fresh]});
         expect([changes(2), changes(3)], [['image/external'], isEmpty]);
         expect(find.byType(WaitingImages).evaluate().single.size!.height, 0);
+        await close(t);
+      });
+
+      testWidgets('es ist groß zu sehen, bevor man wählt, und wird nur einmal geladen', (t) async {
+        photograph(t, photoFile);
+        backend.publicImages[fresh] = jpeg(20, width: 300, height: 400);
+        Iterable<http.Request> loaded() => backend.requests.where((r) => r.url.host == 'images.openfoodfacts.org');
+        await open(t);
+        await t.enterText(find.widgetWithText(TextField, 'EAN von Hand eingeben'), fresh);
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await settle(t);
+        expect(loaded(), hasLength(1), reason: 'schon während der Suche nach dem MHD');
+        await tap(t, 'Ohne MHD');
+        final picture = find.descendant(of: find.byType(PublicPicture), matching: find.byType(RawImage));
+        expect(t.getSize(picture).height, 200);
+        double opacity() =>
+            t.widget<Opacity>(find.ancestor(of: find.byType(PublicPicture), matching: find.byType(Opacity)).first).opacity;
+        expect(opacity(), 1);
+        await tap(t, 'Kein Bild');
+        expect(opacity(), lessThan(0.5), reason: 'blass, weil abgewählt');
+        await tap(t, 'Foto aufnehmen');
+        expect(find.byType(PublicPicture), findsNothing);
+        expect(pictures(t), [(400, 300)], reason: 'das eigene, an derselben Stelle');
+        await tap(t, 'Bild von Open Food Facts');
+        expect([pictures(t), opacity()], [[(300, 400)], 1]);
+        expect(loaded(), hasLength(1));
+        await close(t);
+      });
+
+      testWidgets('ist es nicht zu sehen, bleiben die Wahl und das Einlagern möglich', (t) async {
+        backend.publicImages[fresh] = jpeg(20);
+        final slow = backend.slowReads['/$fresh.jpg'] = Completer();
+        await open(t);
+        await scan(t);
+        final failed = find.textContaining('lässt sich gerade nicht anzeigen');
+        expect(find.text('Bild wird geladen …'), findsOneWidget);
+        final height = t.getSize(find.byType(PublicPicture)).height;
+        await t.pump(PublicImages.timeout);
+        await settle(t);
+        expect(find.text('Bild wird geladen …'), findsNothing);
+        expect(failed, findsOneWidget);
+        expect(t.getSize(find.byType(PublicPicture)).height, height, reason: 'nichts verrutscht');
+        expect(selected(t, 'Bild von Open Food Facts'), isTrue);
+
+        slow.complete();
+        backend.slowReads.clear();
+        await tap(t, 'Noch einmal laden');
+        expect(failed, findsNothing);
+        expect(pictures(t), hasLength(1));
+
+        // Ein Bild, das keins ist, und danach gleich einlagern.
+        await tap(t, 'Neu beginnen');
+        PublicImages.restart();
+        final broken = Uint8List.fromList([0xFF, 0xD8, 0xFF, ...List.filled(50, 7)]);
+        backend.publicImages[fresh] = broken;
+        await scan(t);
+        expect(failed, findsOneWidget);
+        backend.publicImages[fresh] = jpeg(30);
+        await tap(t, 'Noch einmal laden');
+        expect(pictures(t), hasLength(1));
+        await tap(t, 'Neu beginnen');
+        PublicImages.restart();
+        backend.slowReads['/$fresh.jpg'] = Completer();
+        await scan(t);
+        await tap(t, '1 Stück einlagern');
+        expect(find.text('1 × Reis eingelagert'), findsOneWidget);
+        expect(backend.images, {2: jpeg(30)}, reason: 'der Server holt es selbst');
+        await close(t);
+        await t.pump(PublicImages.timeout);
+      });
+
+      testWidgets('wer kein Bild setzen darf, für den lädt das Handy auch keins', (t) async {
+        backend
+          ..publicImages[fresh] = jpeg(20)
+          ..admin = false;
+        await AuthService().loadUser();
+        await open(t);
+        await scan(t);
+        await tap(t, 'Neu beginnen');
+        await tap(t, 'Auslagern');
+        backend.admin = true;
+        await AuthService().loadUser();
+        await t.enterText(find.widgetWithText(TextField, 'EAN von Hand eingeben'), fresh);
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await settle(t);
+        expect(backend.requests.where((r) => r.url.host == 'images.openfoodfacts.org'), isEmpty);
         await close(t);
       });
 

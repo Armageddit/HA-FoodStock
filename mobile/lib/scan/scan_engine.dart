@@ -46,8 +46,11 @@ class ScanEngine {
 
   void Function(String barcode)? onBarcode;
 
-  /// Mehrere Barcodes im Bild und keiner davon in der Mitte.
+  /// Mehrere Barcodes im Bild, und auf Dauer keiner davon in der Mitte.
   void Function(List<BarcodeHit> hits)? onBarcodeChoice;
+
+  /// Die Barcodes, die im Kamerabild gerade zur Wahl stehen. Leer, solange es nur einer ist.
+  final ValueNotifier<BarcodeChoice> choice = ValueNotifier(BarcodeChoice.none);
   void Function(DateCapture capture)? onDate;
 
   /// Zuletzt erkannter Rohtext, für den Debug-Modus.
@@ -64,6 +67,7 @@ class ScanEngine {
     _target = value;
     _round++;
     _barcodeVote.reset();
+    choice.value = BarcodeChoice.none;
     _vote.reset();
     _still.reset();
     _turn = 0;
@@ -76,6 +80,7 @@ class ScanEngine {
   static const _hintFor = Duration(seconds: 1); // So lange bleibt der Hinweis ohne Text im Bild.
   DateTime _lastText = DateTime(0);
   final _barcodeVote = BarcodeVote();
+  double? _barcodeZoom;
   bool _busy = false;
 
   /// Nacheinander das Bild, wie es ist, und mit jedem Filter für Punktschrift.
@@ -102,7 +107,12 @@ class ScanEngine {
     if (_target == ScanTarget.barcode) {
       final hits = await _recognizer.barcodes(cut).timeout(_recognitionTimeout);
       if (round != _round) return;
+      if (camera.zoom != _barcodeZoom) {
+        _barcodeZoom = camera.zoom;
+        _barcodeVote.reset(); // Nach dem Zoomen liegt alles woanders.
+      }
       final decided = _barcodeVote.add(hits);
+      choice.value = _barcodeVote.choice;
       if (decided == null) return;
       target = ScanTarget.none;
       decided.length == 1 ? onBarcode?.call(decided.single.value) : onBarcodeChoice?.call(decided);
@@ -132,6 +142,13 @@ class ScanEngine {
       target = ScanTarget.none;
       onDate?.call(DateCapture(reading: reading, text: text, preview: cut.toPng()));
     }
+  }
+
+  /// Der Nutzer hat einen Barcode im Kamerabild angetippt.
+  void pick(String barcode) {
+    if (_target != ScanTarget.barcode) return; // Zweimal getippt, oder er galt gerade schon von selbst.
+    target = ScanTarget.none;
+    onBarcode?.call(barcode);
   }
 
   Future<(DateReading?, {String text, List<Spot> spots})> _readDate(CameraFrame cut, DotFilter? filter) async {
@@ -195,6 +212,7 @@ class ScanEngine {
     _round++;
     camera.dispose();
     rawText.dispose();
+    choice.dispose();
     _recognizer.close();
   }
 }
