@@ -756,13 +756,21 @@ bool _recent(DateTime date, DateTime today) => date.isAfter(DateTime(today.year 
 /// lesen waren, falls die OCR den Tag in einzelnen Bildern übersieht. Ein Tag
 /// außerhalb des Bildes ist schon durch den Schutzrahmen ausgeschlossen.
 ///
-/// Haben andere Bilder oder Filter etwas anderes gelesen, spricht das dagegen: Aus
-/// einer 6 wird ohne Filter vielleicht immer eine 5, mit Filter aber nicht.
+/// Haben andere Bilder oder Filter ein anderes Datum gelesen, spricht das doppelt
+/// dagegen. Aus einer 6 wird ohne Filter vielleicht immer eine 5 und mit Filter
+/// nicht, oder umgekehrt: Wer recht hat, ist nicht zu erkennen. Bleibt es in jedem
+/// Umlauf dabei, gibt es kein Ergebnis. Ist das richtige Datum viel seltener zu
+/// lesen als ein falsches, gewinnt trotzdem das falsche.
 ///
 /// Was auch das Herstelldatum sein könnte, zählt erst, wenn das Bild so lange
 /// ruhig steht wie in [_hold]. Beim Schwenken kommt oft erst das Herstelldatum
 /// ins Bild und dann das MHD.
 class DateVote {
+  DateVote({this.cycle = 5});
+
+  /// Nach so vielen Bildern ist derselbe Filter wieder dran.
+  final int cycle;
+
   static const _hold = {
     MaybeMade.no: Duration.zero,
     MaybeMade.unlikely: Duration(milliseconds: 500),
@@ -771,50 +779,64 @@ class DateVote {
   static const _monthOnlyFor = Duration(milliseconds: 400);
   static const _incompleteFor = Duration(milliseconds: 1500);
   static const _maxGap = Duration(milliseconds: 500);
-  // Bei ruhigem Bild: ein Umlauf aller Filter auf einem langsamen Handy
+  // Bei ruhigem Bild. Auf einem langsamen Handy dauert ein Umlauf länger, siehe [_recently].
   static const _maxGapStill = Duration(milliseconds: 900);
   static const _needed = 5;
-  static const _window = 16; // gut drei Bilder je Filter
+
+  /// So viele Bilder zählen mit. Bei der Hälfte blieb manches schwer lesbare Datum
+  /// unerkannt, und ein Widerspruch war eher wieder vergessen.
+  int get _window => 6 * cycle + 1;
+
   final List<DateReading?> _recent = [];
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);
+  int _missed = 0; // Bilder ohne Datum seit [_lastSeen]
 
   /// [still] ist die Zeit, seit der das Bild ruhig steht, siehe [StillWatch].
   DateReading? add(DateReading? reading, {Duration still = const Duration(days: 1)}) {
     _recent.add(reading);
     if (_recent.length > _window) _recent.removeAt(0);
-    if (reading == null) return null;
+    if (reading == null) {
+      _missed++;
+      return null;
+    }
     final now = clock.now();
     final hold = reading.incomplete ? _incompleteFor : _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
     // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
-    final sameView = still >= gap && (hold > Duration.zero || gap <= _maxGapStill);
+    final sameView = still >= gap && (hold > Duration.zero || _recently(gap));
     if (reading != _pending || gap > _maxGap && !sameView) {
       _pending = reading;
       _since = now;
     }
     _lastSeen = now;
+    _missed = 0;
     final seen = now.difference(_since);
     if (reading.monthOnly && seen < _monthOnlyFor || seen < hold || still < hold) return null;
+    // War eben noch ein Tag dazu zu lesen, fehlt er jetzt nur.
+    if (reading.monthOnly && _recent.nonNulls.any((r) => !r.monthOnly && _sameMonth(r, reading))) return null;
     final same = _recent.where((r) => r == reading).cast<DateReading>();
     final weight = same.fold(0, (sum, r) => sum + r.confidence);
-    return same.length >= 2 && weight - _against(reading) >= _needed ? reading : null;
+    return same.length >= 2 && weight - 2 * _against(reading) >= _needed ? reading : null;
   }
+
+  static bool _sameMonth(DateReading a, DateReading b) => a.date.year == b.date.year && a.date.month == b.date.month;
+
+  /// Ob die letzte Lesung kurz oder höchstens einen Umlauf her ist, also noch zum selben Blick gehört.
+  bool _recently(Duration gap) => gap <= _maxGapStill || _missed < cycle;
 
   /// Das Gewicht des Datums, das [reading] am stärksten widerspricht. „02.2027“
   /// und „14.02.2027“ widersprechen sich nicht, ein Herstelldatum auch nicht.
   int _against(DateReading reading) {
-    bool sameMonth(DateReading r) =>
-        r.monthOnly != reading.monthOnly && r.date.year == reading.date.year && r.date.month == reading.date.month;
     final others = <DateReading, int>{};
     for (final r in _recent.nonNulls) {
-      if (r == reading || sameMonth(r) || r.maybeMade != MaybeMade.no) continue;
+      if (r == reading || r.monthOnly && _sameMonth(r, reading) || r.maybeMade != MaybeMade.no) continue;
       others[r] = (others[r] ?? 0) + r.confidence;
     }
     return others.values.fold(0, math.max);
   }
 
   /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
-  bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGapStill;
+  bool get waiting => _pending != null && _recently(clock.now().difference(_lastSeen));
 
   void reset() {
     _recent.clear();

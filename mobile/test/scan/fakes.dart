@@ -94,8 +94,12 @@ class FakeRecognizer implements FrameRecognizer {
   }
 
   @override
-  Future<List<BarcodeHit>> barcodes(CameraFrame frame) => _answer(
-      nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
+  Future<List<BarcodeHit>> barcodes(CameraFrame frame) async {
+    if (slow > Duration.zero) await Future<void>.delayed(slow);
+    return _answer(
+        nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
+  }
+
   @override
   Future<({String text, List<Spot> spots})> text(CameraFrame frame) async {
     frames.add(frame);

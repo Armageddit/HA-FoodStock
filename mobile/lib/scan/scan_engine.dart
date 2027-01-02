@@ -76,7 +76,7 @@ class ScanEngine {
     dateHint.value = DateHint.none;
   }
 
-  final _vote = DateVote();
+  final _vote = DateVote(cycle: _filters.length);
   final _still = StillWatch();
   static const _hintFor = Duration(seconds: 1); // So lange bleibt der Hinweis ohne Text im Bild.
   DateTime _lastText = DateTime(0);

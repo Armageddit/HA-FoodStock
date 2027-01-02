@@ -243,6 +243,22 @@ void main() {
         expect(ocr.frames, hasLength(2), reason: 'nach dem Schließen keines mehr');
       });
 
+      testWidgets('beim Barcode zählt erst das nächste', (t) async {
+        camera.start();
+        await pass(t, const Duration(milliseconds: 300));
+        ocr.slow = const Duration(milliseconds: 250);
+        engine.target = ScanTarget.barcode;
+        for (var i = 0; i < 3; i++) {
+          hw.frame();
+        }
+        await pass(t, const Duration(milliseconds: 600));
+        expect(ocr.calls, 1);
+        hw.frame();
+        await pass(t, const Duration(milliseconds: 300));
+        expect(ocr.calls, 2);
+        await finish(t);
+      });
+
       testWidgets('ein Bild von vor dem Umschalten zählt nicht mehr', (t) async {
         camera.start();
         await pass(t, const Duration(milliseconds: 300));

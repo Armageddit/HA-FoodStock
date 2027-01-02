@@ -59,6 +59,11 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   (`dotFilters`). Je Kamerabild kommt ein Filter dran, immer reihum. Den passenden gleich zu wiederholen
   war kaum schneller und ergab beim Schwenken mehr falsche Daten. Gleichzeitig auswerten bringt nichts:
   ML Kit arbeitet die Bilder doch nacheinander ab.
+- Lesen Bilder oder Filter verschiedene Daten, zählt eines nur, wenn es mehr als doppelt so viel Gewicht hat wie
+  jedes andere (`DateVote`). Sonst wird nichts erkannt, denn welcher Filter recht hat, ist nicht zu sehen. Ist das
+  richtige Datum viel seltener zu lesen als ein falsches, hilft auch das nicht.
+- Stehen Spalten nebeneinander, mischt ML Kit die Zeilen. `joinWords` rückt eine Beschriftung direkt vor das
+  Datum darunter, aber nur, wenn es eindeutig dazugehört. Im Zweifel bleibt die Reihenfolge von ML Kit.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ### Buchen ohne Verbindung
