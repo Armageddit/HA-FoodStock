@@ -7,22 +7,22 @@ configuration:
     description: "Usually 5432."
   database_name:
     name: "Database: name"
-    description: "Name of the database in which FoodStock stores everything."
+    description: "Name of the database in which everything is stored."
   database_user:
     name: "Database: user"
-    description: "User of the database. Not the one for logging in to FoodStock."
+    description: "User of the database. Not the one for logging in to the app."
   database_password:
     name: "Database: password"
-    description: "Password of the database. Not the one for logging in to FoodStock."
+    description: "Password of the database. Not the one for logging in to the app."
   jwt_secret:
     name: "Secret key"
     description: "Secret key: at least 32 random characters. It protects all logins, nobody ever has to type it in. After a change, everyone has to log in again."
   initial_admin_username:
     name: "Administrator: username"
-    description: "Username for logging in to FoodStock. If it does not exist yet, it is created as an administrator at the start. Existing users are kept."
+    description: "Username for logging in to the app. If it does not exist yet, it is created as an administrator at the start. Existing users are kept."
   initial_admin_password:
     name: "Administrator: password"
-    description: "Password for logging in to FoodStock, at least 12 characters. If the user already exists, it only applies together with the next switch. Delete it here again after logging in."
+    description: "Password for logging in to the app, at least 12 characters. If the user already exists, it only applies together with the next switch. Delete it here again after logging in."
   reset_admin_password:
     name: "Administrator: reset password"
     description: "Forgot your password? Enter the username and a new password above, switch this on, save and restart. The user is then active and an administrator again. Switch this off afterwards, otherwise the password from above applies again after every restart."
@@ -43,4 +43,4 @@ configuration:
     description: "Empty: notification in Home Assistant. For your phone, for example notify.mobile_app_phone."
   language:
     name: "Language"
-    description: "de: German, en: English. Applies to the names of the sensors, the daily message and the log. In the app and in the web interface, everyone chooses their own language."
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands. Applies to the names of the sensors, the daily message and the log. In the app and in the web interface, everyone chooses their own language."

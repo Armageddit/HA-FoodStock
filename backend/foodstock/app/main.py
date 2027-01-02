@@ -105,8 +105,8 @@ async def invalid_input(request: Request, error: RequestValidationError):
     """Answer with one readable text like all other errors, instead of FastAPI's English list."""
     language = request.state.language; fields, problems = LANGUAGES[language]["fields"], LANGUAGES[language]["problems"]
     def field(e: dict) -> str: name = next(part for part in reversed(e["loc"]) if isinstance(part, str)); return fields.get(name, name)  # Numbers are positions in a list.
-    def problem(e: dict) -> str: name = str(e["ctx"]["error"]) if e["type"] == "value_error" else e["type"]; return translated(language, f"problems.{name if name in problems else 'invalid'}", **e.get("ctx", {}))
-    texts = [f"{field(e)} {problem(e)}" for e in error.errors() if e["type"] != "json_invalid"]
+    def problem(e: dict) -> str: name = str(e["ctx"]["error"]) if e["type"] == "value_error" else e["type"]; return translated(language, f"problems.{name if name in problems else 'invalid'}", **{**e.get("ctx", {}), "field": field(e)})
+    texts = [problem(e) for e in error.errors() if e["type"] != "json_invalid"]
     if not texts: return JSONResponse({"detail": translated(language, "errors.unreadable_request"), "code": "unreadable_request"}, 422)
     return JSONResponse({"detail": ", ".join(texts), "code": "invalid_input"}, 422)
 @app.exception_handler(DataError)

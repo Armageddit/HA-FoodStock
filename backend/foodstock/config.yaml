@@ -50,7 +50,7 @@ schema:
   notification_enabled: bool
   notification_time: 'match(^([01]?\d|2[0-3]):[0-5]\d$)'
   notification_service: 'match(^(notify\.[a-z0-9_]+)?$)'
-  language: list(de|en)
+  language: list(de|en|es|fr|it|ja|ko|nl)
 map:
   - type: data
     read_only: false

@@ -32,7 +32,7 @@ FoodStock is designed around the following principles:
 -   Local expiration-date OCR
 -   Centralized server-side business logic
 -   Reliable and auditable inventory transactions
--   English and German mobile application UI
+-   User interface in several languages
 -   English technical documentation
 -   Long-term maintainability
 
@@ -77,7 +77,7 @@ It is responsible for the user-facing mobile experience, including:
 -   Offline-first operation
 -   Synchronization with FoodStock-Home
 -   Recipe prompt generation
--   English and German UI
+-   User interface in several languages
 
 Barcode recognition and OCR are performed locally on the Android device where possible.
 
@@ -226,6 +226,7 @@ The current interface includes:
 -   Expiration overview
 -   Shopping list
 -   AI prompt generation
+-   Choice of eight languages, also before logging in
 
 The FastAPI documentation is available at:
 
@@ -288,6 +289,7 @@ Implemented functionality includes:
 -   Persistent product images
 -   Web interface
 -   Recipe-AI prompt generation
+-   Eight languages for the web interface, error texts, sensor names and the daily message
 
 The current development focus is validation of the complete Home Assistant installation and end-to-end workflows on the target Raspberry Pi.
 
@@ -348,10 +350,9 @@ A backup is considered valid only after a restoration test has successfully reco
 
 Technical documentation is written in English.
 
-The mobile application supports:
-
--   English
--   German
+The backend and its web interface support German, English, Spanish, French, Italian, Japanese, Korean and Dutch. The mobile
+application is German and gets the same languages with version 0.6.0. No native speaker has checked the translations
+yet. See [Localization](docs/07-localization.md).
 
 The application language is independent of the documentation language.
 

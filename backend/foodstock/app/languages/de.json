@@ -99,17 +99,17 @@
     "completion_id": "Eintrag"
   },
   "problems": {
-    "missing": "fehlt",
-    "invalid": "ist ungültig",
-    "string_too_short": "braucht mindestens {min_length} Zeichen",
-    "string_too_long": "darf höchstens {max_length} Zeichen haben",
-    "too_long": "darf höchstens {max_length} Zeichen haben",
-    "greater_than_equal": "muss mindestens {ge} sein",
-    "less_than_equal": "darf höchstens {le} sein",
-    "invalid_character": "enthält ein ungültiges Zeichen",
-    "contains_slash": "darf keinen Schrägstrich enthalten",
-    "reserved_uuid": "darf keine UUID der Version 5 sein",
-    "package_twice": "enthält eine Packung doppelt"
+    "missing": "{field} fehlt",
+    "invalid": "{field} ist ungültig",
+    "string_too_short": "{field} braucht mindestens {min_length} Zeichen",
+    "string_too_long": "{field} darf höchstens {max_length} Zeichen haben",
+    "too_long": "{field} darf höchstens {max_length} Zeichen haben",
+    "greater_than_equal": "{field} muss mindestens {ge} sein",
+    "less_than_equal": "{field} darf höchstens {le} sein",
+    "invalid_character": "{field} enthält ein ungültiges Zeichen",
+    "contains_slash": "{field} darf keinen Schrägstrich enthalten",
+    "reserved_uuid": "{field} darf keine UUID der Version 5 sein",
+    "package_twice": "{field} enthält eine Packung doppelt"
   },
   "prompt": {
     "text": [

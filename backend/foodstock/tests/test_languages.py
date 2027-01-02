@@ -192,13 +192,13 @@ class Answers(unittest.TestCase):
 
     def test_a_refused_login_never_tells_whether_the_user_exists(self):
         self.http.post("/users", json={"username": "locked-out", "password": self.PASSWORD}); user = next(u["id"] for u in self.http.get("/users").json() if u["username"] == "locked-out")
-        self.http.patch(f"/users/{user}", json={"active": False})
+        self.http.patch(f"/users/{user}", json={"active": False}); self.addCleanup(main._failures.clear)
         for language in (None, *LANGUAGES):
             with self.subTest(language):
+                main._failures.clear()  # Otherwise the sixth language would have to wait a minute.
                 answers = [self.ask("POST", "/auth/token", language, data=data) for data in ({"username": "tester", "password": "wrong"}, {"username": f"nobody-{language}", "password": "wrong"}, {"username": "locked-out", "password": "wrong"})]
                 expected = {"detail": LANGUAGES[language or "de"]["errors"]["login_failed"], "code": "login_failed"}
                 self.assertEqual([(answer.status_code, answer.json(), answer.headers["content-length"]) for answer in answers], [(401, expected, answers[0].headers["content-length"])] * 3)
-                main._failures.clear()  # Otherwise the sixth language would have to wait a minute.
 
     def test_invalid_input_is_explained(self):
         for language, text in {None: "Name fehlt, Sollbestand darf höchstens 100000 sein", "en": "Name is missing, Minimum stock must be at most 100000"}.items():
