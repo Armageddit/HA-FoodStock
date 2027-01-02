@@ -41,3 +41,6 @@ configuration:
   notification_service:
     name: "Dienst für die Tagesmeldung"
     description: "Leer: Benachrichtigung in Home Assistant. Für das Handy zum Beispiel notify.mobile_app_handy."
+  language:
+    name: "Sprache"
+    description: "de: Deutsch, en: Englisch. Gilt für die Namen der Sensoren, die Tagesmeldung und das Protokoll. In der App und in der Weboberfläche wählt jeder seine Sprache selbst."

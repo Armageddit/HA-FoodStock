@@ -29,6 +29,7 @@ export EXPIRING_DAYS="$(bashio::config 'expiring_days')"
 export NOTIFICATION_ENABLED="$(bashio::config 'notification_enabled')"
 export NOTIFICATION_TIME="$(bashio::config 'notification_time')"
 export NOTIFICATION_SERVICE="$(bashio::config 'notification_service')"
+export FOODSTOCK_LANGUAGE="$(bashio::config 'language')"  # LANGUAGE alone already has a meaning for other programs.
 export FOODSTOCK_DATA_DIR="/data/foodstock"
 
 echo "Database host: ${DATABASE_HOST}"

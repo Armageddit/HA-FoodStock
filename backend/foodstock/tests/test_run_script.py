@@ -32,7 +32,7 @@ class RunScript(unittest.TestCase):
             env = {
                 "PATH": f"{folder}:{os.environ['PATH']}", "BASH_ENV": f"{folder}/bashio.sh", "URL_FILE": f"{folder}/url", "REAL_PYTHON": sys.executable, "LANG": "C.UTF-8",
                 **{f"option_{name}": value for name, value in options.items()},
-                **{f"option_{name}": "x" for name in ("jwt_secret", "initial_admin_username", "initial_admin_password", "reset_admin_password", "jwt_expires_hours", "expiring_days", "notification_enabled", "notification_time", "notification_service")},
+                **{f"option_{name}": "x" for name in ("jwt_secret", "initial_admin_username", "initial_admin_password", "reset_admin_password", "jwt_expires_hours", "expiring_days", "notification_enabled", "notification_time", "notification_service", "language")},
             }
             done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(done.returncode, 0, done.stderr)

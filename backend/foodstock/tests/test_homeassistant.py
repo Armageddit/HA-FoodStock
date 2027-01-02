@@ -409,14 +409,20 @@ class Configuration(unittest.TestCase):
     def test_addon_files_fit_together(self):
         """An option without a default would keep existing installations from starting."""
         config = yaml.safe_load((ADDON / "config.yaml").read_text(encoding="utf-8"))
-        labels = yaml.safe_load((ADDON / "translations" / "de.yaml").read_text(encoding="utf-8"))["configuration"]
+        labels = {file.stem: yaml.safe_load(file.read_text(encoding="utf-8"))["configuration"] for file in (ADDON / "translations").glob("*.yaml")}
         script = (ADDON / "run.sh").read_text(encoding="utf-8")
         self.assertIs(config["homeassistant_api"], True)
         self.assertEqual(set(config["options"]), set(config["schema"]))
         new = {"expiring_days": "7", "notification_enabled": "true", "notification_time": "08:00", "notification_service": ""}
         self.assertEqual({key: json.dumps(config["options"][key]).strip('"') for key in new}, new)
-        self.assertEqual(list(labels), list(config["schema"]), "Jedes Feld braucht eine Beschriftung")
-        self.assertTrue(all(label["name"] and label["description"] for label in labels.values()))
+        self.assertEqual(config["schema"]["language"], f"list({'|'.join(sorted(file.stem for file in (ADDON / 'app' / 'languages').glob('*.json')))})")
+        self.assertEqual(config["options"]["language"], "de")
+        self.assertIn("export FOODSTOCK_LANGUAGE=\"$(bashio::config 'language')\"", script)
+        self.assertEqual(f"list({'|'.join(sorted(labels))})", config["schema"]["language"])
+        for language, fields in labels.items():
+            with self.subTest(language):
+                self.assertEqual(list(fields), list(config["schema"]), "Jedes Feld braucht eine Beschriftung")
+                self.assertTrue(all(field["name"] and field["description"] for field in fields.values()))
         for key in (*new, "initial_admin_username", "initial_admin_password", "reset_admin_password"): self.assertIn(f"export {key.upper()}=\"$(bashio::config '{key}')\"", script)
         self.assertEqual(self.settings(**{key.upper(): value for key, value in new.items()}), Settings())
         for key, good, bad in [("notification_time", ["08:00", "8:00", "23:59"], ["24:00", "8", "08:00 Uhr"]), ("notification_service", ["", "notify.mobile_app_handy"], ["mobile_app_handy", "notify.", "notify.a/b"])]:

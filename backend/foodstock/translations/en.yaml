@@ -1,0 +1,46 @@
+configuration:
+  database_host:
+    name: "Database: address"
+    description: "The name under which the database can be reached, for example the TimescaleDB add-on."
+  database_port:
+    name: "Database: port"
+    description: "Usually 5432."
+  database_name:
+    name: "Database: name"
+    description: "Name of the database in which FoodStock stores everything."
+  database_user:
+    name: "Database: user"
+    description: "User of the database. Not the one for logging in to FoodStock."
+  database_password:
+    name: "Database: password"
+    description: "Password of the database. Not the one for logging in to FoodStock."
+  jwt_secret:
+    name: "Secret key"
+    description: "Secret key: at least 32 random characters. It protects all logins, nobody ever has to type it in. After a change, everyone has to log in again."
+  initial_admin_username:
+    name: "Administrator: username"
+    description: "Username for logging in to FoodStock. If it does not exist yet, it is created as an administrator at the start. Existing users are kept."
+  initial_admin_password:
+    name: "Administrator: password"
+    description: "Password for logging in to FoodStock, at least 12 characters. If the user already exists, it only applies together with the next switch. Delete it here again after logging in."
+  reset_admin_password:
+    name: "Administrator: reset password"
+    description: "Forgot your password? Enter the username and a new password above, switch this on, save and restart. The user is then active and an administrator again. Switch this off afterwards, otherwise the password from above applies again after every restart."
+  jwt_expires_hours:
+    name: "Stay logged in: hours"
+    description: "How long a login lasts. 168 hours are 7 days."
+  expiring_days:
+    name: "Expiring soon: number of days"
+    description: "This many days ahead, an item counts as expiring soon and maintenance as due soon. Applies to the sensors and the daily message."
+  notification_enabled:
+    name: "Daily message"
+    description: "Report once a day what has expired, expires soon or needs maintenance."
+  notification_time:
+    name: "Time of the daily message"
+    description: "For example 08:00. If the add-on is not running at that time, the message comes after the start."
+  notification_service:
+    name: "Service for the daily message"
+    description: "Empty: notification in Home Assistant. For your phone, for example notify.mobile_app_phone."
+  language:
+    name: "Language"
+    description: "de: German, en: English. Applies to the names of the sensors, the daily message and the log. In the app and in the web interface, everyone chooses their own language."
