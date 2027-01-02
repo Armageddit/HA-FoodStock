@@ -29,7 +29,7 @@ import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
@@ -46,7 +46,7 @@ from app.models import (Inventory, InventoryStatus, MaintenanceEntry, Maintenanc
 from app.rules import MAX_PACKAGE_SIZE, next_due, pieces
 from app.texts import LANGUAGES, Amount, best_language, log_text, text as translated
 
-API_VERSION = "1.0.8"
+API_VERSION = "1.0.9"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -538,7 +538,10 @@ def startup():
 def shutdown(): homeassistant.stop()
 
 @app.get("/", tags=["system"])
-def root(): return {"application": "FoodStock", "status": "ok", "version": API_VERSION}
+def root(request: Request):
+    """Say which version is running. A browser is sent on to the web interface, so that its address is easier to type."""
+    if "text/html" in request.headers.get("accept", ""): return RedirectResponse("ui/", headers={"Vary": "Accept"})
+    return {"application": "FoodStock", "status": "ok", "version": API_VERSION}
 @app.get("/health", tags=["system"], responses=problems({503: "Database not reachable"}))
 def health():
     try:

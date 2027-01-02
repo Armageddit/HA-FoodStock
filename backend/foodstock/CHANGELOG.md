@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.9-test1
+
+Zum Ausprobieren: Barcodes mit der Kamera im Browser scannen, zum Beispiel auf einem Tablet.
+
+- Adresse im Browser: `http://<Home-Assistant-IP>:8003`. Nach dem Anmelden auf „Barcode scannen“ tippen und ein Foto machen.
+- Einzelheiten stehen unter 1.0.9.
+
 ## 1.0.8-test2
 
 - In der Sprachauswahl steht vor jeder Sprache die passende Flagge.
@@ -11,6 +18,24 @@ Zum Ausprobieren: alles, was unter 1.0.8 und 1.0.7 steht.
 
 - Die Sprachen gibt es zuerst in der Weboberfläche und in Home Assistant. Die App folgt mit Version 0.6.0.
 - Für mehrere Barcodes und das Zusammenführen brauchst du die App „FoodStock Test“ 0.5.0. Die bisherige Testversion der App funktioniert weiter.
+
+## 1.0.9
+
+### Neu
+
+- **Barcode scannen im Browser:** Unter der Navigation steht auf jeder Seite der Knopf „Barcode scannen“. Er öffnet die Kamera, und aus dem Foto liest FoodStock den Barcode. Ein bekanntes Produkt ist danach zum Einlagern ausgewählt, samt Packungsgröße. Ein unbekanntes lässt sich gleich anlegen, Name und Marke kommen wenn möglich von Open Food Facts. Das hilft auf Tablets und Handys, auf denen die App nicht läuft.
+- **1 verbraucht:** Der Knopf steht jetzt auch neben „Einlagern“ und gilt für das ausgewählte Produkt.
+- **Kürzere Adresse:** Im Browser reicht `http://<Home-Assistant-IP>:8000`, das `/ui/` am Ende ergänzt FoodStock selbst.
+
+### Behoben
+
+- Wer dasselbe Produkt zweimal hintereinander einlagerte, setzte damit die gemerkte Packungsgröße auf 1 zurück.
+
+### Gut zu wissen
+
+- Das Foto wird nur im Browser ausgewertet und nicht hochgeladen. Liegen mehrere Barcodes im Bild, gilt der in der Mitte.
+- Das MHD trägst du im Browser von Hand ein. Vom Foto lesen kann es nur die App.
+- Ein laufendes Kamerabild wie in der App geht im Browser nur über HTTPS, deshalb wird hier fotografiert.
 
 ## 1.0.8
 
