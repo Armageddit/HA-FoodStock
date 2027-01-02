@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FoodStock</title>
+  <title>FoodStock Test</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <script>
     // Vor dem Zeichnen setzen, damit die Seite im Dunkeln nicht hell aufblitzt.
@@ -17,7 +17,7 @@
   </style>
 </head>
 <body><main class="wrap">
-  <header><div><div class="brand"><img src="logo.svg" alt="">FoodStock</div><div class="label">Mein Lebensmittelvorrat</div></div><div class="tools"><select id="theme" aria-label="Darstellung"><option value="auto">Automatisch</option><option value="light">Hell</option><option value="dark">Dunkel</option></select><button id="logout" class="alt hidden">Abmelden</button></div></header>
+  <header><div><div class="brand"><img src="logo.svg" alt="">FoodStock Test</div><div class="label">Mein Lebensmittelvorrat</div></div><div class="tools"><select id="theme" aria-label="Darstellung"><option value="auto">Automatisch</option><option value="light">Hell</option><option value="dark">Dunkel</option></select><button id="logout" class="alt hidden">Abmelden</button></div></header>
   <section id="login" class="card"><h1>Anmelden</h1><form id="login-form"><label>Benutzername<input id="username" required autocomplete="username"></label><label>Passwort<input id="password" type="password" required autocomplete="current-password"></label><button>Anmelden</button></form><p id="login-error" class="danger"></p></section>
   <section id="app" class="hidden"><nav><button data-page="home">🏠 Übersicht</button><button data-page="products" class="alt">📦 Produkte</button><button data-page="inventory" class="alt">⚠️ MHD</button><button data-page="shopping" class="alt">🛒 Einkaufsliste</button><button data-page="maintenance" class="alt hidden">🔧 Wartung</button><button data-page="prompt" class="alt">🤖 KI-Prompt</button></nav><p id="notice" class="notice"></p>
     <section id="home" class="page"><div class="grid"><article class="card"><div id="units" class="metric">–</div><div class="label">aktive Lebensmittel</div></article><article class="card"><div id="urgent" class="metric">–</div><div class="label">abgelaufen oder dringend</div></article><article class="card"><div id="shop-count" class="metric">–</div><div class="label">Einkaufsartikel</div></article><article id="task-card" class="card hidden"><div id="task-count" class="metric">–</div><div class="label">fällige Wartungen</div></article></div><article class="card"><h2>Schnell hinzufügen</h2><form id="inventory-form"><label>Produkt<select id="quick-product" required></select></label><div class="row"><label>Stück pro Packung<input id="quick-size" type="number" min="1" max="1000" value="1" required></label><label>Menge in Stück<input id="quick-quantity" type="number" min="1" max="1000" value="1" required></label><label>MHD<input id="quick-expiry" type="date"></label></div><button>Einlagern</button></form></article></section>

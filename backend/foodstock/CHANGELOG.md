@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.6-test2
+
+- Die Testversion hat ein eigenes Logo: violett und mit dem Schild „TEST“. So lässt sie sich in Home Assistant und im Browser von der normalen unterscheiden.
+
 ## 1.0.6-test1
 
 Zum Ausprobieren: alles, was unter 1.0.6 steht. Dazu gehört die App „FoodStock Test“.
