@@ -877,18 +877,18 @@ void main() {
     await tapOn(t, find.text('Wochen').last);
     await t.pump(const Duration(milliseconds: 700));
     await tapOn(t, find.text('Anlegen'));
-    await wait(t, () => sees(name), 'in der Liste');
+    // Der Name steht auch im Formular, das sich gerade erst schließt.
+    final done = find.descendant(
+        of: find.ancestor(of: find.text(name), matching: find.byType(Column)),
+        matching: find.widgetWithText(FilledButton, 'Erledigt'));
+    await wait(t, () => done.evaluate().isNotEmpty && !sees('Anlegen'), 'in der Liste');
 
     final now = DateTime.now(), today = DateTime(now.year, now.month, now.day);
     Future<MaintenanceTask> onServer() async => (await MaintenanceService().getTasks()).firstWhere((t) => t.name == name);
     final next = const MaintenanceInterval(4, IntervalUnit.week).after(today);
     var task = await onServer();
     expect((task.interval?.text, task.dueDate, task.lastDoneOn), ('alle 4 Wochen', next, null));
-    await tapOn(
-        t,
-        find.descendant(
-            of: find.ancestor(of: find.text(name), matching: find.byType(Column)).first,
-            matching: find.widgetWithText(FilledButton, 'Erledigt')));
+    await tapOn(t, done.first);
     await wait(t, () => sees('„$name“ erledigt. Nächstes Mal am ${formatDate(next)}.'), 'erledigt');
     task = await onServer();
     expect((task.dueDate, task.lastDoneOn, task.lastDoneBy), (next, today, _user));
