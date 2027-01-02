@@ -176,6 +176,52 @@ class Login(unittest.TestCase):
         self.assertEqual(self.http.get("/users", headers=mine).status_code, 200)
         self.assertEqual(self.change(user_id, role="user").json()["role"], "user")  # Another administrator may do it.
 
+    def start(self, name, password, reset="false"):
+        """Start the add-on again with this administrator in its configuration."""
+        with patch.dict(os.environ, INITIAL_ADMIN_USERNAME=name, INITIAL_ADMIN_PASSWORD=password, RESET_ADMIN_PASSWORD=reset), patch("app.main.homeassistant.start"): main.startup()
+
+    def names(self, name): return [u["username"] for u in self.http.get("/users").json() if u["username"].strip().lower() == name.lower()]
+
+    def test_capital_letters_and_spaces_around_the_name_do_not_matter(self):
+        _, name = self.user()
+        for typed in (name, name.capitalize(), name.upper(), f"{name} ", f" {name}"): self.assertEqual(self.login(typed).status_code, 200, typed)
+        for typed in (name[:-1], f"{name}x", f"{name[:3]} {name[3:]}", "%", "_" * len(name), ""): self.assertNotEqual(self.login(typed).status_code, 200, typed)
+        # Another spelling is not another chance to guess the password.
+        for typed in (name, name.upper(), f"{name} ", name.capitalize(), f" {name}"): self.assertEqual(self.login(typed, "wrong").status_code, 401)
+        self.assertEqual(self.login(name.title()).status_code, 429)
+
+    def test_names_that_differ_only_in_capital_letters_stay_different_users(self):
+        for name, password in (("Twin", "first-password"), ("twin", "second-password")):
+            self.assertEqual(self.http.post("/users", json={"username": name, "password": password}).status_code, 201)
+        self.assertEqual([self.login(*who).status_code for who in (("Twin", "first-password"), ("twin", "second-password"), ("Twin", "second-password"), ("TWIN", "first-password"))], [200, 200, 401, 401])
+
+    def test_an_administrator_from_the_configuration_can_log_in_however_the_name_was_typed(self):
+        self.start(" Konfig ", PASSWORD)
+        self.assertEqual(self.names("konfig"), ["Konfig"])
+        for typed in ("Konfig", "konfig", "konfig "): self.assertEqual(self.login(typed).status_code, 200, typed)
+        self.start("konfig", PASSWORD)
+        self.assertEqual(self.names("konfig"), ["Konfig"])
+        # Until 1.0.5 the spaces were stored too.
+        with SessionLocal() as db: db.add(User(username="Alt ", password_hash=main.hash_password(PASSWORD))); db.commit()
+        for typed in ("Alt ", "Alt", "alt"): self.assertEqual(self.login(typed).status_code, 200, typed)
+
+    def test_the_password_in_the_configuration_replaces_the_old_one_only_if_asked(self):
+        user_id, name = self.user()
+        session = self.token(name)
+        for reset in ("false", "null", ""): self.start(name, "forgotten-password", reset)
+        self.assertEqual((self.login(name).status_code, self.login(name, "forgotten-password").status_code), (200, 401))
+        self.start(name, "", "true")  # Nothing to set.
+        self.start(name, PASSWORD, "true")  # Already the password, nobody has to log in again.
+        self.assertEqual(self.status(session), 200)
+        self.change(user_id, active=False)
+        self.start(name.upper(), "forgotten-password", "true")
+        self.assertEqual((self.status(session), self.login(name).status_code), (401, 401))
+        token = self.token(name, "forgotten-password")
+        self.assertEqual(self.http.get("/users", headers={"Authorization": f"Bearer {token}"}).status_code, 200)
+        self.assertEqual(self.names(name), [name])
+        with self.assertRaisesRegex(RuntimeError, "mindestens 12 Zeichen"): self.start(name, "too-short", "true")
+        self.assertEqual(self.login(name, "forgotten-password").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,7 @@ options:
   jwt_secret: "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
   initial_admin_username: "admin"
   initial_admin_password: ""
+  reset_admin_password: false
   jwt_expires_hours: 168
   expiring_days: 7
   notification_enabled: true
@@ -42,6 +43,7 @@ schema:
   jwt_secret: password
   initial_admin_username: str
   initial_admin_password: password
+  reset_admin_password: bool
   jwt_expires_hours: int(1,720)
   expiring_days: int(0,365)
   notification_enabled: bool
