@@ -71,6 +71,63 @@ void main() {
     expect(date([[word('3', 240, 260)], [word('12.05.2027', 300, 500)]]), '12.5.2027');
   });
 
+  test('was weit links steht, gehört nicht zum Datum', () {
+    // So auf einer Teepackung: Am linken Rand ist ein Zeichen angeschnitten.
+    final month = [word('11.2027', 300, 460)];
+    expect(date([[word('D', 0, 20)], month]), '30.11.2027');
+    expect(date([[word('4.', 0, 30)], month]), isNull, reason: 'eine lesbare Zahl könnte immer der Tag sein');
+    // Näher dran könnte auch ein Strich der Tag sein.
+    expect(date([[word('D', 0, 20)], [word('11.2027', 120, 280)]]), isNull);
+    expect(date([[word('4.', 0, 30)], [word('11.2027', 120, 280)]]), isNull);
+    expect(date([[word('14.', 240, 290)], month]), isNull);
+  });
+
+  test('hohe schmale Ziffern brauchen keinen breiteren Rand', () {
+    // Die Ziffern sind 36 breit und 120 hoch. Links ist Platz für fünf davon.
+    expect(date([[word('11.2027', 220, 454, top: 40, bottom: 160)]]), '30.11.2027');
+    expect(date([[word('11.2027', 120, 354, top: 40, bottom: 160)]]), isNull);
+    // Ein kurzes Stück sagt nichts über die Breite der Ziffern.
+    expect(date([[word('1.27', 200, 260, top: 40, bottom: 160)]]), isNull);
+  });
+
+  group('nebeneinander stehende Spalten', () {
+    // Der Eierkarton des Eigentümers, in der Reihenfolge von ML Kit
+    final eggs = [
+      [word('mindestens', 380, 490, top: 10, bottom: 35)],
+      [word('hatbar', 380, 450, top: 38, bottom: 62), word('bis:', 455, 490, top: 38, bottom: 62)],
+      [word('M', 620, 650, top: 70, bottom: 120)],
+      [word('Gew.kl.', 530, 600, top: 90, bottom: 120)],
+      [word('13.01', 375, 490, top: 66, bottom: 108)],
+      [word('DE-140003', 385, 485, top: 112, bottom: 135)],
+    ];
+    test('das Datum steht unter seinem Schlüsselwort', () {
+      expect(joinWords(eggs, image).split('\n').skip(1).take(3), ['hatbar bis:', '13.01', 'DE-140003']);
+      expect(date(eggs), '13.1.2027');
+      expect(date([eggs[4], eggs[2], eggs[3], eggs[0], eggs[1]]), '13.1.2027');
+    });
+
+    test('ein Wort links daneben geht vor', () {
+      // Das Datum steht auch unter „Mindestens haltbar bis“, gehört aber zu „Herst.“
+      final text = joinWords([
+        [word('Mindestens', 100, 280, top: 20, bottom: 50), word('haltbar', 290, 410, top: 20, bottom: 50), word('bis', 420, 470, top: 20, bottom: 50)],
+        [word('Herst.', 100, 180, top: 60, bottom: 90)],
+        [word('20.12.2026', 300, 500, top: 60, bottom: 90)],
+      ], image);
+      expect(text, 'Mindestens haltbar bis\nHerst.\n20.12.2026');
+      expect(parseBestBefore(text, now: now), isNull);
+    });
+
+    test('Herstelldatum und MHD in zwei Spalten bleiben auseinander', () {
+      final made = [word('Hergestellt', 60, 200, top: 20, bottom: 50), word('am', 210, 240, top: 20, bottom: 50)];
+      final best = [word('Haltbar', 400, 490, top: 20, bottom: 50), word('bis', 500, 540, top: 20, bottom: 50)];
+      final old = [word('20.12.2026', 60, 240, top: 60, bottom: 90)], day = [word('20.06.2027', 400, 580, top: 60, bottom: 90)];
+      for (final lines in [[made, best, old, day], [made, old, best, day], [best, made, day, old], [day, old, best, made]]) {
+        expect(date(lines), '20.6.2027', reason: joinWords(lines, image));
+      }
+      expect(date([made, best, old]), isNull);
+    });
+  });
+
   test('hochkant abgeschnittene Daten werden gemeldet', () {
     final cut = [word('02.2027', 330, 350, top: 5, bottom: 190)], upright = [word('14.02.2027', 0, 200)];
     expect(joinWords([cut], image, turns: [1]), contains(sidewaysMark));
