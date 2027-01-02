@@ -149,12 +149,13 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
       },
     );
 
-/// „Wie viele Stück sind in einer Packung?“ Gibt null zurück, wenn abgebrochen wurde.
-Future<int?> askPackageSize(BuildContext context, {required int current}) =>
+/// „Wie viele Stück sind in einer Packung?“ [current] ist null, solange noch nichts
+/// gewählt ist. Gibt null zurück, wenn abgebrochen wurde.
+Future<int?> askPackageSize(BuildContext context, {required int? current}) =>
     showDialog<int>(context: context, builder: (_) => _PackageSizeDialog(current));
 
 class _PackageSizeDialog extends StatefulWidget {
-  final int current;
+  final int? current;
   const _PackageSizeDialog(this.current);
   @override
   State<_PackageSizeDialog> createState() => _PackageSizeDialogState();

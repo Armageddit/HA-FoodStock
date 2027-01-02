@@ -131,7 +131,10 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   eines bekannten (`PendingBooking.packageSize`). Vorher fehlt „Ändern“ auf der Scan-Seite. Wie sich die Menge
   dabei ändert, steht in `quantityForSize`. Wurde ein Produkt ohne Verbindung für neu gehalten und hat auf dem
   Server schon eine Packungsgröße, gilt die vorhandene.
-
+- Bei einem neuen Produkt fragt das Formular nach der Packungsgröße (`PackageQuestion`), vorher geht „Einlagern“
+  nicht. Die Zahl von Open Food Facts ist nur hervorgehoben. Gefragt wird auch, wenn der Server nicht antwortet und
+  das Handy den Barcode nicht kennt: Dann ist das Produkt fast immer neu. Kennt der Server es doch, ändert die
+  Antwort 1 daran nichts.
 - Wartungsaufgaben brauchen 1.0.6, siehe unten.
 
 ### Wartungsaufgaben

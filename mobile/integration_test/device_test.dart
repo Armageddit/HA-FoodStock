@@ -30,6 +30,7 @@ import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:foodstockmobile/ui/widgets/package_question.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
 import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show formatDate;
 import 'package:http/http.dart' as http;
@@ -931,6 +932,11 @@ void main() {
       final name = own ? 'Eigenes Foto $run' : 'Nutella $run';
       await t.enterText(find.widgetWithText(TextField, 'Produkt'), name);
       await closeKeyboard(t);
+      if (ServerVersion.hasPackageSize) {
+        expect(sees('Wie viele Stück sind in einer Packung?'), isTrue, reason: 'bei jedem neuen Produkt');
+        await tapOn(t, find.descendant(of: find.byType(PackageQuestion), matching: find.text('1')));
+        await wait(t, () => sees('Stück pro Packung: 1'), 'Packungsgröße beantwortet');
+      }
       if (own) {
         await tapOn(t, find.text('Foto aufnehmen'));
         await wait(t, () => sees('Eigenes Foto'), 'Vorschau', 20);

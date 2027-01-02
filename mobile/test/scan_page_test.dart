@@ -14,6 +14,7 @@ import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:foodstockmobile/ui/widgets/package_question.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
@@ -704,6 +705,102 @@ void main() {
       await tapChip(t, size);
     }
 
+    final question = find.byType(PackageQuestion);
+    Future<void> answer(WidgetTester t, Object size) async {
+      await press(t, find.descendant(of: question, matching: find.text('$size')));
+      await run(t, 5);
+    }
+
+    Future<void> chooseLocation(WidgetTester t, String name) async {
+      await press(t, find.byType(DropdownButton<int>));
+      await run(t, 5);
+      await tap(t, name);
+    }
+
+    /// „Einlagern“ ist gesperrt, und der Hinweis darüber nennt [what].
+    void expectMissing(WidgetTester t, String what) {
+      expect(find.text('Es fehlt noch: $what'), findsOneWidget);
+      final button = find.ancestor(of: storeButton, matching: find.bySubtype<FilledButton>());
+      expect(t.widget<FilledButton>(button).onPressed, isNull);
+    }
+
+    testWidgets('bei einem neuen Produkt wird danach gefragt, vorher geht „Einlagern“ nicht', (t) async {
+      backend.suggestions[rice] = 'Hafermilch';
+      await open(t);
+      // Mit und ohne Vorschlag für den Namen. Für das Übliche genügt ein Tipp.
+      for (final (code, name) in [(rice, 'Hafermilch'), (eggs, 'Eigener Name')]) {
+        ocr.nextBarcode = code;
+        await run(t);
+        ocr.nextBarcode = null;
+        await tap(t, 'Ohne MHD');
+        expect(find.text('Wie viele Stück sind in einer Packung?'), findsOneWidget);
+        expect(find.textContaining('Laut Open Food Facts'), findsNothing);
+        expect(find.text('Menge'), findsNothing, reason: 'hängt von der Antwort ab');
+        await t.enterText(find.widgetWithText(TextField, 'Produkt'), name);
+        await run(t, 5); // Das Feld rückt sich erst selbst ins Bild.
+        if (find.text('Bitte wählen').evaluate().isNotEmpty) {
+          expectMissing(t, 'Stück pro Packung, Lagerort');
+          await chooseLocation(t, 'Keller');
+        }
+        expectMissing(t, 'Stück pro Packung');
+        await answer(t, 1);
+        expect(question, findsNothing);
+        expect(find.text('Stück pro Packung: 1'), findsOneWidget);
+        await tapStore(t);
+        expect(find.text('1 × $name eingelagert'), findsOneWidget);
+        expect(backend.products.last['package_size'], 1);
+      }
+      await close(t);
+    });
+
+    testWidgets('„Andere“ fragt nach der Zahl, Abbrechen lässt die Frage stehen', (t) async {
+      backend.suggestions[eggs] = 'Eier';
+      await open(t);
+      await scan(t);
+      await tap(t, 'Ohne MHD');
+      await answer(t, 'Andere');
+      expect(t.widgetList<ChoiceChip>(find.byType(ChoiceChip)).any((c) => c.selected), isFalse, reason: 'noch nichts gewählt');
+      await tap(t, 'Abbrechen');
+      expect(question, findsOneWidget);
+      await answer(t, 'Andere');
+      await tapChip(t, 18);
+      expect(find.text('Stück pro Packung: 18'), findsOneWidget);
+      expect(find.text('18 Stück einlagern'), findsOneWidget);
+      await choose(t, 1);
+      expect(find.text('1 Stück einlagern'), findsOneWidget);
+      expect(question, findsNothing, reason: 'beantwortet ist beantwortet');
+      await close(t);
+    });
+
+    testWidgets('ohne Verbindung wird auch gefragt, die 1 ändert am doch bekannten Produkt nichts', (t) async {
+      for (final byHand in [false, true]) {
+        SharedPreferences.setMockInitialValues({});
+        backend = FakeBackend()..version = '1.0.6';
+        backend.addProduct(eggs, 'Eier', location: 2, packageSize: 10);
+        await ServerVersion.refresh();
+        backend.offline = true;
+        await open(t);
+        await scan(t);
+        await run(t, 20);
+        await tap(t, 'Ohne MHD');
+        expectMissing(t, 'Produktname, Stück pro Packung, Lagerorte vom Server');
+        await answer(t, 1);
+        if (byHand) {
+          await press(t, find.byTooltip('Mehr'), 2);
+        }
+        backend.offline = false;
+        await tap(t, 'Produkt erneut suchen');
+        await run(t, 20);
+        expect(find.text('Stück pro Packung: 10'), findsOneWidget);
+        expect(find.textContaining('Bisher gemerkt'), findsNothing);
+        await tapStore(t);
+        final body = bodyOf(backend.sent('POST', '/inventory').single);
+        expect((body['quantity'], body.containsKey('package_size')), (byHand ? 3 : 10, false));
+        expect(backend.products.single['package_size'], 10);
+        await close(t);
+      }
+    });
+
     testWidgets('wird beim Einlagern vorgeschlagen, beim Auslagern bleibt es bei 1', (t) async {
       backend.addProduct(eggs, 'Eier', location: 2, packageSize: 10);
       await open(t);
@@ -763,10 +860,8 @@ void main() {
       await open(t);
       await scan(t);
       await tap(t, 'Ohne MHD');
-      await choose(t, 6);
-      await press(t, find.byType(DropdownButton<int>));
-      await run(t, 5);
-      await tap(t, 'Kühlschrank');
+      await answer(t, 6);
+      await chooseLocation(t, 'Kühlschrank');
       await press(t, find.text('+ Packung'));
       expect(find.text('12'), findsOneWidget);
       expect(find.text('Stück pro Packung: 6'), findsOneWidget, reason: 'mehr Packungen machen sie nicht größer');
@@ -798,6 +893,7 @@ void main() {
         await scan(t);
         await run(t, 20);
         await tap(t, 'Ohne MHD');
+        expect(question, findsNothing, reason: 'unbekannt, ob der Server sie sich merkt');
         if (byHand) {
           await press(t, find.byTooltip('Mehr'));
           await press(t, find.byTooltip('Weniger'));
@@ -927,6 +1023,8 @@ void main() {
         ocr.nextBarcode = null;
         await tap(t, 'Ohne MHD');
         final reason = '$version, ${known ? 'bekannt' : 'neu'}';
+        expect(question, changeable && !known ? findsOneWidget : findsNothing, reason: reason);
+        if (changeable && !known) await answer(t, 1);
         expect(find.text('Ändern'), changeable ? findsOneWidget : findsNothing, reason: reason);
         expect(find.text('Stück pro Packung: 1'), changeable ? findsOneWidget : findsNothing, reason: reason);
         expect(find.text('1 Stück einlagern'), findsOneWidget);
@@ -943,7 +1041,7 @@ void main() {
       await run(t, 20);
       backend.offline = false;
       await tap(t, 'Ohne MHD');
-      await choose(t, 10);
+      await answer(t, 10);
       await tap(t, 'Produkt erneut suchen');
       await run(t, 10);
       expect(find.text('Ändern'), findsNothing, reason: 'Server 1.0.5 merkt es sich bei bekannten nicht');
@@ -965,7 +1063,7 @@ void main() {
         await run(t, 20);
         backend.offline = false;
         await tap(t, 'Ohne MHD');
-        await choose(t, 10);
+        await answer(t, 10);
         final note = find.text('Bisher gemerkt: 6 Stück pro Packung.');
         expect(note, findsNothing);
         await tap(t, 'Produkt erneut suchen');
@@ -1117,37 +1215,50 @@ void main() {
         await close(t);
       });
 
-      testWidgets('ein Vorschlag gilt erst nach dem Antippen', (t) async {
+      testWidgets('steht im Namen eines bekannten Produkts eine Zahl, gilt sie erst nach dem Antippen', (t) async {
+        backend.packages[eggs] = 10;
+        const text = 'Im Namen stehen 10 Stück. Ist das der Inhalt einer Packung?';
+        await open(t);
+        for (final take in [false, true]) {
+          await scan(t);
+          await tap(t, 'Ohne MHD');
+          expect(find.text(text), findsOneWidget);
+          expect(question, findsNothing);
+          expect(find.text('1 Stück einlagern'), findsOneWidget, reason: 'nichts still übernommen');
+          take ? await tap(t, '10 übernehmen') : await choose(t, 1);
+          expect(find.text(text), findsNothing);
+          expect(find.text('${take ? 10 : 1} Stück einlagern'), findsOneWidget);
+          if (!take) await tap(t, 'Neu beginnen');
+        }
+        await tapStore(t);
+        expect((backend.inventory.single['quantity'], backend.products.single['package_size']), (10, 10));
+        await close(t);
+      });
+
+      testWidgets('die Zahl von Open Food Facts ist hervorgehoben, gilt aber erst nach dem Antippen', (t) async {
         backend
           ..suggestions[rice] = 'Kaugummi'
-          ..packages.addAll({rice: 15, eggs: 10});
+          ..packages[rice] = 15;
         await open(t);
-        for (final (code, text, size) in [
-          (rice, 'Laut Open Food Facts sind 15 Stück in einer Packung. Stimmt das?', 15),
-          (eggs, 'Im Namen stehen 10 Stück. Ist das der Inhalt einer Packung?', 10),
-        ]) {
-          for (final take in [false, true]) {
-            ocr.nextBarcode = code;
-            await run(t);
-            ocr.nextBarcode = null;
-            await tap(t, 'Ohne MHD');
-            expect(find.text(text), findsOneWidget);
-            expect(find.text('1 Stück einlagern'), findsOneWidget, reason: 'nichts still übernommen');
-            take ? await tap(t, '$size übernehmen') : await choose(t, 1);
-            expect(find.text(text), findsNothing);
-            expect(find.text('${take ? size : 1} Stück einlagern'), findsOneWidget);
-            if (take) break;
-            await tap(t, 'Neu beginnen');
-          }
-          if (find.text('Bitte wählen').evaluate().isNotEmpty) {
-            await press(t, find.byType(DropdownButton<int>));
-            await run(t, 5);
-            await tap(t, 'Keller');
-          }
-          await tapStore(t);
-          expect(backend.inventory.last['quantity'], size);
-          expect(backend.products.firstWhere((p) => p['barcode'] == code)['package_size'], size);
+        for (final size in [6, 15]) {
+          ocr.nextBarcode = rice;
+          await run(t);
+          ocr.nextBarcode = null;
+          await tap(t, 'Ohne MHD');
+          expect(find.text('Laut Open Food Facts sind es 15. Bitte antippen, was stimmt.'), findsOneWidget);
+          final buttons = find.descendant(of: question, matching: find.bySubtype<ButtonStyleButton>());
+          expect([for (final b in t.widgetList<ButtonStyleButton>(buttons)) (b.runtimeType, (b.child! as Text).data)], [
+            (OutlinedButton, '1'), (OutlinedButton, '6'), (OutlinedButton, '10'), (FilledButton, '15'), //
+            (OutlinedButton, 'Andere'),
+          ]);
+          expect(find.text('1 Stück einlagern'), findsOneWidget, reason: 'nichts still übernommen');
+          await answer(t, size);
+          expect(find.text('1 Packung = $size Stück'), findsOneWidget);
+          if (size == 6) await tap(t, 'Neu beginnen');
         }
+        await chooseLocation(t, 'Keller');
+        await tapStore(t);
+        expect((backend.inventory.single['quantity'], backend.products.last['package_size']), (15, 15));
         await close(t);
       });
 
@@ -1159,9 +1270,18 @@ void main() {
         await scan(t);
         await tap(t, 'Ohne MHD');
         expect(find.text('10 übernehmen'), findsOneWidget);
-        await tap(t, 'Ändern');
+        await tap(t, 'Neu beginnen');
+        backend
+          ..products.clear()
+          ..suggestions[eggs] = 'Eier';
+        await scan(t);
+        await tap(t, 'Ohne MHD');
+        final missing = find.text('Es fehlt noch: Stück pro Packung');
+        expect(missing, findsOneWidget);
+        await answer(t, 'Andere');
         t.view.viewInsets = const FakeViewPadding(bottom: 750); // Tastatur
         await run(t, 5);
+        expect(missing, findsNothing);
         t.view.viewInsets = FakeViewPadding.zero;
         await tapChip(t, 24);
         await press(t, find.text('+ Packung'), 3);
