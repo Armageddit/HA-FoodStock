@@ -1,7 +1,7 @@
 # Only on the branch "test": a second add-on beside the normal one, with its own name, port and database.
 # This branch is never merged into main.
 name: FoodStock Test
-version: "1.0.6-test3"
+version: "1.0.6-test4"
 slug: foodstock_test
 description: Testversion von FoodStock mit eigener Datenbank
 url: "https://github.com/Armageddit/HA-FoodStock"
@@ -32,6 +32,7 @@ options:
   jwt_secret: "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
   initial_admin_username: "admin"
   initial_admin_password: ""
+  reset_admin_password: true  # Here the configuration always counts, the normal version has it switched off.
   jwt_expires_hours: 168
   expiring_days: 7
   notification_enabled: true
@@ -46,6 +47,7 @@ schema:
   jwt_secret: password
   initial_admin_username: str
   initial_admin_password: password
+  reset_admin_password: bool
   jwt_expires_hours: int(1,720)
   expiring_days: int(0,365)
   notification_enabled: bool

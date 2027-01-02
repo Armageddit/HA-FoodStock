@@ -23,6 +23,8 @@ In Benutzer und Passwort der Datenbank sind alle Sonderzeichen erlaubt. Einzige 
 
 Erzeuge den `jwt_secret` zum Beispiel auf dem Windows-Entwicklungsrechner mit `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Der Start wird absichtlich abgebrochen, solange der Secret-Wert kürzer als 32 Zeichen ist. Nach dem ersten erfolgreichen Start ist der Bootstrap-Administrator in der Datenbank angelegt. Setze anschließend `initial_admin_password` wieder auf einen leeren Wert und starte das Add-on neu; dies verhindert, dass dieses Passwort weiter in der Add-on-Konfiguration liegt.
 
+Passwort vergessen: Trage `initial_admin_username` und ein neues `initial_admin_password` ein, schalte `reset_admin_password` ein und starte neu. Der Benutzer bekommt dieses Passwort, ist wieder aktiv und Administrator. Schalte `reset_admin_password` danach aus, sonst gilt nach jedem Neustart wieder das Passwort aus der Konfiguration.
+
 Version 1.0.2 verwendet für neue Passwörter den sicheren, in Python enthaltenen `scrypt`-Algorithmus. Dadurch besteht keine Abhängigkeit von `passlib`/`bcrypt`, die mit dem aktuellen Python-3.14-Image nicht kompatibel sind. Da der bisherige Add-on-Start beim ersten Administrator fehlgeschlagen ist, wurden dabei noch keine alten Benutzerpasswörter angelegt.
 
 ## Start und Überwachung

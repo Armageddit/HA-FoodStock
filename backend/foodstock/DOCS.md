@@ -10,15 +10,19 @@ Die Testversion läuft neben dem normalen FoodStock. Sie hat einen eigenen Namen
    - **Datenbank: Passwort** (`database_password`): dasselbe Passwort wie beim normalen FoodStock
    - **Geheimer Schlüssel** (`jwt_secret`): ein neuer, zufälliger Wert mit mindestens 32 Zeichen, nicht derselbe wie beim normalen FoodStock
    - **Administrator: Passwort** (`initial_admin_password`): ein Passwort mit mindestens 12 Zeichen für die Testversion
-4. **Starten.** Melde dich mit `admin` und diesem Passwort an. Lösche danach das Passwort des Administrators wieder aus der Konfiguration und starte neu.
+4. **Starten.** Melde dich mit `admin` und diesem Passwort an.
 
 In der App trägst du als Server dieselbe Adresse wie sonst ein, aber mit `:8003` am Ende.
 
 ## Die Anmeldung klappt nicht
 
-- Die Testversion kennt die Benutzer des normalen FoodStock nicht. Am Anfang gibt es nur `admin`.
-- Es gilt das Passwort, das beim **ersten** Start in der Konfiguration stand. Ein später geändertes Passwort in der Konfiguration ändert das bestehende nicht.
-- Passwort unbekannt: Trage in der Konfiguration bei **Administrator: Benutzername** einen neuen Namen ein und darunter ein neues Passwort mit mindestens 12 Zeichen. Speichere und starte neu. FoodStock legt diesen Benutzer als Administrator an, und du kannst dich damit anmelden.
+Die Testversion kennt die Benutzer des normalen FoodStock nicht. Es gilt, was hier in der **Konfiguration** steht:
+
+1. Trage bei **Administrator: Benutzername** und **Administrator: Passwort** ein, womit du dich anmelden willst. Das Passwort braucht mindestens 12 Zeichen. Mit dem Auge am Feld siehst du, was wirklich drinsteht.
+2. Lass **Administrator: Passwort neu setzen** eingeschaltet, speichere und starte die Testversion neu.
+3. Melde dich damit an, in der App mit `:8003` am Ende der Adresse.
+
+Startet die Testversion danach nicht, ist das Passwort zu kurz. Der Grund steht im **Protokoll**.
 
 ## Gut zu wissen
 

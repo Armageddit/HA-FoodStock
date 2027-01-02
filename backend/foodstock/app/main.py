@@ -269,6 +269,14 @@ def token_matches(user: User, mark: str | None) -> bool:
     if mark is None: return len("".join(user.password_hash.split("$")[4:5])) == len(urlsafe_b64encode(bytes(16)))
     return compare_digest(str(mark).encode("utf-8"), password_mark(user).encode("utf-8"))
 
+def find_user(db: Session, name: str) -> User | None:
+    """Find a user by name. Capital letters and surrounding spaces do not matter, phone keyboards like to add them.
+
+    If several names differ only in that, the exact one is needed.
+    """
+    users = list(db.scalars(select(User).where(func.lower(func.trim(User.username)) == name.strip().lower())))
+    return next((u for u in users if u.username == name), users[0] if len(users) == 1 else None)
+
 _failures: dict[tuple[str, str], list[float]] = {}
 _checking: set[tuple[str, str]] = set()
 _logins = Condition()
@@ -426,13 +434,20 @@ def startup():
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
     wait_until_ready()
     create_tables(); add_new_columns()
-    username, password = os.getenv("INITIAL_ADMIN_USERNAME"), os.getenv("INITIAL_ADMIN_PASSWORD")
+    username, password = os.getenv("INITIAL_ADMIN_USERNAME", "").strip(), os.getenv("INITIAL_ADMIN_PASSWORD")
+    reset = os.getenv("RESET_ADMIN_PASSWORD") == "true"
     with SessionLocal() as db:
         has_users = db.scalar(select(User.id).limit(1)) is not None
         if not has_users and (not username or len(password or "") < 12):
             raise RuntimeError("Für den ersten Start sind initial_admin_username und ein mindestens 12-stelliges initial_admin_password erforderlich.")
-        if username and password and not db.scalar(select(User).where(User.username == username)):
-            db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN)); db.commit()
+        if username and password:
+            user = find_user(db, username)
+            if not user: db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN))
+            elif reset:
+                if len(password) < 12: raise RuntimeError("Das Passwort des Administrators in der Konfiguration braucht mindestens 12 Zeichen.")
+                if not verify_password(password, user.password_hash): user.password_hash = hash_password(password)  # Only then, it ends all sessions.
+                user.role, user.active = UserRole.ADMIN, True
+            db.commit()
         repair_shopping_list(db)
     homeassistant.start(SessionLocal, DATA_DIR)
 
@@ -468,9 +483,9 @@ def recipe_prompt(_: CurrentUser, db: DB):
 
 @app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
-    who = (form.username[:80], request.client.host if request.client else "")
+    who = (form.username.strip().lower()[:80], request.client.host if request.client else "")
     with login_attempt(who):
-        user = db.scalar(select(User).where(User.username == form.username))
+        user = find_user(db, form.username)
         correct = verify_password(form.password, user.password_hash if user else NOBODY)
         if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
     expires = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRES_HOURS)
