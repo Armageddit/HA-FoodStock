@@ -100,7 +100,8 @@ loose pieces entered by hand stays. A size read from the product name or from Op
 chewing gum says 15 pieces, too.
 
 An administrator can give a new product its image right away: a photo taken with the phone, or the one from
-Open Food Facts. The app shows that image before the choice. It loads only this preview itself, via https and only
+Open Food Facts. The photo can be cropped, also later on the product page.
+The app shows the image from Open Food Facts before the choice. It loads only this preview itself, via https and only
 from openfoodfacts.org. If the preview fails, the image can still be chosen, because the server fetches the one that
 is stored. This happens in the background after the booking is confirmed, so the next item can be scanned at once. If
 it fails, the package stays stored and the app offers to send it again. Without a connection, the image waits together
@@ -201,8 +202,9 @@ a choice the app follows the phone, and uses English if the phone is set to any 
     entries. Backends before 1.0.8 ignore it and answer in German.
 -   Dates are written as usual in each language, in English with the name of the month (`2 Jan 2027`).
 -   The default unit `Stück` is translated on the screen only. It is stored and sent unchanged.
--   Names, reasons and units that somebody typed in are never translated. Fixed reasons of the backend are stored in
-    German and translated on the screen.
+-   Names, reasons and units that somebody typed in are never translated. Fixed reasons of the backend and the three
+    buttons for a correction (`Nachgezählt`, `Weggeworfen`, `Verschenkt`) are stored in German and translated on the
+    screen.
 -   Reading best before dates does not depend on the language of the app.
 
 No native speaker has checked the translations yet.

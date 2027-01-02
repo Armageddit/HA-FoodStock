@@ -19,6 +19,7 @@ Unterwegs ohne Verbindung nach Hause benutzbar. Am Server ändert sich nichts, e
 - **Produktbilder vorab:** In einem Netz ohne Datenlimit lädt die App fehlende Bilder nach und nach im Hintergrund, zuerst
   von dem, was da ist oder auf der Einkaufsliste steht. Über mobile Daten lädt sie nur, was zu sehen ist. Dafür kommt
   die Berechtigung dazu, den Zustand des Netzes zu sehen. Android fragt danach nicht.
+- **Foto zuschneiden:** nach der Aufnahme beim Einlagern und später auf der Produktseite.
 
 ### Gut zu wissen
 

@@ -64,9 +64,6 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
       _changed.clear();
     }
     final marks = _outbox.marks, waiting = _outbox.waiting.where((b) => b.isMark).toSet();
-    for (final b in waiting.where((b) => b.rejected)) {
-      _changed.remove(b.productId);
-    }
     _changed.addAll({for (final b in marks.values) b.productId!: b.listStatus!});
     if (items.isEmpty) return EmptyHint(l10n.shoppingEmpty);
     return ListView.builder(

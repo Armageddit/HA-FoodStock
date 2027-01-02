@@ -1405,7 +1405,7 @@ class TextsJa extends Texts {
   String get cancel => 'キャンセル';
 
   @override
-  String get leaveIt => 'キャンセル';
+  String get leaveIt => '戻る';
 
   @override
   String mergeSize({required Object amount, required Object barcode}) {
