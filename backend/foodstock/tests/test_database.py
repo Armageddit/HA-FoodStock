@@ -5,13 +5,13 @@ Replaces the database connection and the clock. The messages are those of Postgr
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 _tmp = tempfile.TemporaryDirectory()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp.name}/test.db"
 
 from sqlalchemy.engine import make_url  # noqa: E402
-from sqlalchemy.exc import OperationalError  # noqa: E402
+from sqlalchemy.exc import DBAPIError, OperationalError  # noqa: E402
 
 from app import database  # noqa: E402
 
@@ -68,6 +68,33 @@ class Waiting(unittest.TestCase):
         self.assertIn("odd problem with *** and ***", str(raised.exception))
         self.assertNotIn("geheim", " ".join(logs.output) + str(raised.exception))
         self.assertIsNone(raised.exception.__context__)  # The server prints the whole chain.
+
+
+class NewTables(unittest.TestCase):
+    def test_a_missing_right_is_explained(self):
+        class Problem(Exception): sqlstate = "42501"
+        for problem, kind, message in ((Problem("geheimnutzer"), RuntimeError, "in der Datenbank foodstock keine Tabellen anlegen.*pgAdmin.*Owner"), (Exception("disk full"), DBAPIError, "disk full")):
+            engine = Mock(url=make_url("postgresql+psycopg://geheimnutzer:geheimwort@db/foodstock"))
+            with self.subTest(message), patch.object(database, "engine", engine), patch.object(database.Base.metadata, "create_all", side_effect=DBAPIError("CREATE TABLE", {}, problem)), self.assertRaisesRegex(kind, message) as raised: database.create_tables()
+            self.assertNotIn("geheim", str(raised.exception))
+
+
+class NewColumns(unittest.TestCase):
+    def add(self, sqlstate):
+        class Problem(Exception): pass
+        problem = Problem("geheimnutzer"); problem.sqlstate = sqlstate
+        db = Mock(); db.execute.side_effect = DBAPIError("ALTER TABLE", {}, problem)
+        engine = MagicMock(); engine.begin.return_value.__enter__.return_value = db; engine.begin.return_value.__exit__.return_value = False
+        with patch.multiple(database, engine=engine, inspect=lambda _: Mock(get_columns=lambda _: [{"name": "id"}])), self.assertNoLogs("uvicorn.error"):
+            database.add_new_columns()
+
+    def test_problems_are_explained_and_end_the_start(self):
+        for sqlstate, message in (("55P03", "blockiert die Tabelle products.*pgAdmin"), ("42501", "muss dem Datenbankbenutzer .* gehören")):
+            with self.subTest(sqlstate), self.assertRaisesRegex(RuntimeError, "nichts geändert. .*" + message) as raised: self.add(sqlstate)
+            self.assertIsNone(raised.exception.__context__)
+        with self.assertRaises(DBAPIError): self.add("53100")  # disk_full
+
+    def test_another_start_was_faster(self): self.add("42701")
 
 
 if __name__ == "__main__":

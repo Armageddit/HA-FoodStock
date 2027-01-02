@@ -1,0 +1,71 @@
+# Changelog
+
+## 1.0.6
+
+### Neu
+
+- **Wartungsaufgaben:** Regelmäßige oder einmalige Arbeiten im Haushalt, zum Beispiel „Wasserfilter wechseln, alle 4 Wochen“. Nach „Erledigt“ rechnet FoodStock den nächsten Termin aus. Im Verlauf steht, wer es wann gemacht hat, und der letzte Eintrag lässt sich zurücknehmen. Ab App 0.4.0, dort in den Einstellungen einschalten.
+- **Wartung in Home Assistant:** Fälliges steht in der Tagesmeldung und in zwei eigenen Sensoren. Sie erscheinen erst, wenn es eine Aufgabe gibt.
+- **Wartung in der Weboberfläche:** Dort lassen sich Aufgaben ansehen und abhaken. Angelegt werden sie in der App.
+- **Stück pro Packung beim Einlagern:** Die Zahl lässt sich direkt beim Einlagern angeben und wird für das nächste Mal gemerkt. Steht sie bei Open Food Facts oder im Namen, wird sie vorgeschlagen, zum Beispiel bei „10 Stück“ oder „6 x 1,5 l“.
+- **Beschriftete Felder:** In der Konfiguration des Add-ons hat jedes Feld einen deutschen Namen und eine Erklärung.
+- **Passwort vergessen:** Mit dem Schalter „Administrator: Passwort neu setzen“ gilt nach dem Neustart das Passwort aus der Konfiguration. Der Benutzer ist dann wieder aktiv und Administrator.
+
+### Behoben
+
+- **Anmeldung:** Große und kleine Buchstaben im Benutzernamen und Leerzeichen davor oder danach spielen keine Rolle mehr. Nur wenn es schon zwei fast gleiche Namen gibt, muss er genau stimmen. Neue Benutzer brauchen einen Namen, der sich nicht nur darin unterscheidet.
+
+### Gut zu wissen
+
+- Beim ersten Start legt FoodStock zwei Tabellen für die Wartung an. Produkte, Bestand und Verlauf bleiben unverändert.
+- In der Weboberfläche ist nach dem Update einmal eine neue Anmeldung nötig. Die App bleibt angemeldet.
+
+## 1.0.5
+
+### Neu
+
+- **Rückgängig:** Eine versehentliche Auslagerung lässt sich im Änderungsverlauf der App zurücknehmen. Die Packungen kommen mit MHD und Lagerort wie vorher zurück. Nur für Administratoren, ab App 0.3.3.
+- **Stück pro Packung:** Beim Produkt lässt sich eintragen, wie viel in einer Packung ist, zum Beispiel 10 bei Eiern. Beim Einlagern steht diese Menge schon da.
+- **Tag des Einlagerns:** Die App kann den Bestand danach filtern und sortieren, ab App 0.3.3.
+- **Logo** für Home Assistant und die Weboberfläche.
+
+### Gut zu wissen
+
+- Beim ersten Start wird die Datenbank um das Feld „Stück pro Packung“ ergänzt. Produkte, Bestand und Verlauf bleiben unverändert.
+
+## 1.0.4
+
+### Neu
+
+- **Sensoren in Home Assistant** für abgelaufene und bald ablaufende Lebensmittel, Einkaufsliste und Bestand.
+- **Tägliche Meldung**, wenn etwas abläuft. Uhrzeit, Vorlauf und Empfänger sind einstellbar.
+- **Packung wählen:** Beim Auslagern lässt sich angeben, welche Packung es war.
+- **Bestand korrigieren:** Fehlt etwas, wird gefragt, welche Packungen es waren. Vorgeschlagen werden die mit dem frühesten MHD.
+- **Einlagern bei Bestand im Minus:** Es wird gefragt, ob die vorher entnommenen Stücke aus der neuen Packung waren.
+- **Produktbilder** hochladen oder von Open Food Facts holen.
+- **Weboberfläche:** dunkler Modus und Datum als TT.MM.JJJJ.
+
+### Behoben
+
+- Nach einem Teilkauf steht der Rest wieder auf der Einkaufsliste.
+- Gleichzeitige oder wiederholte Buchungen verfälschen die Einkaufsliste nicht mehr.
+- Ist die Datenbank beim Start noch nicht bereit, wartet FoodStock bis zu zwei Minuten.
+- Ungültige Eingaben ergeben verständliche Meldungen.
+- Nach fünf falschen Anmeldungen gibt es eine Pause. Nach einem Passwortwechsel enden alte Anmeldungen.
+- Sonderzeichen im Datenbankpasswort funktionieren.
+
+## 1.0.3
+
+### Neu
+
+- Produktdaten lassen sich bei Open Food Facts nachschlagen.
+- Die Marke steht im Bestand und auf der Einkaufsliste vor dem Namen.
+- Der Menüpunkt in Home Assistant öffnet die Weboberfläche.
+
+### Behoben
+
+- Die Einkaufsliste rechnet nach dem Auslagern mit dem richtigen Bestand.
+- Einmal als gekauft abgehakte Artikel kommen wieder auf die Liste, wenn sie fehlen.
+- Geänderter Sollbestand und Idealbestand gelten sofort.
+- Die MHD-Seite der Weboberfläche zeigt wieder Produktnamen.
+- Buchen und Kopieren gehen in der Weboberfläche auch ohne HTTPS.

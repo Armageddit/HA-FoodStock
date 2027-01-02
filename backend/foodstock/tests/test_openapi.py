@@ -49,7 +49,8 @@ class OpenApi(unittest.TestCase):
         rights = {f"{method} {path}" for path, methods in app.openapi()["paths"].items() for method, operation in methods.items() if "403" in operation["responses"]}
         self.assertEqual(rights, {
             "get /users", "post /users", "patch /users/{user_id}", "post /storage-locations", "patch /storage-locations/{location_id}", "patch /products/{product_id}", "delete /products/{product_id}",
-            "post /products/{product_id}/image", "delete /products/{product_id}/image", "post /products/{product_id}/image/external", "post /products/{product_id}/correct", "get /transactions",
+            "post /products/{product_id}/image", "delete /products/{product_id}/image", "post /products/{product_id}/image/external", "post /products/{product_id}/correct", "get /transactions", "post /transactions/{transaction_id}/undo",
+            "post /maintenance", "patch /maintenance/{task_id}", "delete /maintenance/{task_id}", "post /maintenance/{task_id}/history/{completion_id}/undo",
         })
 
 

@@ -23,6 +23,7 @@ export DATABASE_URL="postgresql+psycopg://${DATABASE_USER}:${DATABASE_PASSWORD}@
 export JWT_SECRET="$(bashio::config 'jwt_secret')"
 export INITIAL_ADMIN_USERNAME="$(bashio::config 'initial_admin_username')"
 export INITIAL_ADMIN_PASSWORD="$(bashio::config 'initial_admin_password')"
+export RESET_ADMIN_PASSWORD="$(bashio::config 'reset_admin_password')"
 export JWT_EXPIRES_HOURS="$(bashio::config 'jwt_expires_hours')"
 export EXPIRING_DAYS="$(bashio::config 'expiring_days')"
 export NOTIFICATION_ENABLED="$(bashio::config 'notification_enabled')"

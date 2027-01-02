@@ -64,6 +64,7 @@ class Product(Base):
     default_storage_location_id: Mapped[int | None] = mapped_column(ForeignKey("storage_locations.id"))
     minimum_stock: Mapped[int] = mapped_column(Integer, default=0)
     ideal_stock: Mapped[int | None] = mapped_column(Integer)
+    package_size: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # Since 1.0.5, see add_new_columns().
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -90,6 +91,37 @@ class ShoppingListItem(Base):
     status: Mapped[ShoppingStatus] = mapped_column(SqlEnum(ShoppingStatus), default=ShoppingStatus.NEEDED)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class MaintenanceTask(Base):
+    """A recurring or single job in the household, for example changing a water filter."""
+    __tablename__ = "maintenance_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str | None] = mapped_column(Text)
+    interval_count: Mapped[int | None] = mapped_column(Integer)  # Both are empty for a single job.
+    interval_unit: Mapped[str | None] = mapped_column(String(10))
+    due_date: Mapped[date | None] = mapped_column(Date, index=True)  # Empty once a single job is done.
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class MaintenanceEntry(Base):
+    """One line of history: a job was done. It keeps both dates, so that it can be undone."""
+    __tablename__ = "maintenance_history"
+    __table_args__ = (UniqueConstraint("client_operation_id", name="uq_maintenance_operation"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("maintenance_tasks.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    done_on: Mapped[date] = mapped_column(Date)
+    due_before: Mapped[date] = mapped_column(Date)
+    due_after: Mapped[date | None] = mapped_column(Date)
+    client_operation_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    undone_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Transaction(Base):

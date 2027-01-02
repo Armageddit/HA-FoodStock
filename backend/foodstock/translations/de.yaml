@@ -1,10 +1,40 @@
 configuration:
+  database_host:
+    name: "Datenbank: Adresse"
+    description: "Unter diesem Namen ist die Datenbank erreichbar, zum Beispiel das TimescaleDB-Add-on."
+  database_port:
+    name: "Datenbank: Port"
+    description: "Normalerweise 5432."
+  database_name:
+    name: "Datenbank: Name"
+    description: "Name der Datenbank, in der FoodStock alles speichert."
+  database_user:
+    name: "Datenbank: Benutzer"
+    description: "Benutzer der Datenbank. Nicht der für die Anmeldung in FoodStock."
+  database_password:
+    name: "Datenbank: Passwort"
+    description: "Passwort der Datenbank. Nicht das für die Anmeldung in FoodStock."
+  jwt_secret:
+    name: "Geheimer Schlüssel"
+    description: "Geheimer Schlüssel: mindestens 32 zufällige Zeichen. Er sichert die Anmeldungen, eintippen muss ihn niemand. Nach einer Änderung müssen sich alle neu anmelden."
+  initial_admin_username:
+    name: "Administrator: Benutzername"
+    description: "Benutzername für die Anmeldung in FoodStock. Gibt es ihn noch nicht, wird er beim Start als Administrator angelegt. Bisherige Benutzer bleiben bestehen."
+  initial_admin_password:
+    name: "Administrator: Passwort"
+    description: "Passwort für die Anmeldung in FoodStock, mindestens 12 Zeichen. Gibt es den Benutzer schon, gilt es nur mit dem nächsten Schalter. Nach der Anmeldung hier wieder löschen."
+  reset_admin_password:
+    name: "Administrator: Passwort neu setzen"
+    description: "Passwort vergessen? Oben Benutzername und neues Passwort eintragen, hier einschalten, speichern und neu starten. Der Benutzer ist dann wieder aktiv und Administrator. Danach wieder ausschalten, sonst gilt nach jedem Neustart wieder das Passwort von oben."
+  jwt_expires_hours:
+    name: "Angemeldet bleiben: Stunden"
+    description: "So lange gilt eine Anmeldung. 168 Stunden sind 7 Tage."
   expiring_days:
     name: "Bald ablaufend: Anzahl Tage"
-    description: "So viele Tage vor dem MHD gilt ein Artikel als bald ablaufend. Gilt für den Sensor und die Tagesmeldung."
+    description: "So viele Tage vorher gilt ein Artikel als bald ablaufend und eine Wartung als bald fällig. Gilt für die Sensoren und die Tagesmeldung."
   notification_enabled:
     name: "Tagesmeldung"
-    description: "Einmal am Tag melden, was abgelaufen ist oder bald abläuft."
+    description: "Einmal am Tag melden, was abgelaufen ist, bald abläuft oder zu warten ist."
   notification_time:
     name: "Uhrzeit der Tagesmeldung"
     description: "Zum Beispiel 08:00. Läuft das Add-on zu dieser Zeit nicht, kommt die Meldung nach dem Start."

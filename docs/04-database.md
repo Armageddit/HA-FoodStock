@@ -21,6 +21,8 @@ products
 inventory
 shopping_list
 transactions
+maintenance_tasks
+maintenance_history
 ```
 
 The current implementation does **not** contain separate tables named:
@@ -136,6 +138,7 @@ image_path
 default_storage_location_id
 minimum_stock
 ideal_stock
+package_size
 active
 created_at
 updated_at
@@ -162,6 +165,15 @@ This protects existing inventory and transaction references.
 `ideal_stock` defines the desired target level when configured.
 
 These values are used by the shopping-list logic.
+
+### Package size
+
+`package_size` is the number of pieces in one package, for example 10 for a carton of eggs. It is never
+empty and 1 by default. Clients suggest it as the quantity when a package is stored. All quantities and
+stock targets stay in pieces. Since 1.0.6 it can also be set while storing a package.
+
+The column exists since 1.0.5. The backend adds it on startup to a database of an older version. An
+older version can still use the database afterwards.
 
 ## `inventory`
 
@@ -327,6 +339,19 @@ uq_transaction_operation
 This allows the backend to recognize a previously processed client operation and avoid applying the same inventory mutation twice.
 
 This mechanism is important for offline-capable clients and request retries.
+
+## Maintenance
+
+Since 1.0.6. The tables have no connection to products and inventory. The backend creates them on startup, an
+older version ignores them.
+
+`maintenance_tasks` holds one row per job: `name`, `note`, `interval_count`, `interval_unit` (`day`, `week`,
+`month`, `year`), `due_date`, `active`, `created_by`. A single job has no interval, and no `due_date` once it is
+done. A removed task stays with `active = false`.
+
+`maintenance_history` holds one row per completed job: `task_id`, `user_id`, `done_on`, the due date before and
+after it (`due_before`, `due_after`) and a unique `client_operation_id`. Undoing deletes nothing, it sets
+`undone_by` and `undone_at`.
 
 ## Referential Relationships
 
