@@ -264,7 +264,7 @@ The detailed API contract is documented separately in the project documentation.
 
 ### FoodStock-Home
 
-The current development version is **1.0.6**.
+The current development version is **1.0.7**.
 
 Implemented functionality includes:
 
@@ -284,6 +284,7 @@ Implemented functionality includes:
 -   Automatic shopping-list generation
 -   Expiration overview
 -   Open Food Facts barcode lookup
+-   Several barcodes for one product, and merging two products
 -   Persistent product images
 -   Web interface
 -   Recipe-AI prompt generation

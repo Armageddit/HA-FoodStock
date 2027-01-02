@@ -50,6 +50,7 @@ class OpenApi(unittest.TestCase):
         self.assertEqual(rights, {
             "get /users", "post /users", "patch /users/{user_id}", "post /storage-locations", "patch /storage-locations/{location_id}", "patch /products/{product_id}", "delete /products/{product_id}",
             "post /products/{product_id}/image", "delete /products/{product_id}/image", "post /products/{product_id}/image/external", "post /products/{product_id}/correct", "get /transactions", "post /transactions/{transaction_id}/undo",
+            "patch /products/{product_id}/barcodes/{barcode}", "delete /products/{product_id}/barcodes/{barcode}", "post /products/{product_id}/merge",
             "post /maintenance", "patch /maintenance/{task_id}", "delete /maintenance/{task_id}", "post /maintenance/{task_id}/history/{completion_id}/undo",
         })
 

@@ -18,6 +18,7 @@ The current application schema contains these tables:
 users
 storage_locations
 products
+product_barcodes
 inventory
 shopping_list
 transactions
@@ -53,6 +54,8 @@ inventory     transactions
 products ◄───────┘
   │
   ├── default_storage_location
+  │
+  ├── product_barcodes
   │
   └── shopping_list
 
@@ -148,7 +151,7 @@ updated_at
 
 The barcode is unique when present.
 
-Products without a barcode are supported.
+Products without a barcode are supported. Further barcodes are in [`product_barcodes`](#product_barcodes).
 
 ### Active state
 
@@ -157,6 +160,10 @@ Products support soft deactivation through the `active` field.
 The API's `DELETE /products/{product_id}` operation currently deactivates the product rather than physically deleting the database record.
 
 This protects existing inventory and transaction references.
+
+A product is only deleted when it is merged into another one. Its rows in `inventory`, `transactions` and
+`product_barcodes` belong to the other product from then on. A new table that refers to `products` must be
+handled there as well.
 
 ### Stock targets
 
@@ -174,6 +181,27 @@ stock targets stay in pieces. Since 1.0.6 it can also be set while storing a pac
 
 The column exists since 1.0.5. The backend adds it on startup to a database of an older version. An
 older version can still use the database afterwards.
+
+## `product_barcodes`
+
+Since 1.0.7. Further barcodes of a product, for example the one on a six-pack. The main barcode and its
+package size stay in `products`, and can be missing although there are further ones.
+
+```text
+id
+product_id
+barcode
+package_size
+created_at
+```
+
+A barcode belongs to at most one product, including deactivated ones. `barcode` is unique in each of the two
+tables, but no index covers both. Therefore every request that assigns a barcode first takes the same advisory
+lock of PostgreSQL (`lock_barcodes()` in `main.py`), which ends with its transaction, and then looks into both
+tables. Changes by hand in the database have to ensure this themselves.
+
+The backend creates the table on startup. An older version ignores it, and can give one of these barcodes to
+another product as its main one. After the next update, the backend removes it here on startup.
 
 ## `inventory`
 
@@ -324,6 +352,7 @@ Examples:
 -2  consumed
 +3  corrected
 -1  corrected
+ 0  merged
 ```
 
 ### Client operation ID
@@ -339,6 +368,11 @@ uq_transaction_operation
 This allows the backend to recognize a previously processed client operation and avoid applying the same inventory mutation twice.
 
 This mechanism is important for offline-capable clients and request retries.
+
+### Merged products
+
+`merged` (since 1.0.7) has the quantity 0 and no `inventory_id`. `reason` contains the name of the product that
+was merged into this one. The transactions of that product are not marked, only their `product_id` changes.
 
 ## Maintenance
 
@@ -364,6 +398,9 @@ products.default_storage_location_id
     → storage_locations.id
 
 inventory.product_id
+    → products.id
+
+product_barcodes.product_id
     → products.id
 
 inventory.storage_location_id

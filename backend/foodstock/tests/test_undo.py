@@ -52,7 +52,7 @@ class Undo(unittest.TestCase):
         fresh = [t["id"] for t in newest if t["id"] > self.__dict__.get("last", 0)]
         if fresh:
             with SessionLocal() as db:
-                db.execute(update(Transaction).where(Transaction.id.in_(fresh)).values(created_at=datetime(2027, 1, 1) + timedelta(seconds=next(self._seconds)))); db.commit()
+                db.execute(update(Transaction).where(Transaction.id.in_(fresh)).values(created_at=datetime(2100, 1, 1) + timedelta(seconds=next(self._seconds)))); db.commit()
             self.last = max(fresh)
         return answer.json()
 
