@@ -281,9 +281,9 @@ class ProductsAndShopping(unittest.TestCase):
 
     def test_scan_keeps_its_answer_format(self):
         with patch("app.main.open_food_facts", AsyncMock(return_value=NUTELLA)):
-            self.assertEqual(self.http.get("/scan/999").json(), {"found": False, "source": "openfoodfacts", "suggestion": NUTELLA})
+            self.assertEqual(self.http.get("/scan/999").json(), {"found": False, "source": "openfoodfacts", "suggestion": NUTELLA, "package_size": None})
         with patch("app.main.open_food_facts", AsyncMock(side_effect=httpx.ConnectError("offline"))):
-            self.assertEqual(self.http.get("/scan/999").json(), {"found": False, "source": None, "suggestion": None})
+            self.assertEqual(self.http.get("/scan/999").json(), {"found": False, "source": None, "suggestion": None, "package_size": None})
 
 
 if __name__ == "__main__":

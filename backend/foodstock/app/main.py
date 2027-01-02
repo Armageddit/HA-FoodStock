@@ -7,6 +7,7 @@ which also makes offline replay idempotent.
 import asyncio
 import logging
 import os
+import shutil
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as BinasciiError
 from collections.abc import Callable
@@ -32,23 +33,24 @@ from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
 from app.database import Base, SessionLocal, add_new_columns, create_tables, engine, wait_until_ready
-from app.models import (Inventory, InventoryStatus, MaintenanceEntry, MaintenanceTask, Product, ShoppingListItem,
-                        ShoppingStatus, StorageLocation, Transaction, User, UserRole)
+from app.models import (Inventory, InventoryStatus, MaintenanceEntry, MaintenanceTask, Product, ProductBarcode,
+                        ShoppingListItem, ShoppingStatus, StorageLocation, Transaction, User, UserRole)
 from app.rules import MAX_PACKAGE_SIZE, next_due, pieces
 
-API_VERSION = "1.0.6"
+API_VERSION = "1.0.7"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
 JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))
 LOGIN_ATTEMPTS, LOGIN_PAUSE_SECONDS = 5, 60
 LOCK_SECONDS = 4  # Far longer than any booking takes. PostgreSQL counts it for each step of waiting, and the app gives up after 10 seconds.
+BARCODE_LOCK = 107  # Any number, the lock only exists within the database of FoodStock.
 MAX_STOCK_TARGET = 100_000  # Below every barcode, which can end up in the wrong field when scanning.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 EXTERNAL_IMAGE_SECONDS = 20
@@ -67,7 +69,7 @@ DB = Annotated[Session, Depends(db_session)]
 FIELD_NAMES = {
     "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
     "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "package_size": "Stück pro Packung", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
-    "product_id": "Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
+    "product_id": "Produkt", "source_id": "Zweites Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
     "note": "Hinweis", "interval_count": "Abstand", "interval_unit": "Zeitraum", "due_date": "Nächster Termin", "done_on": "Datum", "task_id": "Aufgabe", "completion_id": "Eintrag",
 }
 PROBLEMS = {
@@ -93,6 +95,12 @@ def storable(text: str) -> str:
     if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")
     return text
 Text = Annotated[str, AfterValidator(storable)]
+def addressable(barcode: str) -> str:
+    """Further barcodes are changed, removed and scanned as part of an address. There, a slash separates, and "." and ".." get lost."""
+    if not barcode.isprintable(): raise ValueError("enthält ein ungültiges Zeichen")
+    if "/" in barcode: raise ValueError("darf keinen Schrägstrich enthalten")
+    if barcode in (".", ".."): raise ValueError("ist ungültig")
+    return barcode
 def not_reserved(operation_id: UUID) -> UUID:
     """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
     if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
@@ -137,6 +145,12 @@ class ProductIn(BaseModel):
         """Barcodes are unique, so only one product could have an empty one."""
         return barcode if barcode and barcode.strip() else None
 class ProductUpdate(ProductIn): active: bool = None  # Can be left out, but not emptied with null.
+class BarcodeUpdate(BaseModel): package_size: int = Field(ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in the package with this barcode")
+class BarcodeIn(BaseModel):
+    barcode: Annotated[Text, AfterValidator(addressable)] = Field(min_length=1, max_length=32, pattern=r"\S", description="Without a slash, line breaks and other control characters")
+    package_size: int = Field(default=1, ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in the package with this barcode")
+class MergeIn(BaseModel): source_id: int = Field(description="The product that is merged into this one and then deleted")
+class BarcodeOut(BaseModel): barcode: str; package_size: int
 class ProductOut(BaseModel):
     """Has no limits on purpose: values stored by older versions must stay readable."""
     model_config = ConfigDict(from_attributes=True)
@@ -145,12 +159,14 @@ class ProductOut(BaseModel):
     id: int; image_path: str | None; active: bool; created_at: datetime; updated_at: datetime
     stock: int = 0
     surplus: int = Field(default=0, description="By how much the packages in `GET /inventory` exceed `stock`. Only possible with data from before 1.0.4, a correction resolves it")
+    extra_barcodes: list[BarcodeOut] = Field(description="Further barcodes, for example the one on a six-pack, in the order in which they were added. `package_size` above belongs to `barcode`")
 class InventoryIn(BaseModel):
     product_id: int; quantity: int = Field(default=1, ge=1, le=1000)
     expiration_date: date | None = None; storage_location_id: int | None = None
     save_expiration_image: bool = False; client_operation_id: OperationId | None = None
     settle_missing: bool = Field(default=False, description="What is missing was taken from this new package. Has no effect if nothing is missing or other packages are listed")
-    package_size: int | None = Field(default=None, ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in one package, remembered for the product. Changes no quantity, `quantity` is always in pieces")
+    package_size: int | None = Field(default=None, ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in one package, remembered for the product or for its `barcode`. Changes no quantity, `quantity` is always in pieces")
+    barcode: str | None = Field(default=None, description="The barcode that was scanned, `package_size` is remembered for it. If it does not belong to the product, no size is remembered")
 class ConsumeIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
     inventory_id: int | None = None; client_operation_id: OperationId | None = None
@@ -191,7 +207,8 @@ class ExternalOut(BaseModel): found: bool; source: Literal["openfoodfacts"] | No
 class ScanOut(BaseModel):
     """A known product comes with `product`, an unknown one with `suggestion`, which is null if Open Food Facts does not know it either."""
     found: bool; source: Literal["local", "openfoodfacts"] | None; product: ProductOut = None; suggestion: Suggestion | None = None
-    package_size_hint: int | None = Field(default=None, description="Pieces in one package according to the name of a known product. Only while its `package_size` is 1")
+    package_size: int | None = Field(default=None, description="Pieces in the package with exactly this barcode. Only for a known product")
+    package_size_hint: int | None = Field(default=None, description="Pieces in one package according to the name of a known product. Only for its main barcode and while its `package_size` is 1")
 IntervalUnit = Literal["day", "week", "month", "year"]
 class TaskIn(BaseModel):
     """Without an interval, it is a single job."""
@@ -333,23 +350,43 @@ def ensure_product(db: Session, product_id: int) -> Product:
     return product
 LOCKABLE = {Product: ("Produkt nicht gefunden", "Das Produkt"), MaintenanceTask: ("Aufgabe nicht gefunden", "Die Aufgabe")}
 @contextmanager
+def waiting(db: Session, what: str):
+    """Surrounds changes that need a lock, and gives up if it takes too long to get it.
+
+    Locks end with the block, also after an error or without a change: the session is closed much
+    later, and until then other requests would wait for nothing.
+    """
+    try:
+        if db.get_bind().dialect.name == "postgresql": db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_SECONDS}s'"))
+        yield
+    except OperationalError as error:
+        if getattr(error.orig, "sqlstate", None) != "55P03": raise  # lock_not_available
+        raise HTTPException(503, f"{what} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.")
+    finally: db.rollback()  # Nothing is left to undo after a commit.
+@contextmanager
 def locked(db: Session, row_id: int, kind: type[Base] = Product):
     """Surrounds every change to a product, its stock or its shopping list. They happen one after the other per product.
     The same goes for a maintenance task and its history.
 
     Everything read inside includes what earlier requests have saved. SQLite has no row locks.
-    The lock ends with the block, also after an error or without a change: the session is closed much
-    later, and until then other requests would wait for nothing.
+    After a commit, the product can be gone at any moment, because someone merges it into another one.
     """
-    try:
-        if db.get_bind().dialect.name == "postgresql": db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_SECONDS}s'"))
+    with waiting(db, LOCKABLE[kind][1]):
         row = db.get(kind, row_id, with_for_update=True, populate_existing=True)
         if not row: raise HTTPException(404, LOCKABLE[kind][0])
         yield row
-    except OperationalError as error:
-        if getattr(error.orig, "sqlstate", None) != "55P03": raise  # lock_not_available
-        raise HTTPException(503, f"{LOCKABLE[kind][1]} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.")
-    finally: db.rollback()  # Nothing is left to undo after a commit.
+def lock_barcodes(db: Session):
+    """Call this before checking and assigning a barcode. Others who want to do the same wait until this transaction ends.
+
+    A barcode is either in products or in product_barcodes, and no index covers both tables. Always lock
+    the product first and then the barcodes, otherwise two requests could wait for each other.
+    """
+    if db.get_bind().dialect.name == "postgresql": db.execute(text(f"SELECT pg_advisory_xact_lock({BARCODE_LOCK})"))
+def find_barcode(db: Session, barcode: str) -> tuple[Product, ProductBarcode | None] | None:
+    """Return the product with this barcode, also a removed one. The second value is None for its main barcode."""
+    if product := db.scalar(select(Product).where(Product.barcode == barcode)): return product, None
+    row = db.execute(select(Product, ProductBarcode).join(ProductBarcode).where(ProductBarcode.barcode == barcode)).first()
+    return (row[0], row[1]) if row else None
 @contextmanager
 def unique(db: Session, message: str):
     """Two requests at once can both pass the check before. Then the unique index stops the second one here."""
@@ -357,17 +394,25 @@ def unique(db: Session, message: str):
     except IntegrityError: db.rollback(); raise HTTPException(409, message)
 def ensure_location(db: Session, location_id: int | None):
     if location_id is not None and not db.get(StorageLocation, location_id): raise HTTPException(422, "Den gewählten Lagerort gibt es nicht")
-def amounts(db: Session, product_id: int) -> tuple[int, int]:
-    """Return the quantity in packages and the missing quantity."""
-    sums = dict(db.execute(select(Inventory.status, func.sum(Inventory.quantity)).where(Inventory.product_id == product_id).group_by(Inventory.status)).all())
-    return int(sums.get(InventoryStatus.ACTIVE, 0)), int(sums.get(InventoryStatus.MISSING, 0))
+def all_amounts(db: Session, product_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """Return the quantity in packages and the missing quantity of each product."""
+    rows = db.execute(select(Inventory.product_id, Inventory.status, func.sum(Inventory.quantity)).where(Inventory.product_id.in_(product_ids)).group_by(Inventory.product_id, Inventory.status))
+    sums = {(product_id, status): int(quantity) for product_id, status, quantity in rows}
+    return {i: (sums.get((i, InventoryStatus.ACTIVE), 0), sums.get((i, InventoryStatus.MISSING), 0)) for i in product_ids}
+def amounts(db: Session, product_id: int) -> tuple[int, int]: return all_amounts(db, [product_id])[product_id]
 def stock(db: Session, product_id: int) -> int: listed, missing = amounts(db, product_id); return listed - missing
-def product_out(db: Session, product: Product) -> ProductOut:
-    """Build the public product representation with its derived stock."""
-    data = {column.name: getattr(product, column.name) for column in Product.__table__.columns}
-    listed, missing = amounts(db, product.id)
-    data["stock"] = listed - missing; data["surplus"] = listed - max(0, listed - missing)
-    return ProductOut(**data)
+def products_out(db: Session, products: list[Product]) -> list[ProductOut]:
+    """Build the public representation with derived stock and further barcodes. Two queries, however many products there are."""
+    ids = [p.id for p in products]; sums, further = all_amounts(db, ids), {i: [] for i in ids}
+    for product_id, barcode, size in db.execute(select(ProductBarcode.product_id, ProductBarcode.barcode, ProductBarcode.package_size).where(ProductBarcode.product_id.in_(ids)).order_by(ProductBarcode.id)): further[product_id].append({"barcode": barcode, "package_size": size})
+    def out(p: Product) -> ProductOut:
+        data = {column.name: getattr(p, column.name) for column in Product.__table__.columns}; listed, missing = sums[p.id]
+        return ProductOut(**data, stock=listed - missing, surplus=listed - max(0, listed - missing), extra_barcodes=further[p.id])
+    return [out(p) for p in products]
+def product_out(db: Session, product: Product) -> ProductOut: return products_out(db, [product])[0]
+def saved(db: Session, product: Product) -> ProductOut:
+    """Commit and return the product. It is read before, because afterwards somebody else can merge it into another one."""
+    db.flush(); db.refresh(product); result = product_out(db, product); db.commit(); return result
 def update_shopping(db: Session, product: Product, actor_id: int | None):
     """Bring the list entry in line with the stock. Without an actor, a status set by a user stays."""
     db.flush()  # Sessions do not autoflush, the stock below would miss the current booking.
@@ -390,6 +435,10 @@ def repair_shopping_list(db: Session):
         try: update_shopping(db, db.get(Product, product_id), None); db.commit()
         except Exception as error:
             db.rollback(); logging.warning("Einkaufsliste: Produkt %s nicht berichtigt (%s)", product_id, type(error).__name__)
+def repair_barcodes(db: Session):
+    """Until 1.0.6, nobody knew about further barcodes. After a downgrade, one of them can have become the main one of a product: this later choice counts."""
+    removed = db.execute(delete(ProductBarcode).where(ProductBarcode.barcode.in_(select(Product.barcode).where(Product.barcode.is_not(None))))).rowcount; db.commit()
+    if removed: logging.warning("Barcodes: %s weitere entfernt, die inzwischen Hauptbarcode eines Produkts sind", removed)
 def duplicate(db: Session, operation_id: UUID | None):
     return bool(operation_id and db.scalar(select(Transaction.id).where(Transaction.client_operation_id == operation_id)))
 def add_audit(db: Session, product_id: int, user_id: int, event: str, delta: int, operation_id: UUID | None, reason: str | None, inventory_id: int | None = None):
@@ -399,16 +448,22 @@ def undo_id(transaction_id: int) -> UUID:
     return uuid5(NAMESPACE_URL, f"foodstock/transactions/{transaction_id}/undo")
 def book(db: Session, product_id: int, user: User, operation_id: UUID | None, booking: Callable[[Product], dict]) -> dict:
     """Run a booking and update the shopping list. The same operation is booked once, however often and fast it is sent."""
-    with locked(db, product_id) as p:
-        try:
-            if not duplicate(db, operation_id):
-                result = booking(p); update_shopping(db, p, user.id); db.commit()
-                return {**result, "stock": stock(db, product_id)}
-        except IntegrityError:
-            # The lock does not cover the same operation for another product, the unique index does.
-            db.rollback()
-            if not duplicate(db, operation_id): raise
-        return {"status": "already_applied", "stock": stock(db, product_id)}
+    try:
+        with locked(db, product_id) as p:
+            try:
+                if not duplicate(db, operation_id):
+                    result = booking(p); update_shopping(db, p, user.id); amount = stock(db, product_id); db.commit()
+                    return {**result, "stock": amount}
+            except IntegrityError:
+                # The lock does not cover the same operation for another product, the unique index does.
+                db.rollback()
+                if not duplicate(db, operation_id): raise
+            return {"status": "already_applied", "stock": stock(db, product_id)}
+    except HTTPException as error:
+        # Sent again after the product was merged into another one: the booking is there now. A 404 would ask for a second one.
+        moved = operation_id and error.status_code == 404 and db.scalar(select(Transaction.product_id).where(Transaction.client_operation_id == operation_id))
+        if not moved: raise
+        return {"status": "already_applied", "stock": stock(db, moved)}
 def expiration_level(expiration: date) -> str:
     days = (expiration - date.today()).days
     if days < 0: return "Abgelaufen"
@@ -454,7 +509,7 @@ def startup():
                 if not verify_password(password, user.password_hash): user.password_hash = hash_password(password)  # Only then, it ends all sessions.
                 user.role, user.active = UserRole.ADMIN, True
             db.commit()
-        repair_shopping_list(db)
+        repair_shopping_list(db); repair_barcodes(db)
     homeassistant.start(SessionLocal, DATA_DIR)
 
 @app.on_event("shutdown")
@@ -550,27 +605,32 @@ def update_location(location_id: int, data: LocationUpdate, _: Admin, db: DB):
 def products(_: CurrentUser, db: DB, include_inactive: bool = Query(default=False)):
     statement = select(Product).order_by(Product.name)
     if not include_inactive: statement = statement.where(Product.active)
-    return [product_out(db, p) for p in db.scalars(statement)]
+    return products_out(db, list(db.scalars(statement)))
 @app.get("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems(NO_PRODUCT))
 def product(product_id: int, _: CurrentUser, db: DB):
     p = ensure_product(db, product_id); return product_out(db, p)
-@app.post("/products", response_model=ProductOut, status_code=201, tags=["products"], responses=problems({409: "Barcode already exists"}))
+@app.post("/products", response_model=ProductOut, status_code=201, tags=["products"], responses=problems({409: "Barcode already exists, also as a further barcode", 503: "Another change of barcodes takes too long, the request can be repeated"}))
 def create_product(data: ProductIn, user: CurrentUser, db: DB):
-    if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode)): raise HTTPException(409, "Barcode existiert bereits")
-    ensure_location(db, data.default_storage_location_id)
-    p = Product(**data.model_dump()); db.add(p)
-    with unique(db, "Barcode existiert bereits"): db.flush()
-    update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
-@app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 409: "Barcode already exists", **BUSY}))
+    with waiting(db, "Ein anderes Produkt"):
+        if data.barcode:
+            lock_barcodes(db)
+            if find_barcode(db, data.barcode): raise HTTPException(409, "Barcode existiert bereits")
+        ensure_location(db, data.default_storage_location_id)
+        p = Product(**data.model_dump()); db.add(p)
+        with unique(db, "Barcode existiert bereits"): db.flush()
+        update_shopping(db, p, user.id); return saved(db, p)
+@app.patch("/products/{product_id}", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, 409: "Barcode already exists, also as a further barcode", **BUSY}))
 def patch_product(product_id: int, data: ProductUpdate, user: Admin, db: DB):
     """Only the values sent are changed, `name` is always required."""
     with locked(db, product_id) as p:
-        if data.barcode and db.scalar(select(Product).where(Product.barcode == data.barcode, Product.id != product_id)): raise HTTPException(409, "Barcode existiert bereits")
+        if data.barcode and data.barcode != p.barcode:
+            lock_barcodes(db); known = find_barcode(db, data.barcode)
+            if known: raise HTTPException(409, "Barcode existiert bereits" if known[0].id != p.id else "Der Barcode ist schon ein weiterer Barcode dieses Produkts")
         ensure_location(db, data.default_storage_location_id)
         for key, value in data.model_dump(exclude_unset=True).items(): setattr(p, key, value)
         with unique(db, "Barcode existiert bereits"): db.flush()
         # Changed target quantities must reach the shopping list without waiting for the next booking.
-        update_shopping(db, p, user.id); db.commit(); db.refresh(p); return product_out(db, p)
+        update_shopping(db, p, user.id); return saved(db, p)
 @app.delete("/products/{product_id}", response_model=DeactivatedOut, tags=["products"], responses=problems({**NO_PRODUCT, **BUSY}))
 def deactivate_product(product_id: int, user: Admin, db: DB):
     """Hide a product. Its history is kept, `PATCH` with `active: true` brings it back."""
@@ -602,7 +662,7 @@ def store_image(db: Session, product_id: int, suffix: str, content: bytes) -> Pr
         # Swapped in one step: whoever loads the old image right now does not get a mixture of both.
         temporary = target.with_suffix(".tmp"); temporary.write_bytes(content); temporary.replace(target)
         # The path often stays the same, updated_at tells clients about the new image anyway.
-        p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); db.commit(); db.refresh(p); stored = product_out(db, p)
+        p.image_path, p.updated_at = str(target.relative_to(DATA_DIR)), func.now(); stored = saved(db, p)
     # The old file is needed until the new path is saved, and the lock keeps the files of a simultaneous upload safe.
     try:
         with locked(db, product_id) as p: remove_image_files(p.id, keep=DATA_DIR / p.image_path if p.image_path else None)
@@ -654,15 +714,15 @@ async def upload_product_image(product_id: int, request: Request, _: Admin, db: 
 @app.delete("/products/{product_id}/image", response_model=ProductOut, tags=["products"], responses=problems({**NO_PRODUCT, **BUSY}))
 def delete_product_image(product_id: int, _: Admin, db: DB):
     """Deleting a missing image is not an error."""
-    with locked(db, product_id) as p: remove_image_files(p.id); p.image_path = None; db.commit(); db.refresh(p); return product_out(db, p)
+    with locked(db, product_id) as p: remove_image_files(p.id); p.image_path = None; return saved(db, p)
 
 # The endpoints below wait for the network. All others are plain functions, which FastAPI runs in threads.
 # These here share one event loop with the whole server: a database access that has to wait would stop
 # everything, so each one goes through run_in_threadpool.
 
 def barcode_of(db: Session, product_id: int) -> str | None:
-    """Return the barcode of a product. Also returns the connection to the pool, because waiting for the network follows."""
-    barcode = ensure_product(db, product_id).barcode; db.rollback(); return barcode
+    """Return the main barcode of a product, or else its first further one. Also returns the connection to the pool, because waiting for the network follows."""
+    barcode = ensure_product(db, product_id).barcode or db.scalar(select(ProductBarcode.barcode).where(ProductBarcode.product_id == product_id).order_by(ProductBarcode.id).limit(1)); db.rollback(); return barcode
 async def open_food_facts(barcode: str) -> dict | None:
     """Return a product suggestion, or None if Open Food Facts does not know the barcode.
 
@@ -680,18 +740,21 @@ async def open_food_facts(barcode: str) -> dict | None:
 @app.get("/scan/{barcode}", tags=["products"], responses={200: {"model": ScanOut}})
 async def scan(barcode: Text, _: CurrentUser, db: DB):
     """Look up a barcode in the own products, then at Open Food Facts. Nothing is stored."""
-    def own_product() -> ProductOut | None:
-        p = db.scalar(select(Product).where(Product.barcode == barcode)); found = product_out(db, p) if p else None
+    def own_product() -> dict | None:
+        known = find_barcode(db, barcode); found = None
+        if known:
+            p, further = known  # The name belongs to the main barcode, it says nothing about other packages.
+            found = {"product": product_out(db, p), "package_size": (further or p).package_size, "package_size_hint": pieces(p.name) if not further and p.package_size == 1 else None}
         db.rollback(); return found
     local = await run_in_threadpool(own_product)
-    if local: return {"found": True, "source": "local", "product": local, "package_size_hint": pieces(local.name) if local.package_size == 1 else None}
+    if local: return {"found": True, "source": "local", **local}
     try: suggestion = await open_food_facts(barcode)
     except (httpx.HTTPError, ValueError): suggestion = None
-    return {"found": False, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
+    return {"found": False, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion, "package_size": None}
 
 @app.get("/products/{product_id}/external", tags=["products"], responses={200: {"model": ExternalOut}, **problems({**NO_PRODUCT, 502: "Open Food Facts is not reachable"})})
 async def external_product_data(product_id: int, _: CurrentUser, db: DB):
-    """Look up public data for a known product. Never changes the local product."""
+    """Look up public data for a known product by its main barcode, or else by its first further one. Never changes the local product."""
     barcode = await run_in_threadpool(barcode_of, db, product_id)
     if not barcode: raise HTTPException(422, "Das Produkt hat keinen Barcode")
     try: suggestion = await open_food_facts(barcode)
@@ -707,7 +770,8 @@ async def download_image(url: str) -> tuple[str, bytes] | None:
     try: address = httpx.URL(str(url))
     except httpx.InvalidURL: raise unusable
     # Redirects are followed by hand: each target is checked, and httpx would load their body without a limit.
-    async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+    # Their image server often stalls for seconds. EXTERNAL_IMAGE_SECONDS still limits the whole download.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), follow_redirects=False) as client:
         for _ in range(4):
             allowed_host = address.host == "openfoodfacts.org" or address.host.endswith(".openfoodfacts.org")
             if address.scheme != "https" or address.port not in (None, 443) or not allowed_host: raise unusable
@@ -786,10 +850,14 @@ def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     new packages, which are reduced by it. Otherwise it came from packages that were never booked: the new
     entry holds the whole quantity and the missing stock is written off.
 
-    Every user can set `package_size` here, because it is only the suggestion for next time.
+    Every user can set `package_size` here, because it is only the suggestion for next time. It belongs to
+    the given `barcode`. Whatever this contains, it never keeps the packages from being stored.
     """
     def add(p: Product) -> dict:
-        if data.package_size is not None: p.package_size = data.package_size
+        if data.package_size is not None:
+            main = not (data.barcode or "").strip() or data.barcode == p.barcode
+            package = p if main else next((b for b in db.scalars(select(ProductBarcode).where(ProductBarcode.product_id == p.id)) if b.barcode == data.barcode), None)
+            if package: package.package_size = data.package_size
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
         listed, missing = amounts(db, p.id)
         # Next to packages, missing stock comes from before 1.0.4. Only a correction can tell what is really there.
@@ -843,6 +911,64 @@ def correct(product_id: int, data: CorrectIn, user: Admin, db: DB):
         return {"status": "corrected"}
     return book(db, product_id, user, data.client_operation_id, change)
 
+@contextmanager
+def locked_barcode(db: Session, product_id: int, barcode: str):
+    with locked(db, product_id) as p:
+        entry = db.scalar(select(ProductBarcode).where(ProductBarcode.product_id == p.id, ProductBarcode.barcode == barcode))
+        if not entry: raise HTTPException(404, "Diesen weiteren Barcode hat das Produkt nicht")
+        yield p, entry
+@app.post("/products/{product_id}/barcodes", response_model=ProductOut, status_code=201, tags=["products"], responses={200: {"model": ProductOut, "description": "The barcode belonged to this product before, nothing has changed"}, **problems({**NO_PRODUCT, 409: "Barcode belongs to another product, which can be a removed one", **BUSY})})
+def add_barcode(product_id: int, data: BarcodeIn, response: Response, _: CurrentUser, db: DB):
+    """Add a further barcode to a product, for example the one on a six-pack. The main barcode stays."""
+    with locked(db, product_id) as p:
+        lock_barcodes(db)
+        if known := find_barcode(db, data.barcode):
+            if known[0].id != p.id: raise HTTPException(409, f"Der Barcode gehört schon zu „{known[0].name}“")
+            response.status_code = 200; return product_out(db, p)
+        db.add(ProductBarcode(product_id=p.id, **data.model_dump()))
+        with unique(db, "Barcode existiert bereits"): return saved(db, p)
+# ":path" also accepts a slash, which the main barcode of a merged product may contain.
+@app.patch("/products/{product_id}/barcodes/{barcode:path}", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or it does not have this further barcode", **BUSY}))
+def update_barcode(product_id: int, barcode: Text, data: BarcodeUpdate, _: Admin, db: DB):
+    with locked_barcode(db, product_id, barcode) as (p, entry): entry.package_size = data.package_size; return saved(db, p)
+@app.delete("/products/{product_id}/barcodes/{barcode:path}", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or it does not have this further barcode", **BUSY}))
+def remove_barcode(product_id: int, barcode: Text, _: Admin, db: DB):
+    with locked_barcode(db, product_id, barcode) as (p, entry): db.delete(entry); return saved(db, p)
+@app.post("/products/{product_id}/merge", response_model=ProductOut, tags=["products"], responses=problems({404: "One of the products is unknown, for example because it was merged before", 409: "This product was removed. Nothing is changed", **BUSY}))
+def merge_products(product_id: int, data: MergeIn, user: Admin, db: DB):
+    """Merge another product into this one and delete the other one. This cannot be undone.
+
+    Packages, history and barcodes move here, all of them with their quantities and dates. This product keeps
+    its own data, and gets the image of the other one if it has none. `stock` is the sum of both. If one
+    product has missing stock and the other one has packages, the missing pieces were taken from these:
+    they are subtracted from the packages that expire first, and the history gets lines `corrected` for it.
+    """
+    if data.source_id == product_id: raise HTTPException(422, "Ein Produkt lässt sich nicht mit sich selbst zusammenführen")
+    # Always in this order, otherwise two requests could wait for each other.
+    with locked(db, min(product_id, data.source_id)) as first, locked(db, max(product_id, data.source_id)) as second:
+        p, source = (first, second) if first.id == product_id else (second, first)
+        if not p.active: raise HTTPException(409, f"„{p.name}“ wurde entfernt. Bitte ein anderes Produkt behalten")
+        lock_barcodes(db)
+        # Both at once in the same product comes from before 1.0.4. Only a correction can tell what is really there.
+        unclear = any(listed and missing for listed, missing in all_amounts(db, [p.id, source.id]).values())
+        for table in (Inventory, Transaction, ProductBarcode): db.execute(update(table).where(table.product_id == source.id).values(product_id=p.id))
+        if source.barcode: db.add(ProductBarcode(product_id=p.id, barcode=source.barcode, package_size=source.package_size))
+        add_audit(db, p.id, user.id, "merged", 0, None, f"Zusammengeführt mit „{source.name}“")
+        listed, missing = amounts(db, p.id)
+        if listed and missing and not unclear:
+            parts = earliest(active_entries(db, p), missing); used = sum(quantity for _, quantity in parts)
+            record(db, p, user, "corrected", take(db, p, user, parts, 0), "schon vor dem Zusammenführen entnommen", None)
+            record(db, p, user, "corrected", settle_missing(db, p, used), "Fehlmenge beim Zusammenführen verrechnet", None)
+        update_shopping(db, p, user.id); p.updated_at = func.now()
+        if (image := image_file(source)) and not image_file(p):
+            # A copy, so nothing is lost if saving fails. Then it stays unused until the next image replaces it.
+            target = DATA_DIR / "products" / f"{p.id}{image.suffix}"; shutil.copyfile(image, target); p.image_path = str(target.relative_to(DATA_DIR))
+        db.execute(delete(ShoppingListItem).where(ShoppingListItem.product_id == source.id)); db.execute(delete(Product).where(Product.id == source.id))
+        merged = saved(db, p)
+    try: remove_image_files(data.source_id)
+    except OSError as error: logging.getLogger("uvicorn.error").warning("Produkt %s: Bild nach dem Zusammenführen nicht gelöscht (%s)", data.source_id, type(error).__name__)
+    return merged
+
 def inventory_rows(db: Session, *conditions) -> list[dict]:
     """Inventory entries with their product data, earliest expiration date first."""
     rows = db.execute(select(Inventory, Product.name, Product.manufacturer, Product.unit).join(Product).where(*conditions).order_by(Inventory.expiration_date.is_(None), Inventory.expiration_date, Inventory.added_at, Inventory.id)).all()
@@ -883,8 +1009,9 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
     if chosen.event != "consumed": raise HTTPException(409, "Nur Auslagerungen lassen sich rückgängig machen")
     # All lines of a booking are written in one database transaction and have its start as their time.
     # The database compares it with itself, because SQLite stores it in another format than Python sends.
-    time = select(Transaction.created_at).where(Transaction.id == chosen.id).scalar_subquery()
-    lines = list(db.scalars(select(Transaction).where(Transaction.product_id == chosen.product_id, Transaction.user_id == chosen.user_id, Transaction.event == "consumed", Transaction.created_at == time).order_by(Transaction.id)))
+    # The same goes for the product: merging it into another one can change it at any moment.
+    time, product = (select(column).where(Transaction.id == chosen.id).scalar_subquery() for column in (Transaction.created_at, Transaction.product_id))
+    lines = list(db.scalars(select(Transaction).where(Transaction.product_id == product, Transaction.user_id == chosen.user_id, Transaction.event == "consumed", Transaction.created_at == time).order_by(Transaction.id).execution_options(populate_existing=True)))
     taken = [(line.id, line.inventory_id, -line.quantity_delta) for line in lines]
     def put_back(p: Product) -> dict:
         listed, _ = amounts(db, p.id); restored = []
@@ -904,7 +1031,7 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
             record(db, p, user, "corrected", take(db, p, user, parts, 0), "danach schon entnommen", None)
             record(db, p, user, "corrected", settle_missing(db, p, used), "Fehlmenge mit der zurückgelegten Packung verrechnet", None)
         return {"status": "undone"}
-    return book(db, chosen.product_id, user, undo_id(taken[0][0]), put_back)
+    return book(db, lines[0].product_id, user, undo_id(taken[0][0]), put_back)
 
 def task_rows(db: Session, *conditions) -> list[dict]:
     """Tasks with their latest entry that was not undone, earliest date first."""
@@ -984,7 +1111,7 @@ def openapi() -> dict:
     for route in app.routes:
         if not isinstance(route, APIRoute): continue
         for method in route.methods:
-            operation = spec["paths"][route.path][method.lower()]; responses = operation["responses"]
+            operation = spec["paths"][route.path_format][method.lower()]; responses = operation["responses"]
             if "security" in operation: responses["401"] = problem("Not logged in, or the session has ended")
             if Admin in route.endpoint.__annotations__.values(): responses["403"] = problem("Only for administrators")
             if "422" in responses: responses["422"] = problem("Invalid input")

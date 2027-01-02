@@ -354,6 +354,9 @@ Product deactivation is preferred over physical deletion.
 
 This preserves references from existing inventory and transaction records.
 
+A product can have further barcodes, each with its own package size, for example for a single bottle and a
+six-pack. Two products can be merged into one, see `05-api.md`.
+
 ## Barcode Lookup
 
 The backend provides:

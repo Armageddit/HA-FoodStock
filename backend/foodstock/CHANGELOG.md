@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.7
+
+### Neu
+
+- **Mehrere Barcodes pro Produkt:** Einzelflasche und Sechserpack gehören jetzt zum selben Produkt. Jeder Barcode merkt sich, wie viel in seiner Packung ist: Beim Einlagern steht bei der Flasche 1 da und beim Sechserpack 6. Der Bestand zählt weiter in Stück. Ab App 0.5.0.
+- **Produkte zusammenführen:** Sind Flasche und Sechserpack schon als zwei Produkte angelegt, macht ein Administrator daraus eins. Bestand, MHD, Verlauf und Barcodes bleiben erhalten, das andere Produkt verschwindet. Im Verlauf steht dann „Zusammengeführt mit …“. Ab App 0.5.0.
+
+### Verbessert
+
+- Die Produktliste lädt schneller, vor allem bei vielen Produkten.
+- Antwortet Open Food Facts nur langsam, wartet FoodStock länger auf das Produktbild, statt gleich aufzugeben.
+
+### Gut zu wissen
+
+- Zusammenführen lässt sich nicht rückgängig machen. Name, Soll- und Idealbestand, Lagerort und Bild bleiben die des Produkts, das du behältst. Hat es kein Bild, bekommt es das vom anderen.
+- Ist eins der beiden Produkte im Minus und vom anderen noch etwas da, verrechnet FoodStock das miteinander. Abgezogen wird von den Packungen mit dem frühesten MHD, im Verlauf steht es als Korrektur.
+- Beim ersten Start legt FoodStock eine Tabelle für die weiteren Barcodes an. Produkte, Bestand und Verlauf bleiben unverändert.
+- Eine App vor 0.5.0 funktioniert weiter, kennt aber nur die Packungsgröße der Einzelflasche: Beim Sechserpack schlägt sie die falsche Menge vor, und wer dort „Stück pro Packung“ ändert, ändert es bei der Einzelflasche.
+
 ## 1.0.6
 
 ### Neu
