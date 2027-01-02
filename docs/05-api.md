@@ -645,7 +645,7 @@ Typical response:
 
 This also applies if the same operation arrives several times at once.
 
-This mechanism is intended to support safe retries and the planned offline-first mobile application.
+This mechanism is intended to support safe retries and bookings that the mobile application sends later.
 
 ## Shopping List
 
@@ -862,7 +862,7 @@ A future API version may introduce structured application-specific error codes.
 
 The backend is authoritative.
 
-The planned mobile application may maintain a local representation of application data for offline use, but synchronization must ultimately use the FoodStock API.
+The mobile application keeps a local copy of application data for offline use. All changes go through the FoodStock API.
 
 For state-changing operations:
 

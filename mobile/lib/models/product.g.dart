@@ -13,12 +13,16 @@ Product _$ProductFromJson(Map<String, dynamic> json) => Product(
   manufacturer: json['manufacturer'] as String?,
   category: json['category'] as String?,
   unit: json['unit'] as String,
-  imagePath: json['imagePath'] as String?,
-  defaultStorageLocationId: (json['defaultStorageLocationId'] as num?)?.toInt(),
-  minimumStock: (json['minimumStock'] as num).toInt(),
-  idealStock: (json['idealStock'] as num?)?.toInt(),
+  imagePath: json['image_path'] as String?,
+  updatedAt: json['updated_at'] as String?,
+  defaultStorageLocationId: (json['default_storage_location_id'] as num?)
+      ?.toInt(),
+  minimumStock: (json['minimum_stock'] as num).toInt(),
+  idealStock: (json['ideal_stock'] as num?)?.toInt(),
   active: json['active'] as bool,
   stock: (json['stock'] as num).toInt(),
+  surplus: (json['surplus'] as num?)?.toInt(),
+  packageSize: (json['package_size'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
@@ -28,10 +32,13 @@ Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
   'manufacturer': instance.manufacturer,
   'category': instance.category,
   'unit': instance.unit,
-  'imagePath': instance.imagePath,
-  'defaultStorageLocationId': instance.defaultStorageLocationId,
-  'minimumStock': instance.minimumStock,
-  'idealStock': instance.idealStock,
+  'image_path': instance.imagePath,
+  'updated_at': instance.updatedAt,
+  'default_storage_location_id': instance.defaultStorageLocationId,
+  'minimum_stock': instance.minimumStock,
+  'ideal_stock': instance.idealStock,
   'active': instance.active,
   'stock': instance.stock,
+  'surplus': instance.surplus,
+  'package_size': instance.packageSize,
 };

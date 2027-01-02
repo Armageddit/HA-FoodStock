@@ -40,7 +40,7 @@ It provides:
 
 ### FoodStock-Mobile
 
-FoodStock-Mobile is the planned Android client.
+FoodStock-Mobile is the Android client.
 
 The mobile client is responsible for:
 
@@ -54,7 +54,7 @@ The mobile client is responsible for:
 
 The mobile application must communicate with the FoodStock API. It must never access PostgreSQL directly.
 
-Offline-first synchronization is a planned capability and is not part of the current backend API.
+The app can book without a connection and sends the bookings later. The backend API has no separate synchronization endpoint.
 
 ## Current Architecture
 

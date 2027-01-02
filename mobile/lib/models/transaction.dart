@@ -1,47 +1,60 @@
+/// Eine Buchung aus `GET /transactions`.
 class Transaction {
   final int id;
   final int productId;
-  final int? inventoryId;
-  final int userId;
-  final String event;
+  final String productName; // ohne Marke
+  final String username;
+  final String event; // added, consumed, corrected
   final int quantityDelta;
   final String? reason;
-  final String? clientOperationId;
-  final String createdAt;
+  final DateTime createdAt; // Ortszeit
+  final DateTime? expirationDate; // der Packung, ab 1.0.4
 
-  Transaction({
+  /// Ob diese Auslagerung zurückgenommen wurde. Null, wenn das nicht geht, also
+  /// bei allen anderen Buchungen und vor Server 1.0.5.
+  final bool? undone;
+
+  const Transaction({
     required this.id,
     required this.productId,
-    this.inventoryId,
-    required this.userId,
+    required this.productName,
+    required this.username,
     required this.event,
     required this.quantityDelta,
     this.reason,
-    this.clientOperationId,
     required this.createdAt,
+    this.expirationDate,
+    this.undone,
   });
 
-  factory Transaction.fromJson(Map<String, dynamic> json) => Transaction(
-    id: json['id'] as int,
-    productId: json['product_id'] as int,
-    inventoryId: json['inventory_id'] as int?,
-    userId: json['user_id'] as int,
-    event: json['event'] as String,
-    quantityDelta: json['quantity_delta'] as int,
-    reason: json['reason'] as String?,
-    clientOperationId: json['client_operation_id'] as String?,
-    createdAt: json['created_at'] as String,
-  );
+  /// Eine Auslagerung aus mehreren Packungen hat für jede eine Zeile. Der Server
+  /// nimmt sie nur zusammen zurück.
+  bool sameBooking(Transaction other) =>
+      productId == other.productId &&
+      username == other.username &&
+      event == other.event &&
+      createdAt == other.createdAt;
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'product_id': productId,
-    'inventory_id': inventoryId,
-    'user_id': userId,
-    'event': event,
-    'quantity_delta': quantityDelta,
-    'reason': reason,
-    'client_operation_id': clientOperationId,
-    'created_at': createdAt,
-  };
+  /// Das Backend verschachtelt: `{"Transaction": {…}, "name": …, "username": …}`.
+  factory Transaction.fromJson(Map<String, dynamic> json) {
+    final booking = json['Transaction'] as Map<String, dynamic>;
+    return Transaction(
+      id: booking['id'] as int,
+      productId: booking['product_id'] as int,
+      productName: json['name'] as String,
+      username: json['username'] as String,
+      event: booking['event'] as String,
+      quantityDelta: booking['quantity_delta'] as int,
+      reason: booking['reason'] as String?,
+      createdAt: localTime(booking['created_at'] as String),
+      expirationDate: DateTime.tryParse(json['expiration_date'] as String? ?? ''),
+      undone: json['undone'] as bool?,
+    );
+  }
+}
+
+/// Zeitangabe des Servers in Ortszeit. Fehlt die Zeitzone (SQLite), ist UTC gemeint.
+DateTime localTime(String text) {
+  final time = DateTime.parse(text);
+  return (time.isUtc ? time : DateTime.parse('${text}Z')).toLocal();
 }

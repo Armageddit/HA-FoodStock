@@ -1,81 +1,76 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-import 'foodstock_api_client.dart';
 import '../models/inventory_entry.dart';
+import 'foodstock_api_client.dart';
+import 'offline_cache.dart';
+import 'server_version.dart';
 
+/// Bestandsbuchungen. Jede Buchung trägt eine `client_operation_id`: Wird
+/// dieselbe ID nach einem Verbindungsabbruch erneut geschickt, bucht das
+/// Backend nicht doppelt. Zurück kommt der Bestand des Produkts nach der
+/// Buchung, oder null, wenn der Server ihn nicht nennt.
 class InventoryService {
-  final FoodStockApiClient _client = FoodStockApiClient();
-  String? _lastErrorCode;
-  String? _lastErrorMessage;
+  final FoodStockApiClient _api = FoodStockApiClient();
 
-  /// POST /products/{id}/consume — consume a quantity of a product (FIFO).
-  Future<Map<String, dynamic>?> consume(int productId, int quantity, String reason) async {
-    final res = await _client.post('/products/$productId/consume', body: jsonEncode({'quantity': quantity, 'reason': reason}));
-    if (res.statusCode == 200) return jsonDecode(res.body) as Map<String, dynamic>;
-    return null;
+  /// Alle aktiven Bestände, frühestes MHD zuerst.
+  Future<List<InventoryEntry>> getInventory() async {
+    final list = await OfflineCache.fetch(OfflineCache.inventory);
+    return list.map((e) => InventoryEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// GET /inventory?product_id={id}&status=active — fetch active inventory entries for a product.
-  Future<List<InventoryEntry>> getInventoryForProduct(int productId) async {
-    final res = await _client.get('/inventory?product_id=$productId&status=active');
-    if (res.statusCode == 200) {
-      final list = jsonDecode(res.body) as List<dynamic>;
-      return list.map((e) => InventoryEntry.fromJson(e as Map<String, dynamic>)).toList();
-    }
-    return [];
-  }
+  /// Das Backend kann nicht nach Produkt filtern, deshalb geschieht das hier.
+  Future<List<InventoryEntry>> getInventoryForProduct(int productId) async =>
+      (await getInventory()).where((e) => e.productId == productId).toList();
 
-  /// POST /inventory — create a new inventory entry.
-  /// Returns the created entry as a map, or null on failure.
-  Future<Map<String, dynamic>?> createInventoryEntry({
+  /// [settleMissing] sagt, ob ein Minus im Bestand aus dieser Packung stammt.
+  /// Dann vorher [ServerVersion.require] fragen, ein älterer Server übersieht es.
+  /// [packageSize] merkt er sich ab 1.0.6 beim Produkt, [quantity] bleibt in Stück.
+  Future<int?> add({
     required int productId,
     required int quantity,
-    required String expirationDate,   // YYYY-MM-DD
-    required int storageLocationId,
-    required int addedBy,
+    required String operationId,
+    DateTime? expirationDate,
+    int? storageLocationId,
+    bool? settleMissing,
+    int? packageSize,
   }) async {
-    final body = jsonEncode({
+    return _confirm(await _api.postJson('/inventory', {
       'product_id': productId,
       'quantity': quantity,
-      'expiration_date': expirationDate,
+      'expiration_date': expirationDate == null ? null : isoDate(expirationDate),
       'storage_location_id': storageLocationId,
-      'status': 'active',
-      'added_by': addedBy,
-    });
-    final res = await _client.post('/inventory', body: body);
-    if (res.statusCode == 200 || res.statusCode == 201) {
-      return jsonDecode(res.body) as Map<String, dynamic>;
-    }
-    _lastErrorCode = res.statusCode.toString();
-    _lastErrorMessage = _extractErrorMessage(res);
-    return null;
+      'settle_missing': ?settleMissing,
+      'package_size': ?packageSize,
+      'client_operation_id': operationId,
+    }));
   }
 
-  /// Extract a human-readable error message from an HTTP response.
-  String _extractErrorMessage(http.Response res) {
-    try {
-      final body = res.body;
-      if (body.isEmpty) return 'HTTP ${res.statusCode}';
-      final json = jsonDecode(body) as Map<String, dynamic>?;
-      if (json == null) return 'HTTP ${res.statusCode}: ${body}';
-      final msg = json['message'] ?? json['error'] ?? json['detail'];
-      if (msg is String && msg.isNotEmpty) return 'HTTP ${res.statusCode}: $msg';
-      final errors = json['errors'];
-      if (errors is List && errors.isNotEmpty) {
-        return 'HTTP ${res.statusCode}: ${errors.first}';
-      }
-      return 'HTTP ${res.statusCode}: Anfrage fehlgeschlagen';
-    } catch (_) {
-      return 'HTTP ${res.statusCode}: Unbekannter Fehler';
-    }
+  /// Entnimmt Bestand, ohne [inventoryId] das früheste MHD zuerst (FEFO).
+  ///
+  /// Vorher [ServerVersion.require] fragen, wenn eine Packung gewählt ist: Ein
+  /// älterer Server übersieht sie und entnimmt trotzdem.
+  Future<int?> consume({
+    required int productId,
+    required int quantity,
+    required String operationId,
+    int? inventoryId,
+    String reason = 'verbraucht',
+  }) async {
+    return _confirm(await _api.postJson('/products/$productId/consume', {
+      'quantity': quantity,
+      'inventory_id': ?inventoryId,
+      'reason': reason,
+      'client_operation_id': operationId,
+    }));
   }
 
-  /// Get the HTTP status code of the last failed request.
-  String getLastErrorCode() {
-    if (_lastErrorCode != null && _lastErrorMessage != null) {
-      return '$_lastErrorCode ($_lastErrorMessage)';
+  /// Gebucht ist erst, was FoodStock bestätigt. Ein fremdes WLAN kann auf jede
+  /// Anfrage mit einer eigenen Seite antworten.
+  static int? _confirm(dynamic answer) {
+    if (answer is! Map || answer['status'] is! String) {
+      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
     }
-    if (_lastErrorCode != null) return _lastErrorCode!;
-    return 'Unbekannter Fehler';
+    return answer['stock'] as int?;
   }
 }
+
+String isoDate(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

@@ -1,0 +1,207 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/inventory_entry.dart';
+import '../models/maintenance_task.dart';
+import '../models/pending_booking.dart';
+import '../models/scan_result.dart';
+import '../models/storage_location.dart';
+import '../scan/fefo.dart';
+import 'api_config.dart';
+import 'foodstock_api_client.dart';
+import 'maintenance_setting.dart';
+import 'server_version.dart';
+
+/// Zuletzt geladene Produkte, Lagerorte, Bestände und Wartungsaufgaben, für die Zeit ohne
+/// Verbindung. Gespeichert ist nur der Stand des eingestellten Servers.
+abstract final class OfflineCache {
+  static const inventory = '/inventory', locations = '/storage-locations', maintenance = '/maintenance';
+
+  /// Mit den entfernten, von denen noch etwas eingelagert sein kann.
+  static const products = '/products?include_inactive=true';
+
+  /// Lädt eine Liste vom Server und merkt sie sich.
+  static Future<List<dynamic>> fetch(String path) async {
+    final server = ApiConfig.baseUrl;
+    final list = await FoodStockApiClient().getJson(path);
+    if (list is! List<dynamic> || list.any((e) => e is! Map<String, dynamic>)) {
+      throw const FoodStockApiException(200, 'Unerwartete Antwort. Ist das die FoodStock-Adresse?');
+    }
+    if (server == ApiConfig.baseUrl) await _write(path, server, DateTime.now(), list);
+    return list;
+  }
+
+  /// Holt alles neu, solange der Server da ist.
+  static Future<void> refresh() async {
+    await ServerVersion.refresh();
+    await MaintenanceSetting.load();
+    final withTasks = MaintenanceSetting.enabled.value && ServerVersion.hasMaintenance;
+    try {
+      for (final path in [locations, products, inventory, if (withTasks) maintenance]) {
+        await fetch(path);
+      }
+    } on FoodStockApiException catch (e) {
+      debugPrint('Zwischenspeicher nicht aktualisiert: $e');
+    }
+  }
+
+  static Future<(List<InventoryEntry>, DateTime)?> readInventory() async =>
+      _parse(await _read(inventory), InventoryEntry.fromJson);
+
+  static Future<(List<MaintenanceTask>, DateTime)?> readMaintenance() async =>
+      _parse(await _read(maintenance), MaintenanceTask.fromJson);
+
+  /// null, wenn sie noch nie geladen wurden.
+  static Future<List<StorageLocation>?> readLocations() async =>
+      _parse(await _read(locations), StorageLocation.fromJson)?.$1;
+
+  /// [ProductSuggestion.imageVersion] der bekannten Produkte, die ein Bild haben.
+  static Future<Map<int, String>> readImageVersions() async {
+    final known = _parse(await _read(products), ProductSuggestion.fromJson);
+    return {for (final p in known?.$1 ?? const <ProductSuggestion>[]) p.id!: ?p.imageVersion};
+  }
+
+  /// Bekanntes Produkt zu einem Barcode, mit seinen Chargen und deren Stand.
+  static Future<(ProductSuggestion, List<InventoryEntry>, DateTime)?> find(String barcode) async {
+    final known = _parse(await _read(products), ProductSuggestion.fromJson);
+    final product = known?.$1.where((p) => p.barcode == barcode).firstOrNull;
+    if (product == null) return null;
+    final stock = await readInventory();
+    return (product, [...?stock?.$1.where((e) => e.productId == product.id)], stock?.$2 ?? known!.$2);
+  }
+
+  /// Ein Produkt, wie der Server es gerade genannt hat.
+  static Future<void> remember(ProductSuggestion product, {String? server}) async {
+    server ??= ApiConfig.baseUrl;
+    final known = await _read(products, server);
+    if (known == null) return;
+    final now = product.toJson();
+    bool same(Map<String, dynamic> p) =>
+        p['id'] == product.id &&
+        ['active', 'stock', 'surplus', 'package_size'].every((k) => p[k] == now[k]) &&
+        ProductSuggestion.fromJson(p).imageVersion == product.imageVersion;
+    if (known.$1.any((p) => same(p as Map<String, dynamic>))) return;
+    final others = known.$1.where((p) => p['id'] != product.id);
+    await _write(products, server, known.$2, [...others, now]);
+  }
+
+  /// Eine Wartungsaufgabe, wie der Server sie gerade genannt hat. Scheitert danach das
+  /// Neuladen, steht sonst noch der alte Termin da. Entfernte fallen weg.
+  static Future<void> rememberTask(Map<String, dynamic> task, String server) async {
+    final known = await _read(maintenance, server);
+    if (known == null) return;
+    // Sortiert wie beim Server, nach Termin und mit den erledigten am Ende.
+    String order(dynamic t) => '${t['due_date'] ?? '~'} ${t['name']}';
+    await _write(maintenance, server, known.$2, [
+      for (final t in known.$1) if (t['id'] != task['id']) t,
+      if (task['active'] != false) task,
+    ]..sort((a, b) => order(a).compareTo(order(b))));
+  }
+
+  /// Merkt sich den Bestand nach einer bestätigten Buchung von [b]. [total] ist
+  /// der Bestand des Produkts, den der Server nennt. Passt er nicht zu den
+  /// Packungen, hat er sie anders verrechnet oder jemand anders etwas gebucht.
+  /// Dann wird neu geladen.
+  static Future<void> apply(PendingBooking b, int? total,
+      List<InventoryEntry> Function(List<InventoryEntry>, PendingBooking) booking) async {
+    if (total != null) await _rememberStock(b, total);
+    final known = _parse(await _read(inventory, b.server), InventoryEntry.fromJson);
+    if (known == null) return;
+    final stock = booking(known.$1, b);
+    await _write(inventory, b.server, known.$2, [for (final e in stock) e.toJson()]);
+    final counted = stock.where((e) => e.productId == b.stockId).fold(0, (sum, e) => sum + e.quantity);
+    if (total == null || counted == max(0, total) || b.server != ApiConfig.baseUrl) return;
+    try {
+      await fetch(inventory);
+    } on FoodStockApiException catch (e) {
+      debugPrint('Bestand nicht neu geladen: $e');
+    }
+  }
+
+  /// Ein Minus steht nur beim Produkt, in den Packungen ist es nicht zu sehen.
+  /// Mit dem Einlagern kann sich auch die Packungsgröße geändert haben.
+  static Future<void> _rememberStock(PendingBooking b, int total) async {
+    final known = await _read(products, b.server);
+    if (known == null) return;
+    final size = ServerVersion.canChangePackageSize ? b.packageSize : null;
+    await _write(products, b.server, known.$2, [
+      for (final p in known.$1)
+        if (p['id'] == b.productId) {...p as Map<String, dynamic>, 'stock': total, 'package_size': ?size} else p,
+    ]);
+  }
+
+  static (List<T>, DateTime)? _parse<T>((List<dynamic>, DateTime)? saved, T Function(Map<String, dynamic>) fromJson) =>
+      saved == null ? null : ([for (final e in saved.$1) fromJson(e as Map<String, dynamic>)], saved.$2);
+
+  static Future<(List<dynamic>, DateTime)?> _read(String path, [String? server]) async {
+    server ??= ApiConfig.baseUrl;
+    try {
+      final text = (await SharedPreferences.getInstance()).getString('cache$path');
+      if (text == null) return null;
+      final saved = jsonDecode(text) as Map<String, dynamic>;
+      if (saved['server'] != server) return null;
+      return (saved['data'] as List<dynamic>, DateTime.parse(saved['time'] as String));
+    } catch (e) {
+      debugPrint('Zwischenspeicher nicht lesbar: $e');
+      return null;
+    }
+  }
+
+  static Future<void> _write(String path, String server, DateTime time, List<dynamic> data) async {
+    try {
+      final text = jsonEncode({'server': server, 'time': time.toIso8601String(), 'data': data});
+      await (await SharedPreferences.getInstance()).setString('cache$path', text);
+    } catch (e) {
+      debugPrint('Zwischenspeicher nicht geschrieben: $e');
+    }
+  }
+}
+
+/// Bestand, wie er nach den [bookings] aussieht. Abgelehnte zählen nicht mit.
+List<InventoryEntry> stockAfter(List<InventoryEntry> stock, Iterable<PendingBooking> bookings) {
+  for (final b in bookings.where((b) => !b.rejected)) {
+    if (b.takeId != null && !b.taken) stock = stockAfterTaking(stock, b);
+    if (b.addId != null) stock = stockAfterAdding(stock, b);
+  }
+  return stock;
+}
+
+/// Das Backend entnimmt das früheste MHD zuerst oder aus der gewählten Packung.
+List<InventoryEntry> stockAfterTaking(List<InventoryEntry> stock, PendingBooking b) {
+  final from = stock.where((e) => e.productId == b.stockId && (b.inventoryId == null || e.id == b.inventoryId));
+  final taken = Map.fromEntries(fefoPlan(from.toList(), b.quantity).map((p) => MapEntry(p.$1, p.$2)));
+  return [
+    for (final e in stock)
+      if (!taken.containsKey(e))
+        e
+      else if (e.quantity > taken[e]!)
+        InventoryEntry.fromJson({...e.toJson(), 'quantity': e.quantity - taken[e]!}),
+  ];
+}
+
+/// Neue Chargen reihen sich wie beim Backend nach MHD ein. Was davon schon
+/// entnommen war, steht nicht mehr darin.
+List<InventoryEntry> stockAfterAdding(List<InventoryEntry> stock, PendingBooking b) {
+  final left = b.quantity - (b.alreadyTaken ?? 0);
+  if (left == 0) return stock;
+  final date = b.expirationDate;
+  final next = date == null ? -1 : stock.indexWhere((e) => e.expirationDate?.isAfter(date) ?? true);
+  return [...stock]..insert(
+      next < 0 ? stock.length : next,
+      InventoryEntry(
+        id: 0,
+        productId: b.stockId,
+        productName: b.name,
+        manufacturer: b.brand,
+        unit: stock.where((e) => e.productId == b.stockId).firstOrNull?.unit ?? 'Stück',
+        quantity: left,
+        expirationDate: date,
+        storageLocationId: b.locationId,
+        addedAt: b.createdAt.toUtc().toIso8601String(),
+        status: 'active',
+      ),
+    );
+}

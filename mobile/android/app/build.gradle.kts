@@ -27,6 +27,20 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Gerätetests laufen als eigene App (-P appIdSuffix=.test), damit sie die
+        // installierte App und ihre Anmeldung nicht berühren.
+        applicationIdSuffix = project.findProperty("appIdSuffix") as String?
+        // Auf dem Handy heißt sie anders und hat ein eigenes Symbol, damit man beide unterscheiden kann.
+        val isTest = !applicationIdSuffix.isNullOrEmpty()
+        manifestPlaceholders["appLabel"] = if (isTest) "FoodStock Test" else "FoodStock"
+        manifestPlaceholders["appIcon"] = if (isTest) "@mipmap/ic_launcher_test" else "@mipmap/ic_launcher"
+        if (isTest) sourceSets["main"].res.srcDir("src/testversion/res")
+    }
+
+    // Bibliotheken in der APK komprimieren: halb so großer Download, passt so in
+    // Messenger und Mail. Auf dem Handy belegt die App dafür etwas mehr Platz.
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     buildTypes {

@@ -6,14 +6,196 @@ Android-App (Flutter) für FoodStock. Sie spricht ausschließlich die REST-API d
 cd mobile
 flutter pub get
 flutter analyze
-flutter test test/widget_test.dart test/model_tests.dart
+flutter test
 flutter build apk --release --split-per-abi
 ```
 
-`model_tests.dart` muss ausdrücklich genannt werden, weil `flutter test` ohne Angabe nur
-Dateien mit der Endung `_test.dart` ausführt.
+Die Testversion läuft auf dem Handy neben der normalen App, mit eigenem Namen und Symbol. Ihre
+Bilder liegen in `android/app/src/testversion`.
+
+```bash
+flutter build apk --release --split-per-abi -P appIdSuffix=.test \
+  --dart-define="FOODSTOCK_NAME=FoodStock Test" --dart-define=FOODSTOCK_URL=http://<adresse>:8003
+```
 
 Die Versionsnummer steht an zwei Stellen und muss an beiden gleich sein:
 `pubspec.yaml` und `lib/core/app_version.dart`.
 
-Die Backend-Adresse ist in `lib/services/api_config.dart` voreingestellt.
+Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert steht in
+`lib/services/api_config.dart`.
+
+## Aufbau
+
+| Ordner | Inhalt |
+| --- | --- |
+| `lib/scan/` | Kamera, Barcode- und MHD-Erkennung, ohne Oberfläche |
+| `lib/services/` | Zugriffe auf das Backend |
+| `lib/models/` | Datenformate des Backends (`*.g.dart` erzeugt `dart run build_runner build`) |
+| `lib/ui/` | Seiten, gemeinsame Bausteine in `lib/ui/widgets/` |
+
+### Regeln für die Kamera
+
+- Es gibt nur ein Kamera-Paket (`camera`) und nur einen Besitzer: `ScanCamera`. Zwei Pakete
+  gleichzeitig (früher `mobile_scanner` und `camera`) haben sich gegenseitig blockiert.
+- Seiten rufen nur `start()` und `stop()` auf. `ScanCamera` öffnet und schließt nacheinander,
+  bemerkt ausbleibende Bilder und startet die Kamera dann selbst neu.
+- `takePicture()` wird nicht benutzt, weil die Aufnahme auf Samsung-Geräten hängen blieb.
+  Ein „Foto“ ist das aktuelle Bild aus dem laufenden Bildstrom.
+- Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
+- Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
+  (`BarcodeVote`), sie rät nie.
+- Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
+  Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
+  Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
+- Bei mehreren Daten zählt „MHD“ oder „haltbar“ mehr als ein bloßes „bis“. Bleibt offen, welches das
+  Herstelldatum ist, wird nichts erkannt. Echte Aufdrucke dazu stehen in
+  `test/scan/date_prints_test.dart`, neue Fehlerfälle gehören dorthin.
+- Ein Datum von heute oder früher könnte das Herstelldatum sein, dessen MHD noch nicht im Bild ist
+  (`MaybeMade`). Steht „MHD“ nicht direkt davor, zählt es erst, wenn das Bild ruhig steht (`StillWatch`).
+- Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
+
+### Buchen ohne Verbindung
+
+Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart`), nie direkt über
+`InventoryService`.
+
+- Eine Buchung wird erst auf dem Handy gespeichert, dann gesendet und nach der Bestätigung des
+  Servers entfernt. Ihre `client_operation_id` bleibt gleich, deshalb bucht der Server sie nur
+  einmal, auch wenn die Antwort verloren geht oder die App beendet wird.
+- Gesendet wird der Reihe nach und nie zweimal gleichzeitig: beim Start, bei der Rückkehr in die
+  App, nach jeder erfolgreichen Anfrage, mit „Jetzt senden“ und jede Minute, solange etwas wartet
+  und die App zu sehen ist.
+
+| Antwort | Was passiert |
+| --- | --- |
+| keine, fremde Seite | bleibt in der Warteschlange, später alles erneut |
+| 401 | wie oben, weiter nach der Anmeldung |
+| 5xx | später erneut, andere Artikel gehen weiter |
+| andere 4xx | bleibt mit Grund stehen, bis der Nutzer sie erneut sendet oder verwirft |
+
+- Bei 4xx und 5xx warten nur spätere Buchungen desselben Artikels. Bekommt der Nutzer den Fehler
+  sofort zu sehen und hat seine Eingaben noch, wird die Buchung nicht aufbewahrt. Das gilt nur für 4xx.
+  Bei 5xx kann der Server trotzdem gebucht haben, deshalb wartet sie und behält ihre Kennung.
+- `Outbox.changed` meldet alles, was den angezeigten Bestand ändert, auch Ablehnen und Verwerfen.
+- „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
+- Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
+  vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
+- Jede Buchung gehört zu ihrer Serveradresse und geht nie an eine andere.
+- Der Server bucht unter dem Namen, der beim Senden angemeldet ist. Hat jemand anderes gebucht,
+  fragt die App deshalb vor der Anmeldung nach.
+- „Korrigieren“ und „Produkt entfernen“ senden zuerst, was für das Produkt wartet, und bleiben
+  gesperrt, solange das nicht gelingt. Sonst würde es nach der Korrektur ein zweites Mal zählen.
+- `OfflineCache` merkt sich Produkte, Lagerorte und Bestand des eingestellten Servers. Angezeigt
+  wird dieser Stand immer mit Uhrzeit, wartende Buchungen sind eingerechnet (`stockAfter`).
+- Beides liegt in `shared_preferences`. `SharedPreferences.getInstance` muss bleiben: Dort kehrt
+  `setString` unter Android erst nach dem Schreiben der Datei zurück, bei `SharedPreferencesAsync`
+  nicht.
+
+### Wechsel der Serveradresse
+
+Anmeldung, Rolle, wartende Buchungen, `OfflineCache`, `ServerVersion` und Produktbilder gelten nur für
+die Adresse, von der sie stammen. Den Token bekommt nur der Server, der ihn ausgestellt hat, auch
+wenn eine Anfrage wiederholt wird.
+
+Die Adresse kann sich ändern, während eine Anfrage läuft. Wer nach einer Antwort weitermacht, prüft
+deshalb vorher, ob sie noch gilt (`Outbox._sameServer`, `ServerVersion.require`,
+`AuthService.loadUser`).
+
+Bevor ein Passwort ohne https ins Internet ginge, fragt die App nach. Was ein Passwort verschickt, ruft
+deshalb vorher `acceptsConnection` auf.
+
+### Was der Server können muss
+
+Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1.0.4 auf dem Server
+(`ServerVersion`).
+
+- Ein älterer Server übersieht die gewählte Packung stillschweigend und bucht eine andere. Die App
+  bietet die Wahl dort nicht an. Vor dem Senden fragt `Outbox` noch einmal nach der Version, denn
+  zwischen Buchen und Senden kann der Server ein anderer sein. Ist er zu alt, bleibt die Buchung als
+  abgelehnt stehen.
+- Packungen, die selbst noch auf den Server warten, haben dort noch keine Nummer und sind deshalb
+  nicht wählbar.
+- Beim Verringern sagt der Nutzer, welche Packungen fehlen. Vorgeschlagen ist das früheste MHD. Die App
+  nennt dem Server immer die Packungen, auch wenn es nichts zu wählen gab. So fällt auf, wenn
+  inzwischen jemand anders etwas entnommen hat.
+- Ist der Bestand im Minus, fragt die App vor dem Einlagern, ob das Entnommene aus dieser Packung war
+  (`PendingBooking.alreadyTaken`, am Server `settle_missing`). Auch diese Antwort übersieht ein älterer
+  Server, deshalb gilt derselbe Schutz wie bei der Packungswahl. Das Minus steht nur beim Produkt,
+  nicht in den Packungen, `OfflineCache` merkt es sich nach jeder Buchung.
+- Ein älterer Server ließ beim Verringern alle Packungen stehen. Zeigt „Bestand“ deshalb mehr, als da
+  ist (`surplus`), lässt es sich ab 1.0.4 mit „Korrigieren“ richtigstellen, auch ohne die Menge zu
+  ändern. „Welche fehlen?“ richtet sich deshalb nach den Packungen in der Liste, nicht nach der
+  Differenz zum Gesamtbestand.
+- Ab 1.0.4 beendet ein neues Passwort alle Anmeldungen. Die App kündigt das an.
+- „Stück pro Packung“ merkt sich der Server ab 1.0.5 bei einem neuen Produkt, ab 1.0.6 auch beim Einlagern
+  eines bekannten (`PendingBooking.packageSize`). Vorher fehlt „Ändern“ auf der Scan-Seite. Wie sich die Menge
+  dabei ändert, steht in `quantityForSize`. Wurde ein Produkt ohne Verbindung für neu gehalten und hat auf dem
+  Server schon eine Packungsgröße, gilt die vorhandene.
+
+- Wartungsaufgaben brauchen 1.0.6, siehe unten.
+
+### Wartungsaufgaben
+
+Wer sie nicht in den Optionen einschaltet (`MaintenanceSetting`, je Handy, anfangs aus), sieht nichts
+davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Feld auf „Start“.
+
+- Erledigen geht nicht über `Outbox`, sondern nur mit Verbindung. Kommt keine Antwort, behält
+  `MaintenanceService` die Vorgangsnummer, bis sich die Aufgabe ändert. Ein zweiter Versuch zählt
+  deshalb nicht doppelt.
+- Beim Anlegen gibt es keine Vorgangsnummer. Nach einer verlorenen Antwort sieht das Formular in der
+  Liste nach, bevor es noch einmal anlegt.
+- Beim Bearbeiten geht nur an den Server, was sich geändert hat. Ein neuer Name darf den Termin nicht
+  zurückdrehen, wenn jemand die Aufgabe gerade erledigt hat.
+- Den nächsten Termin rechnet der Server aus. `MaintenanceInterval.after` rechnet genauso und ist nur
+  für den Vorschlag im Formular da. Ein von Hand gewählter Termin bleibt stehen.
+- `MaintenanceService.changed` meldet jede Änderung, auch wenn „Rückgängig“ erst nach dem Verlassen
+  der Seite getippt wird.
+
+### Produktbilder
+
+- `ProductImages` hält sie als Dateien auf dem Handy, höchstens 50 MB, je Serveradresse in einem
+  eigenen Ordner. Neu gefragt wird erst, wenn sich `updated_at` des Produkts ändert, und mit ETag.
+- `ProductImage` lädt nur, was zu sehen ist, und dekodiert auf die gezeigte Größe. Bilder nie mit
+  `Image.network` oder in voller Größe anzeigen.
+- Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
+  Die Kamera der App bleibt dabei aus.
+- Ein neues Produkt bekommt sein Bild beim Einlagern (nur Administratoren, ab Server 1.0.4): ein eigenes
+  Foto, oder der Server holt es bei Open Food Facts. Die App selbst lädt dort nichts. `ImageQueue` setzt es
+  erst nach der bestätigten Buchung, im Hintergrund. Die Buchung kann daran nicht scheitern, und ein
+  vorhandenes Bild wird nicht ersetzt. Fotos, die noch warten, liegen im Ordner `fotos` der App. Was dort zu
+  nichts mehr gehört, löscht sie beim Start.
+- Nach einem Start ohne Verbindung zählt für diese Auswahl die zuletzt bekannte Rolle
+  (`AuthService.isProbablyAdmin`), für alles andere weiter nur `isAdmin`.
+
+## Test gegen ein echtes Backend
+
+`test/backend_contract_test.dart` prüft alle Aufrufe der App gegen ein lokal gestartetes Backend
+mit leerer Testdatenbank, `test/outbox_contract_test.dart` die Warteschlange mit verlorenen
+Antworten. Ohne die Variablen werden sie übersprungen. Sie schreiben Testdaten und lehnen deshalb
+alles außer `localhost` ab. Beide laufen auch gegen ältere Server, was der nicht kann, wird ausgelassen.
+
+```bash
+FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_PASSWORD=... \
+  flutter test test/backend_contract_test.dart test/outbox_contract_test.dart
+```
+
+## Gerätetest
+
+`integration_test/device_test.dart` prüft auf einem angeschlossenen Handy die echte Kamera, die
+Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend. Für
+die Buchungen ohne Verbindung steht ein kleiner Zwischenserver im Test, der die Verbindung kappt oder
+Antworten verschluckt. Tests für neuere Server überspringen sich bei einem älteren.
+Mit `-P appIdSuffix=.geraetetest` entsteht dafür eine eigene App. Die normale App, die Testversion
+und ihre Anmeldungen bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
+deinstalliert am Ende die normale App.
+
+```bash
+flutter build apk --release --target-platform android-arm64 -t integration_test/device_test.dart \
+  -P appIdSuffix=.geraetetest --dart-define=FOODSTOCK_TEST_URL=http://127.0.0.1:8055 \
+  --dart-define=FOODSTOCK_TEST_USER=... --dart-define=FOODSTOCK_TEST_PASSWORD=...
+adb reverse tcp:8055 tcp:8055
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+adb shell pm grant com.foodstock.foodstockmobile.geraetetest android.permission.CAMERA
+adb shell am start -n com.foodstock.foodstockmobile.geraetetest/com.foodstock.foodstockmobile.MainActivity
+adb logcat -s flutter
+```

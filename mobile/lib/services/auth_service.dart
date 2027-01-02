@@ -1,113 +1,137 @@
-import 'dart:convert';
-import 'dart:developer' as developer;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:foodstockmobile/services/foodstock_api_client.dart';
-import 'package:foodstockmobile/models/user.dart';
+import 'package:flutter/foundation.dart';
 
-/// Persistenter, verschlüsselter Token-Speicher.
-/// Benutzername/Passwort werden NIEMALS gespeichert.
+import '../models/user.dart';
+import 'api_config.dart';
+import 'app_config_storage.dart';
+import 'foodstock_api_client.dart';
+import 'secure_storage.dart';
+
+enum SessionState { none, valid, expired, unreachable }
+
+class SessionCheck {
+  final SessionState state;
+  final User? user;
+  final String? message;
+  const SessionCheck(this.state, {this.user, this.message});
+}
+
+/// Anmeldung am Backend. Gespeichert werden der Token und die Adresse, bei der
+/// er ausgestellt wurde, nie das Passwort.
 class AuthService {
   static const _tokenKey = 'foodstock_access_token';
+  static const _serverKey = 'foodstock_token_server';
+  static const _roleKey = 'foodstock_last_role';
+  static const otherServer = 'Unter dieser Adresse bist du noch nicht angemeldet. Bitte neu anmelden.';
 
-  final FlutterSecureStorage _secure;
-  final FoodStockApiClient _api;
+  /// Wer angemeldet ist, null solange unbekannt.
+  static final user = ValueNotifier<User?>(null);
+  static bool get isAdmin => user.value?.role == 'admin';
 
-  AuthService({FlutterSecureStorage? secure, FoodStockApiClient? api})
-      : _secure = secure ?? const FlutterSecureStorage(
-            aOptions: AndroidOptions(encryptedSharedPreferences: true),
-          ),
-        _api = api ?? FoodStockApiClient();
+  /// Rolle, die der Server zur gespeicherten Anmeldung zuletzt genannt hat.
+  static String? _lastRole;
 
-  // --- Token Persistenz (nur Token, NIE Benutzername/Passwort) ---
+  /// Ob angemeldet ist, wer zuletzt Administrator war. Gilt auch nach einem Start
+  /// ohne Verbindung, aber nur für die Bildauswahl beim Einlagern: Was daraus
+  /// wird, entscheidet ohnehin erst der Server. Für alles andere zählt [isAdmin].
+  static bool get isProbablyAdmin =>
+      user.value == null ? _lastRole == 'admin' && FoodStockApiClient().hasToken : isAdmin;
 
-  Future<void> saveToken(String token) async {
-    await _secure.write(key: _tokenKey, value: token);
-    _api.setAccessToken(token);
-  }
+  final FoodStockApiClient _api = FoodStockApiClient();
 
-  Future<String?> loadToken() async {
-    final token = await _secure.read(key: _tokenKey);
-    if (token != null && token.isNotEmpty) {
-      _api.setAccessToken(token);
+  bool get hasToken => _api.hasToken;
+
+  /// Lädt die gespeicherte Anmeldung. Vorher muss [ApiConfig.load] gelaufen sein.
+  Future<void> loadToken() async {
+    final token = await secureStorage.read(key: _tokenKey);
+    if (token == null || token.isEmpty) return;
+    var server = await secureStorage.read(key: _serverKey);
+    if (server == null) {
+      // Bis Version 0.2.3 fehlte diese Angabe. Der Token gehört dann zur
+      // gespeicherten Adresse, auf keinen Fall zur Vorgabe.
+      if (await AppConfigStorage.readUrl() == null) return;
+      server = ApiConfig.baseUrl;
+      await secureStorage.write(key: _serverKey, value: server);
     }
-    return token;
+    _lastRole = await secureStorage.read(key: _roleKey);
+    _api.setAccessToken(token, server: server);
   }
 
-  Future<void> deleteToken() async {
-    await _secure.delete(key: _tokenKey);
+  Future<void> logout() async {
     _api.clearAccessToken();
+    user.value = _lastRole = null;
+    await secureStorage.delete(key: _roleKey);
+    await secureStorage.delete(key: _tokenKey);
+    await secureStorage.delete(key: _serverKey);
   }
 
-  bool get hasToken => _api.accessToken != null && _api.accessToken!.isNotEmpty;
-
-  // --- Login mit echtem HTTP-Status (keine Credentials loggen) ---
-  /// Führt /auth/token aus, speichert bei 200 den Token, gibt Status zurück.
-  /// Token/Passwort werden nicht ausgegeben — nur Status-Code & Länge.
-  /// Gibt (success, errorMessage) zurück. Error-Message enthält nur Status/Typ, nie Token oder Credentials.
-  Future<(bool, String?)> login(String username, String password) async {
+  /// Meldet an und speichert den Token. Wirft [FoodStockApiException].
+  Future<void> login(String username, String password) async {
+    _api.clearAccessToken();
+    user.value = _lastRole = null;
+    final server = ApiConfig.baseUrl; // Kann sich ändern, bis die Antwort da ist.
+    final data = await _api.login(username, password);
+    final token = data is Map ? data['access_token'] : null;
+    if (token is! String || token.isEmpty) {
+      throw const FoodStockApiException(200, 'Der Server hat keinen Anmelde-Token geliefert.');
+    }
+    // In dieser Reihenfolge gehört auch nach einem Abbruch nie ein Token zur falschen Adresse.
+    await secureStorage.delete(key: _tokenKey);
+    await secureStorage.delete(key: _roleKey);
+    await secureStorage.write(key: _serverKey, value: server);
+    await secureStorage.write(key: _tokenKey, value: token);
+    _api.setAccessToken(token, server: server);
     try {
-      final url = '${_api.baseUrl.endsWith('/') ? _api.baseUrl : _api.baseUrl}/auth/token';
-      developer.log('AUTH_REQ url=${url.replaceAll('http://', 'http://')} method=POST contentType=application/x-www-form-urlencoded usernameLength=${username.length} passwordLength=${password.length}', name: 'FoodStock.Auth');
-      final resp = await _api.loginToken(username, password);
-      final status = resp.statusCode;
-      if (status == 200) {
-        String? token;
-        try { final body = jsonDecode(resp.body) as Map<String, dynamic>; token = body['access_token']?.toString() ?? body['token']?.toString(); } catch (_) {}
-        if (token != null && token.isNotEmpty) { await saveToken(token); developer.log('AUTH_DIAG status=200 tokenPresent=true tokenLength=${token.length}', name: 'FoodStock.Auth'); return (true, null); }
-        else { developer.log('AUTH_DIAG status=200 tokenPresent=false tokenLength=0', name: 'FoodStock.Auth'); return (true, null); }
-      }
-      final msg = status == 401 ? 'Ungültige Zugangsdaten' : status == 400 ? 'Ungültige Anfrage' : status == 404 ? 'Dienst nicht gefunden' : status == 403 ? 'Zugriff verweigert' : (status >= 500 ? 'Server-Fehler' : 'Anmeldung fehlgeschlagen');
-      developer.log('AUTH_DIAG status=$status tokenPresent=false message=${msg.replaceAll(' ', '_')}', name: 'FoodStock.Auth');
-      return (false, 'Anmeldung fehlgeschlagen (HTTP $status): $msg');
+      await loadUser();
+    } on FoodStockApiException catch (_) {
+      // Die Anmeldung gilt trotzdem. „Optionen“ lädt den Benutzer später nach.
+    }
+  }
+
+  /// Fragt den Server, wer angemeldet ist und mit welcher Rolle.
+  Future<User> loadUser() async {
+    final token = _api.accessToken;
+    final loaded = User.fromJson(await _api.getJson('/auth/me') as Map<String, dynamic>);
+    // Nach dem Abmelden oder einem Serverwechsel gilt die Rolle von vorhin nicht mehr.
+    if (!hasToken || token != _api.accessToken) throw const FoodStockApiException(401, 'Bitte neu anmelden.');
+    user.value = loaded;
+    if (loaded.role != _lastRole) {
+      _lastRole = loaded.role;
+      // Nebenher, darauf muss die Anmeldung nicht warten.
+      secureStorage
+          .write(key: _roleKey, value: loaded.role)
+          .catchError((Object e) => debugPrint('Rolle nicht gespeichert: $e'));
+    }
+    return loaded;
+  }
+
+  /// Für alles, was nur Administratoren dürfen. Lehnt der Server es ab, stimmt
+  /// die gemerkte Rolle nicht mehr und wird neu geladen.
+  Future<T> asAdmin<T>(Future<T> Function() action) async {
+    try {
+      return await action();
     } on FoodStockApiException catch (e) {
-      final msg = e.statusCode == 401 ? 'Ungültige Zugangsdaten' : e.statusCode == 400 ? 'Ungültige Anfrage' : e.statusCode == 404 ? 'Dienst nicht gefunden' : e.statusCode == 403 ? 'Zugriff verweigert' : (e.statusCode >= 500 ? 'Server-Fehler' : 'Netzwerk-/Verbindungsfehler');
-      developer.log('AUTH_DIAG exception type=${e.runtimeType} code=${e.statusCode} message=${msg.replaceAll(' ', '_')}', name: 'FoodStock.Auth');
-      return (false, 'Anmeldung fehlgeschlagen (HTTP ${e.statusCode}): $msg');
-    } catch (e) {
-      developer.log('AUTH_DIAG exception type=${e.runtimeType}', name: 'FoodStock.Auth');
-      return (false, 'Anmeldung fehlgeschlagen (Netzwerk-/Verbindungsfehler)');
+      if (e.statusCode != 403) rethrow;
+      loadUser().ignore();
+      throw const FoodStockApiException(403, 'Das dürfen nur Administratoren.');
     }
   }
 
-  // --- /auth/me : Token gegen Backend prüfen ---
-
-  Future<User?> verifyStoredToken() async {
+  /// Prüft den gespeicherten Token. Er wird nur verworfen, wenn der Server ihn
+  /// ausdrücklich ablehnt (401), nicht bei Netz- oder Serverfehlern.
+  Future<SessionCheck> checkSession() async {
+    if (!hasToken) {
+      return _api.accessToken == null
+          ? const SessionCheck(SessionState.none)
+          : const SessionCheck(SessionState.expired, message: otherServer);
+    }
     try {
-      final resp = await _api.authMe();
-      if (resp.statusCode == 200) {
-        try {
-          final user = User.fromJson(jsonDecode(resp.body));
-          return user;
-        } catch (e) {
-          return null;
-        }
+      return SessionCheck(SessionState.valid, user: await loadUser());
+    } on FoodStockApiException catch (e) {
+      if (e.isUnauthorized) {
+        await logout();
+        return const SessionCheck(SessionState.expired, message: 'Anmeldung abgelaufen. Bitte neu anmelden.');
       }
-      developer.log('AUTH_DEBUG verifyStoredToken: /auth/me status=${resp.statusCode}', name: 'FoodStock.Auth');
-      await deleteToken();
-      return null;
-    } catch (_) {
-      return null;
+      return SessionCheck(SessionState.unreachable, message: e.message);
     }
   }
-
-  // --- /auth/me : Token + Reconnect ---
-
-  Future<User?> reconnect() async {
-    developer.log('AUTH_DEBUG reconnect: start (will call verifyStoredToken)', name: 'FoodStock.Auth');
-    final result = await verifyStoredToken();
-    developer.log('AUTH_DEBUG reconnect: done result=${result != null ? 'user_found' : 'null'}', name: 'FoodStock.Auth');
-    return result;
-  }
-
-  // --- Aliase für main.dart ---
-
-  Future<User?> restoreSession() => verifyStoredToken();
-  Future<User?> getCurrentUser() => verifyStoredToken();
-
-  /// Alias — jetzt echte Login-Implementierung (oben)
-  /// Diese Methode bleibt als Fallback erhalten.
-  @Deprecated('Verwende login(username, password) für echte Auth')
-  Future<bool> hasValidSession() async => hasToken;
-
-  Future<void> logout() => deleteToken();
 }

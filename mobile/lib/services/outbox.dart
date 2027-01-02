@@ -1,0 +1,361 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/pending_booking.dart';
+import '../models/scan_result.dart';
+import 'api_config.dart';
+import 'auth_service.dart';
+import 'foodstock_api_client.dart';
+import 'inventory_service.dart';
+import 'new_product_images.dart';
+import 'offline_cache.dart';
+import 'product_service.dart';
+import 'scan_service.dart';
+import 'server_version.dart';
+
+enum BookingResult { sent, queued }
+
+/// Alle Buchungen gehen über diese Warteschlange (Singleton).
+///
+/// Jede Buchung wird erst auf dem Handy gespeichert, dann gesendet und erst
+/// nach der Bestätigung des Servers entfernt. Weil sie ihre
+/// `client_operation_id` behält, bucht der Server sie auch dann nur einmal,
+/// wenn die Antwort verloren geht oder die App mittendrin beendet wird.
+class Outbox extends ChangeNotifier {
+  static const _key = 'outbox', _damaged = '${_key}_beschaedigt';
+
+  static Outbox _instance = Outbox._();
+  factory Outbox() => _instance;
+  Outbox._() {
+    _api.successes.addListener(flush);
+  }
+
+  /// Wie ein Neustart der App: Im Speicher bleibt nichts.
+  @visibleForTesting
+  static void restart() {
+    _instance._api.successes.removeListener(_instance.flush);
+    _instance = Outbox._();
+  }
+
+  final _api = FoodStockApiClient();
+  final _products = ProductService();
+  final _inventory = InventoryService();
+  final _scan = ScanService();
+  final _images = ImageQueue();
+
+  final _all = <PendingBooking>[];
+
+  /// Buchungen, auf deren Ergebnis die Oberfläche gerade wartet.
+  final _direct = <PendingBooking>{};
+  final _failures = <PendingBooking, FoodStockApiException>{};
+
+  Future<void>? _loading, _running;
+  Future<bool>? _saving;
+
+  /// Zählt hoch, wenn Wartendes angekommen, abgelehnt oder verworfen ist oder
+  /// erneut gesendet wird. Dann stimmt ein angezeigter Bestand nicht mehr.
+  final changed = ValueNotifier(0);
+
+  /// Wird gerade gesendet.
+  PendingBooking? current;
+
+  /// Warum der letzte Versuch abgebrochen ist.
+  FoodStockApiException? stopped;
+
+  /// Was für den eingestellten Server wartet, auch Abgelehntes.
+  List<PendingBooking> get waiting =>
+      [for (final b in _all) if (b.server == ApiConfig.baseUrl && !_direct.contains(b)) b];
+
+  /// Was zu einer anderen Serveradresse gehört.
+  List<PendingBooking> get elsewhere => [for (final b in _all) if (b.server != ApiConfig.baseUrl) b];
+
+  /// Was für ein Produkt noch nicht beim Server ist, auch Abgelehntes.
+  List<PendingBooking> about(int productId, String? barcode) => [
+        for (final b in _all)
+          if (b.server == ApiConfig.baseUrl &&
+              (b.productId == productId || (barcode != null && b.barcode == barcode)))
+            b,
+      ];
+
+  /// Ob es sich lohnt, das Senden noch einmal zu versuchen.
+  bool get canSend => _sendable().any(waiting.contains);
+
+  /// Wartet auf eine abgelehnte Buchung desselben Artikels.
+  bool isBlocked(PendingBooking b) => !b.rejected && b.server == ApiConfig.baseUrl && !_sendable().contains(b);
+
+  /// Was gesendet werden darf. Nach einer gescheiterten Buchung warten nur die
+  /// späteren desselben Artikels, sonst stimmt dessen Reihenfolge nicht mehr.
+  List<PendingBooking> _sendable([Set<PendingBooking> failed = const {}]) {
+    final free = <PendingBooking>[], stuck = <PendingBooking>[];
+    for (final b in _all.where((b) => b.server == ApiConfig.baseUrl)) {
+      final stays = b.rejected || failed.contains(b) || stuck.any(b.sameProduct);
+      (stays ? stuck : free).add(b);
+    }
+    return free;
+  }
+
+  // ─── Buchen ──────────────────────────────────────────────────────────
+
+  /// Speichert die Buchung und sendet sie. Ohne Verbindung wartet sie, auch
+  /// nach einem Fehler des Servers (5xx): Er kann trotzdem gebucht haben, und
+  /// nur mit derselben Kennung bucht er nicht doppelt.
+  ///
+  /// Lehnt der Server sie sofort ab, wird sie nicht aufbewahrt und die
+  /// Ausnahme geht an den Aufrufer, der die Eingaben noch hat.
+  Future<BookingResult> book(PendingBooking b) async {
+    try {
+      await load();
+    } catch (_) {
+      throw const FoodStockApiException(0, 'Die wartenden Buchungen auf dem Handy sind nicht lesbar.');
+    }
+    if (b.photoBytes case final bytes?) b.photo ??= await ImageQueue.keepPhoto(bytes);
+    b.user ??= AuthService.user.value?.username;
+    _all.add(b);
+    // Was an einem Fehler hängt, hält nur denselben Artikel auf.
+    bool passes(PendingBooking o) => o == b || _direct.contains(o) || o.error != null && !o.sameProduct(b);
+    final direct = _api.reachable && _sendable().every(passes) && !isBlocked(b);
+    if (direct) _direct.add(b);
+    final saved = await _save();
+    if (direct) {
+      await flush();
+      _direct.remove(b);
+      final failure = _failures.remove(b);
+      if (!_all.contains(b)) return BookingResult.sent;
+      if (failure != null && b.rejected && !b.taken) {
+        _all.remove(b);
+        await _save();
+        await ImageQueue.dropPhoto(b.photo);
+        notifyListeners();
+        throw failure;
+      }
+    }
+    if (!saved) {
+      _all.remove(b);
+      await ImageQueue.dropPhoto(b.photo);
+      throw const FoodStockApiException(0, 'Die Buchung ließ sich auf dem Handy nicht speichern.');
+    }
+    notifyListeners();
+    if (!direct) unawaited(flush());
+    return BookingResult.queued;
+  }
+
+  /// Sendet eine abgelehnte Buchung noch einmal.
+  Future<void> retry(PendingBooking b) async {
+    b
+      ..rejected = false
+      ..error = null;
+    await _save();
+    changed.value++;
+    await _running;
+    await flush();
+  }
+
+  Future<void> discard(PendingBooking b) async {
+    _all.remove(b);
+    await _save();
+    await ImageQueue.dropPhoto(b.photo);
+    notifyListeners();
+    changed.value++;
+  }
+
+  /// Beim Start der App: löscht Fotos, die zu keiner Buchung und keinem Bild mehr gehören.
+  Future<void> cleanUp() async {
+    try {
+      await load();
+    } catch (_) {
+      return;
+    }
+    await _images.removeLostPhotos(() => {for (final b in _all) b.photo}, damaged: _damaged);
+  }
+
+  // ─── Senden ──────────────────────────────────────────────────────────
+
+  /// Sendet alles Wartende der Reihe nach. Läuft nie zweimal gleichzeitig.
+  Future<void> flush() => _running ??= _run();
+
+  Future<void> _run() async {
+    var late = false;
+    final failed = <PendingBooking>{};
+    try {
+      await load(); // Gibt immer erst ab, deshalb ist _running unten schon gesetzt.
+      stopped = null;
+      for (;;) {
+        final b = _sendable(failed).firstOrNull;
+        if (b == null) break;
+        current = b;
+        notifyListeners();
+        try {
+          await _send(b);
+          if (b.publicImage || b.photo != null) {
+            // Erst merken, dann die Buchung entfernen, sonst ginge es dazwischen verloren.
+            await _images.add(ImageJob(
+                id: b.addId!, server: b.server, productId: b.productId!, title: b.title, photo: b.photo));
+          }
+          b.sent = true;
+          _all.remove(b);
+          late |= !_direct.contains(b);
+        } on FoodStockApiException catch (e) {
+          _failures[b] = e;
+          // Keine Antwort, keine Anmeldung oder gar kein FoodStock: später alles.
+          if (e.statusCode < 400 || e.isUnauthorized) {
+            stopped = e;
+            break;
+          }
+          failed.add(b);
+          b
+            ..error = e.message
+            ..rejected = e.statusCode < 500;
+          late |= b.rejected && !_direct.contains(b);
+        } catch (e) {
+          debugPrint('Buchung nicht gesendet: $e');
+          failed.add(b);
+          b.error = 'Unerwarteter Fehler in der App. Bleibt das so, verwirf die Buchung und buche neu.';
+        }
+        await _save();
+      }
+    } catch (e) {
+      debugPrint('Warteschlange nicht lesbar: $e');
+    } finally {
+      _failures.removeWhere((b, _) => !_direct.contains(b));
+      current = null;
+      _running = null;
+      notifyListeners();
+      if (late) changed.value++;
+    }
+  }
+
+  Future<void> _send(PendingBooking b) async {
+    final id = b.productId ?? await _findProduct(b);
+    if (b.takeId != null && !b.taken) {
+      _sameServer(b);
+      if (b.inventoryId != null) {
+        await ServerVersion.require('Für eine bestimmte Packung');
+        _sameServer(b);
+      }
+      final total = await _inventory.consume(
+        productId: id,
+        quantity: b.quantity,
+        operationId: b.takeId!,
+        inventoryId: b.inventoryId,
+        reason: b.isOpening ? 'geöffnet' : 'verbraucht',
+      );
+      b.taken = true;
+      await _save();
+      await OfflineCache.apply(b, total, stockAfterTaking);
+    }
+    if (b.addId != null) {
+      _sameServer(b);
+      if (b.alreadyTaken != null) {
+        await ServerVersion.require('Zum Verrechnen mit schon Entnommenem');
+        _sameServer(b);
+      }
+      final total = await _inventory.add(
+        productId: id,
+        quantity: b.quantity,
+        expirationDate: b.expirationDate,
+        storageLocationId: b.locationId,
+        settleMissing: b.alreadyTaken == null ? null : b.alreadyTaken! > 0,
+        packageSize: b.packageSize,
+        operationId: b.addId!,
+      );
+      b.stock = total;
+      await OfflineCache.apply(b, total, stockAfterAdding);
+    }
+  }
+
+  /// Legt ein neues Produkt an. Gibt es den Barcode schon, gilt das vorhandene.
+  /// Auf ein entferntes wird nicht stillschweigend eingelagert.
+  Future<int> _findProduct(PendingBooking b) async {
+    final barcode = b.barcode;
+    if (barcode == null) {
+      throw const FoodStockApiException(422, 'Zu dieser Buchung fehlt das Produkt. Bitte verwirf sie und buche neu.');
+    }
+    ProductSuggestion? product;
+    if (b.takeId == null) {
+      try {
+        _sameServer(b);
+        final created = await _products.createProduct(
+          barcode: barcode,
+          name: b.name,
+          manufacturer: b.brand,
+          category: b.category,
+          defaultStorageLocationId: b.locationId,
+          packageSize: b.packageSize,
+        );
+        product = ProductSuggestion.fromJson(created.toJson());
+      } on FoodStockApiException catch (e) {
+        if (e.statusCode != 409) rethrow;
+      }
+    }
+    _sameServer(b);
+    product ??= (await _scan.lookup(barcode)).product;
+    final id = product?.id;
+    if (id == null) throw const FoodStockApiException(404, 'Das Produkt gibt es auf dem Server nicht.');
+    if (b.takeId == null && !product!.active) {
+      throw const FoodStockApiException(
+          409,
+          'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Optionen → Produkte“ im Menü '
+          '„Entfernte Produkte“ zurückholen, danach geht das Einlagern.');
+    }
+    // Gebucht wurde ohne zu wissen, dass es das Produkt schon gibt. Hat es eine Packungsgröße,
+    // gilt sie. Die gewählte sollte sie nicht ersetzen, und die Menge ist in Stück richtig.
+    final size = product!.packageSize ?? 1, keepSize = size != 1 && size != b.packageSize;
+    for (final other in _all) {
+      if (other.server != b.server || other.barcode != b.barcode || other.productId != null) continue;
+      other.productId = id;
+      if (keepSize) other.packageSize = null;
+    }
+    await _save();
+    await OfflineCache.remember(product, server: b.server);
+    return id;
+  }
+
+  /// Steht vor jeder Anfrage: Die Adresse kann sich zwischendurch ändern.
+  void _sameServer(PendingBooking b) {
+    if (b.server != ApiConfig.baseUrl) {
+      throw const FoodStockApiException(0, 'Die Serveradresse wurde geändert.');
+    }
+  }
+
+  // ─── Speichern ───────────────────────────────────────────────────────
+
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final text = prefs.getString(_key);
+      if (text == null) return;
+      try {
+        _all.addAll([for (final b in jsonDecode(text) as List) PendingBooking.fromJson(b as Map<String, dynamic>)]);
+      } catch (e) {
+        // Beiseitelegen statt überschreiben, damit neue Buchungen möglich bleiben.
+        debugPrint('Warteschlange beschädigt: $e');
+        await prefs.setString(_damaged, text);
+      }
+      notifyListeners();
+    } catch (_) {
+      _loading = null; // Beim nächsten Mal neu versuchen, sonst ginge die gespeicherte Liste verloren.
+      rethrow;
+    }
+  }
+
+  /// Schreibt immer den neuesten Stand und einen nach dem anderen.
+  /// false heißt, dass er nicht sicher auf dem Handy liegt.
+  Future<bool> _save() => _saving = _write(_saving);
+
+  Future<bool> _write(Future<bool>? before) async {
+    try {
+      await before;
+      // Unter Android kehrt `setString` erst zurück, wenn die Datei geschrieben
+      // ist. Bei `SharedPreferencesAsync` wäre das nicht so.
+      return await (await SharedPreferences.getInstance()).setString(_key, jsonEncode(_all));
+    } catch (e) {
+      debugPrint('Warteschlange nicht gespeichert: $e');
+      return false;
+    }
+  }
+}

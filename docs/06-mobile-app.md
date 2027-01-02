@@ -2,7 +2,7 @@
 
 ## Purpose
 
-FoodStock-Mobile is the planned Android client for household inventory management.
+FoodStock-Mobile is the Android client for household inventory management.
 
 The mobile application must use the FoodStock Backend as its source of truth.
 
@@ -75,18 +75,53 @@ User confirms
 POST /inventory
 ```
 
+With FoodStock 1.0.5, a product can have a package size, for example 10 for a carton of eggs. The app then
+suggests 10 as the quantity and offers buttons for one package more or less (`2 Packungen = 20 Stück`). Single
+pieces stay possible, and consumption still starts at 1. The button to store names the quantity in pieces.
+
+The user sets the package size while storing: for a new product with FoodStock 1.0.5, for a known one with
+1.0.6, where it is sent with the booking (`package_size`) and also waits offline. Administrators can change it on
+the product page as well. Changing it keeps the number of packages, a quantity of loose pieces entered by hand
+stays. A size read from the product name or from Open Food Facts is only offered: chewing gum says 15 pieces, too.
+
+An administrator can give a new product its image right away: a photo taken with the phone, or the one from
+Open Food Facts, which the server fetches. The image is set in the background after the booking is confirmed, so
+the next item can be scanned at once. If it fails, the package stays stored and the app offers to send it again.
+Without a connection, the image waits together with the booking.
+
+## Finding Stock
+
+The stock page can be filtered by storage location, by expiration date and by the day of storing, each with
+presets or a range of days. It can be sorted by name, expiration date or the latest intake. Several
+locations are alternatives, the different conditions must all be met. A product shows only its matching
+packages, with the total next to it (`2 von 5 Stück`). Active filters stay visible above the list and are
+not saved when the app is closed. The day of storing needs FoodStock 1.0.5 (`added_at`).
+
+## Maintenance Tasks
+
+Maintenance tasks are hidden until the user switches them on in the options. The switch is stored on the phone
+and needs FoodStock 1.0.6. The start page then shows how many tasks are due, and opens the list: due, within the
+next 7 days, later, and finished one-time tasks.
+
+One tap completes a task. The backend calculates the next date, the app offers to undo it. A task can also be
+completed for an earlier day, and its history shows who completed it and when. Everybody can complete tasks and undo
+their own last entry, administrators also create, edit and remove tasks and undo the last entry of others.
+
+Completing needs a connection, it does not wait in the outbox. The last known list stays readable without one.
+
 ## Consumption
 
-The mobile client must send:
+The mobile client sends the product and the quantity. Without a package, the backend takes the packages that expire first (FEFO).
 
-```text
-product_id
-quantity
-```
+If the packages differ in expiration date or location, the user can choose one. The app then also sends its `inventory_id`.
 
-It must not calculate which inventory entries are consumed.
+## Stock Correction
 
-The backend decides this using FEFO.
+If fewer pieces are counted than recorded, the app asks which packages are missing and suggests those that expire first. The user decides, neither the app nor the backend chooses silently.
+
+## Intake With Negative Stock
+
+If more was consumed than recorded, the app asks before the next intake whether those pieces came from the new package, and sends the answer as `settle_missing`.
 
 ## Idempotency
 
@@ -94,9 +129,7 @@ For operations that may be retried, the client should generate a UUID and send i
 
 The client must persist the operation ID until the server confirms the operation.
 
-This is an idempotency mechanism.
-
-It is not yet a complete offline synchronization protocol.
+This is an idempotency mechanism, not a general synchronization protocol.
 
 ## OCR
 
@@ -104,12 +137,22 @@ OCR should run locally.
 
 A recognized date is only a candidate until the user confirms it.
 
+Dot matrix prints on cans and cartons are hard to read for ML Kit. The scanner therefore alternates between the plain camera image and three filtered versions of it (`lib/scan/dot_print.dart`). A date without a year, as on eggs, is accepted only directly after a keyword such as "haltbar bis". The app then adds the nearest matching year and says so before the user confirms.
+
 ## Offline Operation
 
-Offline-first operation is a planned mobile capability.
+The app works without a connection for storing and consuming items. There is no `/sync` API:
 
-The current backend does not expose a synchronization endpoint.
+-   Bookings wait on the phone and are sent later with their original `client_operation_id`, for each product in their original order. A lost answer therefore never books twice.
+-   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
+-   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
+-   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
+-   Administration, such as users, stock corrections and changing a product image, needs a connection, and so do maintenance tasks.
 
-The mobile application must therefore not assume that a generic `/sync` API exists.
+## Navigation
 
-Offline synchronization should be designed only after the command and conflict model has been formally specified.
+The bottom bar has four targets: start, scan, stock and options. The start page shows the counts, and each of them opens its list. Expiring items, the shopping list and the storage locations are reached only from there. The list of all products, including those without stock, is opened from the options.
+
+## Recipe Suggestions
+
+The backend writes the prompt with the current stock. The app appends the diet, the allergens and the free text chosen in the options. These choices stay on the phone and are never sent to the backend.

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/models/brand.dart';
 import 'package:foodstockmobile/models/user.dart';
 import 'package:foodstockmobile/models/inventory_entry.dart';
 import 'package:foodstockmobile/models/scan_result.dart';
@@ -7,6 +8,21 @@ import 'package:foodstockmobile/models/dashboard_metrics.dart';
 import 'package:foodstockmobile/models/ai_prompt.dart';
 
 void main() {
+  test('Marke steht vor dem Namen, aber nie doppelt', () {
+    for (final (name, brand, shown) in [
+      ('Cold Tea Apfel', 'Meßmer', 'Meßmer Cold Tea Apfel'),
+      ('Meßmer Cold Tea Apfel', 'Meßmer', 'Meßmer Cold Tea Apfel'),
+      ('DM Bio Doppelkeks', 'dmBio', 'DM Bio Doppelkeks'),
+      ('Jalapeños', 'Ja!', 'Ja! Jalapeños'),
+      ('JA! CREAMY CHEESE', 'ja!', 'JA! CREAMY CHEESE'),
+      ('Bananen Chips', 'K-Bio Organic, Kaufland', 'K-Bio Organic Bananen Chips'),
+      ('Reis', null, 'Reis'),
+      ('Reis', ' , ', 'Reis'),
+    ]) {
+      expect(brandedName(name, brand), shown);
+    }
+  });
+
   group('User model', () {
     test('fromJson with full data', () {
       final json = {
@@ -38,19 +54,20 @@ void main() {
   });
 
   group('InventoryEntry', () {
-    test('all status values accepted', () {
-      const statuses = ['active', 'consumed', 'missing', 'deleted'];
-      for (final s in statuses) {
-        final entry = InventoryEntry(
-          id: 1,
-          productId: 42,
-          quantity: 3,
-          status: s,
-          addedBy: 1,
-          addedAt: '2024-01-01',
-        );
-        expect(entry.status, s);
-      }
+    test('liest das Format des Backends', () {
+      final entry = InventoryEntry.fromJson({
+        'id': 1,
+        'product_id': 42,
+        'product_name': 'Milch',
+        'unit': 'Stück',
+        'quantity': 3,
+        'expiration_date': '2027-05-12',
+        'storage_location_id': null,
+        'status': 'active',
+      });
+      expect(entry.productId, 42);
+      expect(entry.productName, 'Milch');
+      expect(entry.expirationDate, DateTime(2027, 5, 12));
     });
   });
 
