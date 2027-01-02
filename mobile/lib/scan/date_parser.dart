@@ -761,8 +761,11 @@ bool _recent(DateTime date, DateTime today) => date.isAfter(DateTime(today.year 
 /// dagegen. Aus einer 6 wird ohne Filter vielleicht immer eine 5 und mit Filter
 /// nicht, oder umgekehrt: Wer recht hat, ist nicht zu erkennen. Bleibt es in jedem
 /// Umlauf dabei, gibt es kein Ergebnis. Ist das richtige Datum viel seltener zu
-/// lesen als ein falsches, gewinnt trotzdem das falsche. Ein Bild, in dem das Datum
-/// von der Zuordnung der Zeilen abhängt, spricht gegen jedes.
+/// lesen als ein falsches, gewinnt trotzdem das falsche.
+///
+/// Hing das Datum in einem Bild von der Zuordnung der Zeilen ab, zählt bis [reset]
+/// keins mehr. ML Kit liefert die Zeilen nicht immer in derselben Reihenfolge, und
+/// in der anderen sieht das falsche eindeutig aus.
 ///
 /// Was auch das Herstelldatum sein könnte, zählt erst, wenn das Bild so lange
 /// ruhig steht wie in [_hold]. Beim Schwenken kommt oft erst das Herstelldatum
@@ -790,17 +793,18 @@ class DateVote {
   /// unerkannt, und ein Widerspruch war eher wieder vergessen.
   int get _window => 6 * cycle + 1;
 
-  final List<({DateReading? reading, bool unclear})> _all = [];
-  Iterable<DateReading> get _recent => _all.map((r) => r.reading).nonNulls;
+  final List<DateReading?> _recent = [];
+  bool _unclear = false;
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);
 
   /// [still] ist die Zeit, seit der das Bild ruhig steht, siehe [StillWatch].
   /// [unclear] heißt, der Text beginnt mit [unclearMark].
   DateReading? add(DateReading? reading, {Duration still = const Duration(days: 1), bool unclear = false}) {
-    _all.add((reading: reading, unclear: unclear));
-    if (_all.length > _window) _all.removeAt(0);
-    if (reading == null) return null;
+    _recent.add(reading);
+    if (_recent.length > _window) _recent.removeAt(0);
+    _unclear |= unclear;
+    if (reading == null || _unclear) return null;
     final now = clock.now();
     final hold = reading.incomplete ? _incompleteFor : _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
     // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
@@ -813,31 +817,34 @@ class DateVote {
     final seen = now.difference(_since);
     if (reading.monthOnly && seen < _monthOnlyFor || seen < hold || still < hold) return null;
     // War eben noch ein Tag dazu zu lesen, fehlt er jetzt nur.
-    if (reading.monthOnly && _recent.any((r) => !r.monthOnly && _sameMonth(r, reading))) return null;
-    final same = _recent.where((r) => r == reading);
+    if (reading.monthOnly && _recent.nonNulls.any((r) => !r.monthOnly && _sameMonth(r, reading))) return null;
+    final same = _recent.nonNulls.where((r) => r == reading);
     final weight = same.fold(0, (sum, r) => sum + r.confidence);
     return same.length >= 2 && weight - 2 * _against(reading) >= _needed ? reading : null;
   }
 
   static bool _sameMonth(DateReading a, DateReading b) => a.date.year == b.date.year && a.date.month == b.date.month;
 
-  /// Das Gewicht des Datums, das [reading] am stärksten widerspricht, oder der
-  /// unklaren Bilder. „02.2027“ und „14.02.2027“ widersprechen sich nicht, ein
-  /// Herstelldatum auch nicht.
+  /// Das Gewicht des Datums, das [reading] am stärksten widerspricht. „02.2027“
+  /// und „14.02.2027“ widersprechen sich nicht, ein Herstelldatum auch nicht.
   int _against(DateReading reading) {
     final others = <DateReading, int>{};
-    for (final r in _recent) {
+    for (final r in _recent.nonNulls) {
       if (r == reading || r.monthOnly && _sameMonth(r, reading) || r.maybeMade != MaybeMade.no) continue;
       others[r] = (others[r] ?? 0) + r.confidence;
     }
-    return others.values.fold(2 * _all.where((r) => r.unclear).length, math.max);
+    return others.values.fold(0, math.max);
   }
 
   /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
   bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGapStill;
 
+  /// Ob seit [reset] ein unklares Bild dabei war.
+  bool get unclear => _unclear;
+
   void reset() {
-    _all.clear();
+    _recent.clear();
+    _unclear = false;
     _pending = null;
   }
 }

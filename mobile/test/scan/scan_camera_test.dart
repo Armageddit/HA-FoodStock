@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
@@ -299,6 +301,51 @@ void main() {
       expect(shot!.reading, isNull);
       expect(shot!.text, startsWith(unclearMark));
       await finish(t);
+    });
+
+    testWidgets('nach einem unklaren Bild liefert auch der Auslöser kein Datum, erst der Neubeginn', (t) async {
+      camera.start();
+      await pass(t, const Duration(milliseconds: 300));
+      engine
+        ..onDate = ((_) {})
+        ..target = ScanTarget.date;
+      ocr.nextText = '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+      await pass(t, const Duration(milliseconds: 300), frames: true);
+
+      DateCapture? shot;
+      Future<void> shoot() async {
+        shot = null;
+        engine.captureDate().then((c) => shot = c);
+        await pass(t, const Duration(seconds: 2), frames: true);
+      }
+
+      ocr.nextText = 'haltbar bis\n12.30';
+      await shoot();
+      expect(shot!.reading, isNull);
+      engine.target = ScanTarget.date;
+      ocr.nextText = 'haltbar bis\n20.06.2031';
+      await shoot();
+      expect(shot!.reading?.date, DateTime(2031, 6, 20));
+      await finish(t);
+    });
+
+    testWidgets('auch bei einem Foto zählt dann kein Datum', (t) async {
+      await t.runAsync(() async {
+        final folder = await Directory.systemTemp.createTemp('foto');
+        final photo = await File('${folder.path}/mhd.png').writeAsBytes(blankFrame.toPng());
+        const wrong = 'haltbar bis\n12.30', unclear = '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+        for (final at in [0, 1, 3]) {
+          ocr.nextTexts
+            ..clear()
+            ..addAll([for (var i = 0; i < 4; i++) i == at ? unclear : wrong]);
+          expect((await engine.readDateFromPhoto(photo.path)).reading, isNull, reason: 'unklar in Lesung $at');
+        }
+        ocr.nextTexts
+          ..clear()
+          ..addAll(['', 'haltbar bis\n20.06.2031', '', '']);
+        expect((await engine.readDateFromPhoto(photo.path)).reading?.date, DateTime(2031, 6, 20));
+        await folder.delete(recursive: true);
+      });
     });
 
     testWidgets('Auslöser liefert auch ohne Datum ein Ergebnis', (t) async {

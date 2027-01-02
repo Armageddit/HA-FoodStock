@@ -978,12 +978,13 @@ void main() {
       await t.pump(const Duration(milliseconds: 700));
       await tapOn(t, find.text('1 Stück einlagern'));
       await wait(t, () => seesPart('$name eingelagert'), 'eingelagert');
+      if (seesPart('Auf dem Handy gespeichert')) _log('$name wartet: Die Verbindung war kurz weg');
       Product? product;
       for (var i = 0; i < 30 && product?.imageVersion == null; i++) {
         await t.pump(const Duration(seconds: 1));
-        product = (await ProductService().getProducts()).where((p) => p.name == name).single;
+        product = (await ProductService().getProducts()).where((p) => p.name == name).singleOrNull;
       }
-      expect(product!.imageVersion, isNotNull, reason: 'Bild zu $name');
+      expect(product?.imageVersion, isNotNull, reason: 'Bild zu $name');
       _log('$name eingelagert, Bild ist gesetzt');
     }
     await t.pumpWidget(const SizedBox());
