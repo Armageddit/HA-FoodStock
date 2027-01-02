@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -80,7 +81,9 @@ abstract final class OfflineCache {
     return known?.$1.where((p) => p.id == id).firstOrNull?.barcodes.firstOrNull;
   }
 
-  /// Ein Produkt, wie der Server es gerade genannt hat.
+  /// Ein Produkt, wie der Server es gerade genannt hat. Ein Barcode gehört immer nur zu
+  /// einem. Steht er hier noch bei einem anderen, stimmt das nicht mehr: Meist ist es auf
+  /// einem anderen Handy in diesem aufgegangen.
   static Future<void> remember(ProductSuggestion product, {String? server}) async {
     server ??= ApiConfig.baseUrl;
     final known = await _read(products, server);
@@ -91,9 +94,25 @@ abstract final class OfflineCache {
         ['active', 'stock', 'surplus', 'barcode', 'package_size'].every((k) => p[k] == now[k]) &&
         jsonEncode(p['extra_barcodes']) == jsonEncode(now['extra_barcodes']) &&
         ProductSuggestion.fromJson(p).imageVersion == product.imageVersion;
-    if (known.$1.any((p) => same(p as Map<String, dynamic>))) return;
-    final others = known.$1.where((p) => p['id'] != product.id);
-    await _write(products, server, known.$2, [...others, now]);
+    final others = known.$1.cast<Map<String, dynamic>>().where((p) => p['id'] != product.id).toList();
+    final codes = product.barcodes.toSet();
+    final left = others.where((p) => !ProductSuggestion.fromJson(p).barcodes.any(codes.contains)).toList();
+    if (left.length == others.length && known.$1.any((p) => same(p as Map<String, dynamic>))) return;
+    await _write(products, server, known.$2, [...left, now]);
+    // Nebenher, denn nötig ist es selten: Zu wem die Packungen gehören und ob es das andere
+    // mit anderen Barcodes noch gibt, weiß nur der Server.
+    if (left.length < others.length) unawaited(_reload(server, [products, inventory]));
+  }
+
+  static Future<void> _reload(String server, List<String> paths) async {
+    if (server != ApiConfig.baseUrl) return;
+    try {
+      for (final path in paths) {
+        await fetch(path);
+      }
+    } on FoodStockApiException catch (e) {
+      debugPrint('Nicht neu geladen: $e');
+    }
   }
 
   /// Nach dem Zusammenführen: Das Produkt [gone] steckt jetzt in [product].
@@ -137,12 +156,8 @@ abstract final class OfflineCache {
     final stock = booking(known.$1, b);
     await _write(inventory, b.server, known.$2, [for (final e in stock) e.toJson()]);
     final counted = stock.where((e) => e.productId == b.stockId).fold(0, (sum, e) => sum + e.quantity);
-    if (total == null || counted == max(0, total) || b.server != ApiConfig.baseUrl) return;
-    try {
-      await fetch(inventory);
-    } on FoodStockApiException catch (e) {
-      debugPrint('Bestand nicht neu geladen: $e');
-    }
+    if (total == null || counted == max(0, total)) return;
+    await _reload(b.server, [inventory]);
   }
 
   /// Ein Minus steht nur beim Produkt, in den Packungen ist es nicht zu sehen.

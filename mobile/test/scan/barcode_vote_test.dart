@@ -8,12 +8,13 @@ void main() {
   BarcodeHit at(String code, double x, [double y = 0.5]) =>
       BarcodeHit(code, Rect.fromCenter(center: Offset(x, y), width: 0.3, height: 0.1));
 
-  /// Zehn Bilder pro Sekunde, bis entschieden ist, höchstens [seconds]. Nennt, nach wie
-  /// vielen Bildern welche Barcodes feststanden. [watch] sieht nach jedem Bild die Auswahl.
-  (int, List<String>)? decide(List<BarcodeHit> Function(int i) reading, {double seconds = 5, void Function(int i, BarcodeChoice)? watch}) {
+  /// Alle [ms] ein Bild, bis entschieden ist, höchstens [seconds]. Nennt, nach wie vielen
+  /// Bildern welche Barcodes feststanden. [watch] sieht nach jedem Bild die Auswahl.
+  (int, List<String>)? decide(List<BarcodeHit> Function(int i) reading,
+      {double seconds = 5, int ms = 100, void Function(int i, BarcodeChoice)? watch}) {
     final vote = BarcodeVote(), start = DateTime(2027);
-    for (var i = 0; i < seconds * 10; i++) {
-      final decided = withClock(Clock.fixed(start.add(Duration(milliseconds: 100 * i))), () => vote.add(reading(i)));
+    for (var i = 0; i * ms < seconds * 1000; i++) {
+      final decided = withClock(Clock.fixed(start.add(Duration(milliseconds: ms * i))), () => vote.add(reading(i)));
       if (decided != null) return (i + 1, decided.map((h) => h.value).toList()..sort());
       watch?.call(i, vote.choice);
     }
@@ -43,6 +44,11 @@ void main() {
 
     test('schwer lesbar gilt er auch nach langen Pausen', () {
       expect(decide((i) => i % 15 == 0 ? [at('A', 0.5)] : []), after(16, ['A']));
+    });
+
+    test('er gilt auch, wenn jedes Bild mehrere Sekunden braucht', () {
+      expect(decide((_) => [at('A', 0.5)], ms: 3000, seconds: 30), after(2, ['A']));
+      expect(decide((_) => [at('A', 0.2)], ms: 7000, seconds: 70), after(3, ['A']));
     });
 
     test('zweimal derselbe ist keine Auswahl', () {
@@ -92,6 +98,34 @@ void main() {
       });
       expect(decided!.$2, ['B']);
       expect(decided.$1, greaterThan(20), reason: 'auch B eine ganze Sekunde');
+    });
+
+    group('zwei dicht nebeneinander, und die Mitte liegt dazwischen', () {
+      /// Alle drei Bilder liegt der andere in der Mitte.
+      List<BarcodeHit> shaking(int i) {
+        final x = i % 6 < 3 ? 0.06 : -0.06;
+        return [at('A', 0.34 + x), at('B', 0.66 + x)];
+      }
+
+      test('nach drei Sekunden wird gefragt', () {
+        final aims = <String?>{};
+        final decided = decide(shaking, watch: (i, c) => i == 0 ? null : aims.add(c.aimed));
+        expect(aims, {'A', 'B'});
+        expect(decided, after(34, ['A', 'B']));
+      });
+
+      test('wer dann gerade einen ruhig hält, bekommt ihn', () {
+        expect(decide((i) => shaking(i < 27 ? i : 27)), after(38, ['B']));
+      });
+
+      test('verschwindet einer, gilt der andere erst nach zwei weiteren Sekunden', () {
+        expect(decide((i) => i < 20 ? shaking(i) : [at('A', i % 6 < 3 ? 0.4 : 0.2)], seconds: 8), after(52, ['A']));
+      });
+    });
+
+    test('langsam ausgewertet gilt dasselbe', () {
+      expect(decide((_) => both, ms: 2500, seconds: 20), after(3, ['A']));
+      expect(decide((_) => [at('A', 0.2), at('B', 0.8)], ms: 2500, seconds: 20), after(3, ['A', 'B']));
     });
 
     test('fehlt einer in einzelnen Bildern, flackert nichts und wird nichts vorschnell genommen', () {

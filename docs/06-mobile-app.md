@@ -54,7 +54,7 @@ GET /scan/{barcode}
 
 A single barcode in the camera image counts at once. If there are several, the camera marks all of them. The user
 taps one or keeps it in the middle for one second, while its mark fills up. If none is in the middle for two seconds,
-the app lists them with their product names.
+or nothing is decided after three, the app lists them with their product names.
 
 ## Inventory Intake
 
@@ -111,8 +111,10 @@ barcodes. Administrators add, change and remove them there.
 
 Administrators can also merge two products. The opened product stays, the other one is deleted, and its stock,
 history and barcodes move over. The app shows both products and the resulting stock first, because this cannot be
-undone. It starts only when no booking for the deleted product waits on this phone. Bookings that wait on other
-phones find the remaining product by their barcode.
+undone. It also names the minimum and ideal stock of the deleted product, because they are dropped. If the barcode of
+the deleted product is stored with 1 piece per package, the user can name the real package size there. Merging
+starts only when no booking for the deleted product waits on this phone. Bookings that wait on other phones find
+the remaining product by their barcode.
 
 ## Finding Stock
 

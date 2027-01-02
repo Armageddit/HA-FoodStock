@@ -4,13 +4,17 @@ import '../models/product.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/product_merge.dart';
 import '../services/product_service.dart';
+import 'widgets/dialogs.dart';
+import 'widgets/package_question.dart';
+import 'widgets/product_barcodes.dart' show sizeText;
 import 'widgets/product_image.dart';
 import 'widgets/product_picker.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 import 'widgets/waiting_bookings.dart' show sendWaitingFor;
 
-/// [product] ist das gebliebene, wie es jetzt ist. [gone] ist darin aufgegangen.
-typedef MergedProducts = ({Product product, Product gone});
+/// [product] ist das gebliebene, wie es jetzt ist. [gone] ist darin aufgegangen. [size]
+/// nennt zu einem seiner Barcodes die Packungsgröße, wenn sie noch zu ändern ist.
+typedef MergedProducts = ({Product product, Product gone, (String, int)? size});
 
 /// Auswahl, welches Produkt in [target] aufgeht.
 class MergeProductsPage extends StatelessWidget {
@@ -33,8 +37,8 @@ class MergeProductsPage extends StatelessWidget {
                 child: ProductPicker(
                   except: target.id,
                   onPicked: (source) async {
-                    final merged = await askToMerge(context, target: target, source: source);
-                    if (merged != null && context.mounted) Navigator.pop(context, merged);
+                    final merged = await askToMerge(context, target: target, source: source, askSize: true);
+                    if (merged != null && context.mounted) closeWith(context, merged);
                   },
                 ),
               ),
@@ -45,19 +49,21 @@ class MergeProductsPage extends StatelessWidget {
 }
 
 /// Zeigt, was beim Zusammenführen passiert, und tut es nach der Bestätigung.
-/// [reason] steht darüber. Gibt null zurück, wenn nichts geschehen ist.
+/// [reason] steht darüber. Mit [askSize] lässt sich zu einem Barcode, der bei [source] mit
+/// 1 Stück steht, die Packungsgröße nennen. Gibt null zurück, wenn nichts geschehen ist.
 Future<MergedProducts?> askToMerge(BuildContext context,
-        {required Product target, required Product source, String? reason}) =>
+        {required Product target, required Product source, String? reason, bool askSize = false}) =>
     showDialog<MergedProducts>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _MergeDialog(target, source, reason),
+      builder: (_) => _MergeDialog(target, source, reason, askSize),
     );
 
 class _MergeDialog extends StatefulWidget {
   final Product target, source;
   final String? reason;
-  const _MergeDialog(this.target, this.source, this.reason);
+  final bool askSize;
+  const _MergeDialog(this.target, this.source, this.reason, this.askSize);
   @override
   State<_MergeDialog> createState() => _MergeDialogState();
 }
@@ -68,6 +74,14 @@ class _MergeDialogState extends State<_MergeDialog> {
   /// Erst wenn der Stand vom Server da ist, lässt sich bestätigen.
   bool _ready = false, _busy = true;
   String? _error;
+
+  /// Die genannte Packungsgröße zu [_single].
+  int? _size;
+
+  /// Ein Sechserpack, der als eigenes Produkt angelegt war, steht oft mit 1 Stück da und
+  /// schlüge danach weiter 1 vor. Oft stimmt die 1 aber auch.
+  String? get _single =>
+      widget.askSize ? _source.barcodes.where((code) => _source.sizeOf(code) == 1).firstOrNull : null;
 
   @override
   void initState() {
@@ -107,7 +121,9 @@ class _MergeDialogState extends State<_MergeDialog> {
     });
     try {
       final merged = await mergeProducts(_target, _source);
-      if (mounted) Navigator.pop(context, (product: merged, gone: _source));
+      final code = _single, size = _size;
+      if (!mounted) return;
+      closeWith(context, (product: merged, gone: _source, size: code == null || size == null ? null : (code, size)));
     } on FoodStockApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -154,7 +170,9 @@ class _MergeDialogState extends State<_MergeDialog> {
               ],
               Text(_stockText),
               gap,
+              if (_lostText case final text?) ...[Text(text), gap],
               const Text('Auch der Verlauf und die Barcodes gehen mit.'),
+              if (_single case final code?) ...[gap, ..._sizeQuestion(code)],
             ] else if (_busy)
               const Center(child: CircularProgressIndicator()),
             if (_error != null) ...[if (_ready) gap, MessageBox(_error!)],
@@ -175,6 +193,32 @@ class _MergeDialogState extends State<_MergeDialog> {
     );
   }
 
+  List<Widget> _sizeQuestion(String code) => _size == null
+      ? [
+          Text('Der Barcode $code steht dort mit 1 Stück pro Packung. Stimmt das nicht, tippe die richtige Zahl an.'),
+          const SizedBox(height: 8),
+          PackageQuestion(
+            enabled: !_busy,
+            onAnswer: (size) => setState(() => _size = size),
+            onOther: () async {
+              final size = await askPackageSize(context,
+                  current: null, note: 'FoodStock merkt sich die Zahl für diesen Barcode.');
+              if (size != null && mounted) setState(() => _size = size);
+            },
+          ),
+        ]
+      : [
+          Text('Barcode $code: danach ${sizeText(_size)}'),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _busy ? null : () => setState(() => _size = null),
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Ändern'),
+            ),
+          ),
+        ];
+
   Widget _product(String label, Product p) => Row(
         children: [
           ProductImage(p.id, p.imageVersion),
@@ -192,6 +236,16 @@ class _MergeDialogState extends State<_MergeDialog> {
           ),
         ],
       );
+
+  /// Es gelten die Werte vom gebliebenen. Die des anderen sieht danach niemand mehr.
+  String? get _lostText {
+    final lost = [
+      if (_source.minimumStock > 0) 'Sollbestand ${_source.minimumStock}',
+      if (_source.idealStock case final ideal?) 'Idealbestand $ideal',
+    ];
+    if (lost.isEmpty) return null;
+    return '${lost.join(' und ')} von „${productTitle(_source)}“ ${lost.length == 1 ? 'fällt' : 'fallen'} weg.';
+  }
 
   String get _stockText {
     final more = _source.stock, after = 'danach sind es ${_target.stock + more} ${_target.unit}';

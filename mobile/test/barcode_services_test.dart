@@ -169,6 +169,58 @@ void main() {
     expect(Outbox().about(2, [rice]), hasLength(1));
   });
 
+  group('ein gemerktes Produkt mit einem Barcode, der jetzt zu einem anderen gehört', () {
+    setUp(() async {
+      backend
+        ..addProduct(crate, 'Cola Kasten', packageSize: 24)
+        ..stockUp(3, 24, '2031-08-01');
+      await OfflineCache.refresh();
+    });
+    Future<void> scan(String code) async {
+      await OfflineCache.remember((await ScanService().lookup(code)).product!);
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('ist auf einem anderen Handy aufgegangen: gescannt wird das gebliebene gemerkt, mit allen Packungen', () async {
+      backend.merge(1, 3);
+      await scan(crate);
+      backend.offline = true;
+      final (product, entries, _) = (await OfflineCache.find(crate))!;
+      expect((product.id, product.sizeOf(crate), product.stock), (1, 24, 24));
+      expect([for (final e in entries) (e.quantity, e.productName)], [(24, 'Cola')]);
+    });
+
+    test('reißt danach die Verbindung ab, findet der Barcode trotzdem schon das gebliebene', () async {
+      backend
+        ..merge(1, 3)
+        ..answers['/products'] = (503, {'detail': 'gleich'});
+      await scan(crate);
+      expect((await OfflineCache.find(crate))!.$1.id, 1);
+    });
+
+    test('gibt es das andere noch, bleibt es mit seinen übrigen Barcodes bekannt', () async {
+      backend
+        ..addBarcode(3, '4006381333962', 12)
+        ..products[2]['barcode'] = null
+        ..addBarcode(1, crate, 24);
+      await scan(crate);
+      backend.offline = true;
+      expect((await OfflineCache.find(crate))!.$1.id, 1);
+      expect((await OfflineCache.find('4006381333962'))!.$1.id, 3);
+    });
+
+    test('sonst wird nichts nachgeladen', () async {
+      final before = backend.sent('GET', '/products').length;
+      await scan(crate);
+      backend.products[2]['package_size'] = 12;
+      await scan(crate);
+      expect(backend.sent('GET', '/products'), hasLength(before));
+      expect(await known(crate), 12);
+    });
+  });
+
   group('Zusammenführen', () {
     setUp(() async {
       backend
@@ -212,6 +264,30 @@ void main() {
       await expectMerged();
     });
 
+    /// Zwischen Nachsehen und Bestätigen führt es jemand anders mit [into] zusammen.
+    Future<void> expectUnproven(int into, String message) async {
+      final products = ProductService();
+      final target = await products.getProduct(1), source = await products.getProduct(3);
+      backend.merge(into, 3);
+      await expectLater(mergeProducts(target, source),
+          throwsA(isA<FoodStockApiException>().having((e) => e.message, 'message', message)));
+    }
+
+    test('ist es woanders aufgegangen, gilt das nicht als erledigt', () async {
+      await expectUnproven(2, '„Cola Kasten“ gibt es nicht mehr. In „Cola“ ist es nicht aufgegangen.');
+      expect((await OfflineCache.readInventory())!.$1.where((e) => e.productId == 1).single.quantity, 2);
+    });
+
+    for (final into in [1, 2]) {
+      test('ohne Barcode lässt sich nicht feststellen, wo es aufgegangen ist: in $into', () async {
+        backend.products[2]['barcode'] = null;
+        await expectUnproven(
+            into,
+            '„Cola Kasten“ gibt es nicht mehr. Ob es in „Cola“ aufgegangen ist, lässt sich nicht feststellen. '
+            'Dort sind jetzt ${into == 1 ? 26 : 2} Stück im Bestand.');
+      });
+    }
+
     test('das Bild geht mit, die Datei des verschwundenen ist weg', () async {
       final root = ProductImages.root = Directory.systemTemp.createTempSync('bilder');
       addTearDown(() => root.deleteSync(recursive: true));
@@ -229,10 +305,9 @@ void main() {
       await jobs.add(ImageJob(id: 'bild', server: home, productId: 3, title: 'Cola Kasten'));
       await jobs.flush();
       expect(jobs.failed.single.error, 'Open Food Facts hat kein Bild zu diesem Produkt');
-      await merge();
-      expect(jobs.failed.single.productId, 1);
       backend.publicImages[bottle] = Uint8List(4);
-      await jobs.retry(jobs.failed.single);
+      await merge();
+      await jobs.flush();
       expect([...jobs.waiting, ...jobs.failed], isEmpty);
       expect(backend.images.keys, [1]);
     });
@@ -262,6 +337,52 @@ void main() {
       expect([for (final i in backend.inventory) (i['product_id'], i['quantity'])], [(1, 23), (1, 48)]);
       expect((await OfflineCache.find(crate))!.$1.id, 1);
     });
+
+    test('Buchungen aus einer älteren App ohne Barcode ziehen alle mit um', () async {
+      for (final take in ['eins', 'zwei']) {
+        await Outbox().book(PendingBooking(
+            server: home, createdAt: DateTime.now(), takeId: take, productId: 3, name: 'Cola Kasten', quantity: 1));
+      }
+      await mergedElsewhere();
+      await Outbox().flush();
+      expect(Outbox().waiting, isEmpty);
+      expect(backend.inventory.single['quantity'], 22);
+    });
+
+    for (final first in [false, true]) {
+      test('ein wartendes Bild geht mit${first ? ', auch wenn es schon abgelehnt war' : ''}', () async {
+        backend.publicImages[bottle] = Uint8List(4);
+        final images = ImageQueue();
+        await images.add(ImageJob(id: 'bild', server: home, productId: 3, title: 'Cola Kasten'));
+        await images.flush();
+        await Outbox().book(add(crate, product: 3, quantity: 24));
+        await mergedElsewhere();
+        if (first) {
+          backend.answers['/inventory'] = (503, {'detail': 'gleich'});
+          await images.flush();
+          expect(images.failed.single.error, 'Produkt nicht gefunden');
+          backend.answers.clear();
+        }
+        await Outbox().flush();
+        await images.flush();
+        expect([...images.waiting, ...images.failed], isEmpty);
+        expect(backend.images.keys, [1]);
+      });
+    }
+
+    for (final (what, booking, left) in [
+      ('Einlagern wird abgelehnt', () => add(crate, product: 3, quantity: 24), 24),
+      ('Auslagern geht noch', () => take(crate, product: 3), 23),
+    ]) {
+      test('ist das andere inzwischen entfernt: $what', () async {
+        await Outbox().book(booking());
+        await mergedElsewhere();
+        backend.products[0]['active'] = false;
+        await Outbox().flush();
+        expect(Outbox().waiting.firstOrNull?.error, left == 23 ? isNull : startsWith('Dieses Produkt wurde entfernt.'));
+        expect([for (final i in backend.inventory) (i['product_id'], i['quantity'])], [(1, left)]);
+      });
+    }
 
     test('scheitert die Suche danach, wartet die Buchung', () async {
       await Outbox().book(add(crate, product: 3, quantity: 24));

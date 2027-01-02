@@ -33,7 +33,8 @@ Future<Product> mergeProducts(Product target, Product source) async {
 }
 
 /// Ob es schon geschehen ist. Die Antwort kann verloren gehen, und ein zweiter
-/// Versuch fände [source] dann nicht mehr.
+/// Versuch fände [source] dann nicht mehr. Beleg sind seine Barcodes: Jemand anders
+/// kann es inzwischen auch mit einem dritten Produkt zusammengeführt haben.
 Future<Product?> _alreadyMerged(Product target, Product source) async {
   final products = ProductService();
   try {
@@ -42,10 +43,16 @@ Future<Product?> _alreadyMerged(Product target, Product source) async {
   } on FoodStockApiException catch (e) {
     if (e.statusCode != 404) return null;
   }
+  final Product now;
   try {
-    final now = await products.getProduct(target.id);
-    return source.barcodes.every(now.barcodes.contains) ? now : null;
+    now = await products.getProduct(target.id);
   } on FoodStockApiException catch (_) {
     return null;
   }
+  final codes = source.barcodes;
+  if (codes.isNotEmpty && codes.every(now.barcodes.contains)) return now;
+  throw FoodStockApiException(
+      404,
+      '„${source.name}“ gibt es nicht mehr. ${codes.isEmpty ? 'Ob es in „${now.name}“ aufgegangen ist, lässt sich '
+          'nicht feststellen. Dort sind jetzt ${now.stock} ${now.unit} im Bestand.' : 'In „${now.name}“ ist es nicht aufgegangen.'}');
 }

@@ -148,6 +148,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Änderung am Zoomknopf bleibt je Schritt erhalten.
   final _zoom = {_Step.barcode: 1.0, _Step.date: 2.0};
   int? _locationId;
+  bool _placeChosen = false; // Für diesen Artikel von Hand gewählt, dann gilt das vor seinem üblichen.
 
   /// null, solange sie nicht geladen sind. Dann wird nicht gebucht, sonst
   /// ginge der Lagerort stillschweigend verloren.
@@ -341,6 +342,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _done = _queued = _late = _half = null;
       _busy = false;
       _shooting = false;
+      _placeChosen = false;
       // Der Lagerort bleibt stehen: beim Auspacken landet oft vieles am selben Ort.
     });
     _ean.clear();
@@ -531,7 +533,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _quantity = quantityForSize(_quantity, from: 1, to: _savedSize, byHand: _byHand);
     }
     if (_mode == _Mode.stockIn && !_quantityChosen) _quantity = _size;
-    if (again) return; // Der Lagerort kann inzwischen von Hand gewählt sein.
+    if (again || _placeChosen && _hasLocation(_locationId)) return;
     final standard = product?.defaultStorageLocationId;
     if (_hasLocation(standard)) _locationId = standard;
   }
@@ -615,13 +617,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     });
   }
 
+  void _choosePlace(int? id) {
+    _locationId = id;
+    _placeChosen = true;
+  }
+
   Future<void> _addLocation() async {
     final name = await askForName(context, title: 'Neuer Lagerort');
     if (name == null) return;
     try {
       final created = await _locationService.create(name);
       await _loadLocations();
-      if (mounted) setState(() => _locationId = created.id);
+      if (mounted) setState(() => _choosePlace(created.id));
     } on FoodStockApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -1320,7 +1327,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                       for (final l in _locations ?? const <StorageLocation>[])
                         DropdownMenuItem(value: l.id, child: Text(l.name)),
                     ],
-                    onChanged: _busy ? null : (v) => setState(() => _locationId = v),
+                    onChanged: _busy ? null : (v) => setState(() => _choosePlace(v)),
                   ),
                 ),
               ),

@@ -338,6 +338,7 @@ class Outbox extends ChangeNotifier {
     }
     await _save();
     await OfflineCache.merge(old, product, b.server);
+    await _images.moveTo(id, gone: old);
     return id;
   }
 

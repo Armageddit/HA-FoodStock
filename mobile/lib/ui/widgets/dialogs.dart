@@ -6,6 +6,12 @@ import '../../models/package_size.dart';
 import '../../services/api_config.dart';
 import 'tab_loader.dart' show expiryText;
 
+/// Schließt die Seite oder den Dialog von [context] und gibt [result] zurück. Nach „Zurück“
+/// ist sie noch kurz zu sehen, dann träfe `pop` schon die Seite darunter.
+void closeWith<T>(BuildContext context, T result) {
+  if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, result);
+}
+
 /// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst.
 Future<bool> confirm(BuildContext context, String title, String text, String action) async =>
     await showDialog<bool>(

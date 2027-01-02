@@ -135,12 +135,7 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
         reason: '${conflict.message}. Ist das dasselbe Produkt?');
     if (!mounted) return true;
     if (merged == null) return false;
-    _showMerged(merged);
-    // Gefragt war nach diesem Barcode, seine Größe gilt.
-    if (merged.product.sizeOf(code) != size) {
-      final info = _info!;
-      await _run(() => _products.setBarcodeSize(_product.id, code, size), '$info\nBarcode $code: ${sizeText(size)}.');
-    }
+    await _merged(merged, (code, size)); // Nach dieser Größe war gerade gefragt, sie gilt.
     return true;
   }
 
@@ -148,14 +143,25 @@ class _ProductBarcodesState extends State<ProductBarcodes> {
     setState(() => _error = _info = null);
     final merged = await Navigator.push(
         context, MaterialPageRoute<MergedProducts>(builder: (_) => MergeProductsPage(target: _product)));
-    if (merged != null && mounted) _showMerged(merged);
+    if (merged != null && mounted) await _merged(merged, merged.size);
   }
 
-  void _showMerged(MergedProducts merged) {
-    final (:product, :gone) = merged;
+  /// Zeigt, was jetzt hier enthalten ist, und setzt dann die genannte Packungsgröße.
+  Future<void> _merged(MergedProducts merged, (String, int)? size) async {
+    final product = merged.product;
     widget.onMerged(product);
-    setState(() => _info = '„${productTitle(gone)}“ ist jetzt hier enthalten. '
-        'Im Bestand sind ${product.stock} ${product.unit}.');
+    final done = '„${productTitle(merged.gone)}“ ist jetzt hier enthalten. '
+        'Im Bestand sind ${product.stock} ${product.unit}.';
+    setState(() => _info = done);
+    final (code, count) = size ?? ('', 0);
+    if (size == null || product.sizeOf(code) == count) return;
+    await _run(() => _products.setBarcodeSize(product.id, code, count), '$done\nBarcode $code: ${sizeText(count)}.');
+    if (!mounted || _error == null) return;
+    setState(() {
+      _info = done;
+      _error = 'Nur die Packungsgröße $count ist noch nicht eingetragen: $_error\n'
+          'Du kannst sie oben beim Barcode $code ändern.';
+    });
   }
 
   Future<void> _resize(ProductBarcode extra) async {

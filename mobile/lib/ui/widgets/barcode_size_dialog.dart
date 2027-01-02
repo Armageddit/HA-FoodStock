@@ -21,11 +21,11 @@ Future<int?> askBarcodeSize(BuildContext context, {required String title, requir
               const SizedBox(height: 12),
               PackageQuestion(
                 suggestion: suggestion,
-                onAnswer: (size) => Navigator.pop(context, size),
+                onAnswer: (size) => closeWith(context, size),
                 onOther: () async {
                   final size = await askPackageSize(context,
                       current: null, note: 'FoodStock merkt sich die Zahl für diesen Barcode.');
-                  if (size != null && context.mounted) Navigator.pop(context, size);
+                  if (size != null && context.mounted) closeWith(context, size);
                 },
               ),
             ],

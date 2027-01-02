@@ -13,7 +13,9 @@ import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/ui/history_page.dart';
+import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
+import 'package:foodstockmobile/ui/product_page.dart';
 import 'package:foodstockmobile/ui/read_barcode_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -107,11 +109,20 @@ void main() {
       ];
   Finder inDialog(Finder what) => find.descendant(of: find.byType(AlertDialog), matching: what);
 
+  /// Der Knopf mit der Aufschrift [text]. Zwei Finger können ihn im selben Augenblick
+  /// auslösen, noch bevor er gesperrt ist. Mit zweimal `tap` lässt sich das nicht nachstellen.
+  void pressTwice(WidgetTester t, Finder text) {
+    final button = t.widget<ButtonStyleButton>(
+        find.ancestor(of: text.last, matching: find.bySubtype<ButtonStyleButton>()).first);
+    button.onPressed!();
+    button.onPressed!();
+  }
+
   /// Danach löscht die App die Datei vom Bild, und das geht im Test nur in `runAsync`.
-  Future<void> confirm(WidgetTester t) async {
+  Future<void> confirm(WidgetTester t, {bool twice = false}) async {
     await t.ensureVisible(inDialog(find.text('Zusammenführen')));
     await t.pumpAndSettle();
-    await t.tap(inDialog(find.text('Zusammenführen')));
+    twice ? pressTwice(t, inDialog(find.text('Zusammenführen'))) : await t.tap(inDialog(find.text('Zusammenführen')));
     for (var i = 0; i < 5; i++) {
       await t.pump();
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -232,6 +243,56 @@ void main() {
       await answer(t, 12);
       expect(extra().last, (crate, 12));
       expect(hw.maxOpen, 1);
+    });
+
+    testWidgets('nach „Zurück“ zählt kein Barcode mehr, der gerade noch erkannt wird', (t) async {
+      await show(t, const ProductListPage());
+      await tap(t, find.text('Hof Cola'));
+      await t.enterText(find.widgetWithText(TextField, 'Name'), 'Cola Zero');
+      await tap(t, find.text('Barcodes'));
+      await openCamera(t);
+      ocr.nextBarcode = crate;
+      hw.frame();
+      await t.pump(const Duration(milliseconds: 30));
+      await t.tap(find.byTooltip('Back'));
+      await t.pump();
+      for (var i = 0; i < 3; i++) {
+        await t.pump(const Duration(milliseconds: 30));
+        expect(hw.openNow, 1, reason: 'die Seite ist noch nicht ganz weg');
+        hw.frame();
+      }
+      await t.pumpAndSettle();
+      expect(find.byType(ReadBarcodePage), findsNothing);
+      expect(find.byType(ProductPage), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Cola Zero'), findsOneWidget);
+      expect(find.textContaining('Wie viele Stück'), findsNothing);
+      expect(hw.openNow, 0);
+    });
+
+    testWidgets('zweimal im selben Augenblick ausgelöst geschieht alles nur einmal', (t) async {
+      await openBarcodes(t);
+      await t.ensureVisible(find.text('Barcode hinzufügen'));
+      await t.pumpAndSettle();
+      pressTwice(t, find.text('Barcode hinzufügen'));
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(ReadBarcodePage, skipOffstage: false), findsOneWidget);
+      expect(hw.maxOpen, 1);
+
+      final field = find.widgetWithText(TextField, 'Oder von Hand eingeben');
+      await t.enterText(field, crate);
+      final submit = t.widget<TextField>(field).onSubmitted!;
+      submit(crate);
+      submit(crate);
+      await t.pumpAndSettle();
+      expect(find.byType(ProductPage), findsOneWidget);
+
+      pressTwice(t, find.text('6'));
+      await t.pumpAndSettle();
+      expect(find.byType(ProductPage), findsOneWidget);
+      expect(extra(), [(six, 6), (crate, 6)]);
+      expect(backend.sent('POST', '/products/1/barcodes'), hasLength(1));
     });
 
     testWidgets('einen schon eingetragenen nimmt die App nicht noch einmal', (t) async {
@@ -362,11 +423,110 @@ void main() {
 
       await type(t, crate);
       await answer(t, 24);
+      expect(find.text('Wie viele Stück sind in einer Packung?'), findsNothing, reason: 'gerade beantwortet');
       await confirm(t);
       expect(extra(), [(six, 6), (crate, 24)], reason: 'die eben genannte Größe gilt');
       expect(backend.products, hasLength(2));
       expect(find.textContaining('ist jetzt hier enthalten'), findsOneWidget);
       expect(find.text('3 Barcodes mit 1, 6 und 24 Stück'), findsOneWidget);
+    });
+
+    /// Öffnet die Rückfrage zum Kasten.
+    Future<void> askCrate(WidgetTester t, {double text = 1.15, ThemeData? theme}) async {
+      await openBarcodes(t, text: text, theme: theme);
+      await tap(t, find.text(mergeButton));
+      await tap(t, find.text('Hof Cola Kasten'));
+    }
+
+    const question = 'Wie viele Stück sind in einer Packung?';
+    const merged = '„Hof Cola Kasten“ ist jetzt hier enthalten. Im Bestand sind 27 Stück.';
+    Finder button(String text) => find.ancestor(of: inDialog(find.text(text)), matching: find.bySubtype<ButtonStyleButton>());
+
+    testWidgets('zweimal im selben Augenblick bestätigt geht ein Auftrag raus', (t) async {
+      await askCrate(t);
+      await confirm(t, twice: true);
+      expect(backend.sent('POST', '/products/1/merge'), hasLength(1));
+      expect(find.text(merged), findsOneWidget);
+      expect(find.byType(ProductPage), findsOneWidget);
+    });
+
+    testWidgets('steht das verschwindende mit 1 Stück da, lässt sich seine Packungsgröße nennen', (t) async {
+      backend.products[2]['package_size'] = 1;
+      await askCrate(t);
+      expect(find.textContaining('Der Barcode $crate steht dort mit 1 Stück pro Packung.'), findsOneWidget);
+      expect(t.widget<ButtonStyleButton>(button('Zusammenführen')).enabled, isTrue, reason: 'ohne Zwang');
+      await answer(t, 10);
+      expect(find.text(question), findsNothing);
+      expect(find.text('Barcode $crate: danach 10 Stück pro Packung'), findsOneWidget);
+      await tap(t, inDialog(find.text('Ändern')));
+      await answer(t, 24);
+      expect(find.text('Barcode $crate: danach 24 Stück pro Packung'), findsOneWidget);
+      await confirm(t);
+      expect(extra(), [(six, 6), (crate, 24)]);
+      expect(find.text('$merged\nBarcode $crate: 24 Stück pro Packung.'), findsOneWidget);
+      expect(find.text('3 Barcodes mit 1, 6 und 24 Stück'), findsOneWidget);
+    });
+
+    for (final size in [null, 1]) {
+      testWidgets('${size == null ? 'ohne Antwort' : 'mit der Antwort 1'} bleibt es bei 1', (t) async {
+        backend.products[2]['package_size'] = 1;
+        await askCrate(t);
+        if (size != null) await answer(t, size);
+        await confirm(t);
+        expect(extra(), [(six, 6), (crate, 1)]);
+        expect(find.text(merged), findsOneWidget);
+        expect(backend.sent('PATCH', '/products/1/barcodes/$crate'), isEmpty);
+      });
+    }
+
+    testWidgets('mit einer anderen Größe oder ohne Barcode fragt die App nicht danach', (t) async {
+      await askCrate(t);
+      expect(find.text(question), findsNothing);
+      await tap(t, find.text('Abbrechen'));
+      backend.products[2].addAll({'package_size': 1, 'barcode': null});
+      await tap(t, find.text('Hof Cola Kasten'));
+      expect(find.text('Verschwindet'), findsOneWidget);
+      expect(find.text(question), findsNothing);
+    });
+
+    testWidgets('klappt nur das Setzen der Packungsgröße nicht, steht beides da', (t) async {
+      backend.products[2]['package_size'] = 1;
+      await askCrate(t);
+      await answer(t, 6);
+      backend.failFor = '/products/1/barcodes/$crate';
+      await confirm(t);
+      expect(find.text(merged), findsOneWidget);
+      expect(find.textContaining('Nur die Packungsgröße 6 ist noch nicht eingetragen: Server nicht erreichbar'), findsOneWidget);
+      expect(extra(), [(six, 6), (crate, 1)]);
+      await tap(t, find.byTooltip('Barcode $crate ändern'));
+      await tap(t, find.text('Packungsgröße ändern'));
+      await t.enterText(inDialog(find.byType(TextField)), '6');
+      await t.pump();
+      await tap(t, find.text('OK'));
+      expect(extra().last, (crate, 6));
+    });
+
+    testWidgets('sagt auch, dass Soll- und Idealbestand wegfallen', (t) async {
+      await askCrate(t);
+      expect(find.textContaining('Sollbestand'), findsNothing);
+      for (final (soll, ideal, text) in [
+        (4, null, 'Sollbestand 4 von „Hof Cola Kasten“ fällt weg.'),
+        (4, 8, 'Sollbestand 4 und Idealbestand 8 von „Hof Cola Kasten“ fallen weg.'),
+      ]) {
+        await tap(t, find.text('Abbrechen'));
+        backend.products[2].addAll({'minimum_stock': soll, 'ideal_stock': ideal});
+        await tap(t, find.text('Hof Cola Kasten'));
+        expect(find.text(text), findsOneWidget);
+      }
+    });
+
+    testWidgets('ist es inzwischen woanders aufgegangen, wird nichts behauptet', (t) async {
+      await askCrate(t);
+      backend.merge(2, 3);
+      await confirm(t);
+      expect(find.text('„Cola Kasten“ gibt es nicht mehr. In „Cola“ ist es nicht aufgegangen.'), findsOneWidget);
+      await tap(t, find.text('Abbrechen'));
+      expect(find.text('Zusammenführen'), findsOneWidget, reason: 'zurück in der Auswahl');
     });
 
     PendingBooking waiting(String barcode) => PendingBooking(
@@ -458,6 +618,38 @@ void main() {
     });
   });
 
+  group('unter „Bestand“ gebucht', () {
+    setUp(() => backend
+      ..addProduct(crate, 'Cola Kasten', brand: 'Hof', packageSize: 24)
+      ..stockUp(3, 24, '2031-08-01'));
+
+    for (final only in [false, true]) {
+      testWidgets('findet es auch nach einem Zusammenführen sein Produkt${only ? ', nur mit weiterem Barcode' : ''}', (t) async {
+        if (only) {
+          backend
+            ..products[2]['barcode'] = null
+            ..addBarcode(3, crate, 24)
+            ..addBarcode(3, '4006381333962', 6);
+        }
+        await OfflineCache.refresh();
+        await show(t, const InventoryListPage(active: true));
+        await tap(t, find.text('Hof Cola Kasten'));
+        backend.offline = true;
+        await tap(t, find.text('1 verbraucht'));
+        expect(find.textContaining('wird später gesendet'), findsOneWidget);
+        expect(Outbox().waiting.single.barcode, crate);
+        backend
+          ..offline = false
+          ..merge(1, 3);
+        await OfflineCache.fetch(OfflineCache.products); // Danach kennt das Handy das alte nicht mehr.
+        await Outbox().flush();
+        expect(Outbox().waiting, isEmpty);
+        expect([for (final i in backend.inventory) (i['product_id'], i['quantity'])], [(1, 23)]);
+        await t.pumpWidget(const SizedBox());
+      });
+    }
+  });
+
   testWidgets('der Verlauf nennt das Zusammenführen, ohne „Rückgängig“', (t) async {
     backend
       ..addProduct(crate, 'Cola Kasten', brand: 'Hof')
@@ -475,7 +667,7 @@ void main() {
     testWidgets('schmal und mit großer Schrift ohne Überlauf, $name', (t) async {
       // Die Testschrift ist etwa doppelt so breit wie eine echte.
       backend
-        ..addProduct(crate, 'Erfrischungsgetränk mit Koffein im Kasten', brand: 'Hof Sonnenschein', packageSize: 24)
+        ..addProduct(crate, 'Erfrischungsgetränk mit Koffein im Kasten', brand: 'Hof Sonnenschein')
         ..stockUp(3, 240, '2031-08-01');
       await openBarcodes(t, text: 1.5, theme: theme);
       await type(t, crate);
@@ -483,7 +675,9 @@ void main() {
       expect(find.textContaining('240 Stück kommen dazu'), findsOneWidget);
       await tap(t, find.text('Abbrechen'));
       await tap(t, find.text(mergeButton));
+      backend.products[2].addAll({'minimum_stock': 48, 'ideal_stock': 240});
       await tap(t, find.textContaining('Erfrischungsgetränk'));
+      await answer(t, 24);
       await confirm(t);
       expect(find.textContaining('ist jetzt hier enthalten'), findsOneWidget);
     });

@@ -24,7 +24,6 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
 
   /// Mehrere Barcodes im Bild, aber weder angetippt noch einen in die Mitte gehalten.
   List<(String, BarcodeHit)> _choices = [];
-  bool _done = false;
   String? _error;
 
   @override
@@ -44,7 +43,7 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
   }
 
   void _start() {
-    if (_done || _choices.isNotEmpty) return;
+    if (_choices.isNotEmpty) return;
     _engine.camera.start();
     _engine.target = ScanTarget.barcode;
   }
@@ -63,10 +62,10 @@ class _ReadBarcodePageState extends State<ReadBarcodePage> with WidgetsBindingOb
     super.dispose();
   }
 
-  /// Kamera und Eingabe können fast gleichzeitig fertig sein, geschlossen wird nur einmal.
+  /// Geschlossen wird nur einmal, auch wenn Kamera und Eingabe fast gleichzeitig fertig
+  /// sind. Nach „Zurück“ kann noch ein Bild in Arbeit sein, auch das zählt nicht mehr.
   void _found(String code) {
-    if (!mounted || _done) return;
-    _done = true;
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
     HapticFeedback.mediumImpact();
     _engine.target = ScanTarget.none;
     _engine.camera.stop();

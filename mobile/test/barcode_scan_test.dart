@@ -10,6 +10,7 @@ import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/ui/link_barcode_page.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -304,6 +305,71 @@ void main() {
       await t.pumpAndSettle();
       expect(sixSize(), 4);
       expect(find.text('2 Packungen = 8 Stück'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('hat ihn inzwischen jemand mit einer anderen Größe eingetragen, bleibt die Zahl der Packungen', (t) async {
+      await open(t);
+      await type(t, six);
+      await tap(t, 'Ohne MHD');
+      await tap(t, 'Andere');
+      await tap(t, '4');
+      await tap(t, '+ Packung');
+      backend.addBarcode(1, six, 6);
+      await tap(t, link);
+      await t.pumpAndSettle();
+      await tap(t, 'Hof Cola');
+      await tap(t, 'Zuordnen');
+      await t.pumpAndSettle();
+      expect(find.text('2 Packungen = 12 Stück'), findsOneWidget);
+      expect(sixSize(), 6);
+      await close(t);
+    });
+
+    int? place(WidgetTester t) => t.widget<DropdownButton<int>>(find.byType(DropdownButton<int>)).value;
+
+    for (final chosen in [true, false]) {
+      testWidgets('der Lagerort ist danach ${chosen ? 'der von Hand gewählte' : 'der vom Produkt'}', (t) async {
+        await open(t);
+        await type(t, six);
+        await tap(t, 'Ohne MHD');
+        if (chosen) {
+          await t.ensureVisible(find.byType(DropdownButton<int>));
+          await t.tap(find.byType(DropdownButton<int>));
+          await t.pumpAndSettle();
+          await tap(t, 'Keller');
+          expect(place(t), 1);
+        }
+        await tap(t, link);
+        await t.pumpAndSettle();
+        await tap(t, 'Hof Cola');
+        await tap(t, '6');
+        await t.pumpAndSettle();
+        expect(place(t), chosen ? 1 : 2);
+        await tap(t, '6 Stück einlagern');
+        expect(backend.inventory.single['storage_location_id'], chosen ? 1 : 2);
+
+        // Von Hand gewählt gilt nur für diesen Artikel.
+        await type(t, six);
+        await tap(t, 'Ohne MHD');
+        expect(place(t), 2);
+        await close(t);
+      });
+    }
+
+    testWidgets('zweimal im selben Augenblick angetippt öffnet sich eine Auswahl', (t) async {
+      await open(t);
+      await type(t, six);
+      await tap(t, 'Ohne MHD');
+      final button = t.widget<ButtonStyleButton>(
+          find.ancestor(of: find.text(link), matching: find.bySubtype<ButtonStyleButton>()).first);
+      button.onPressed!();
+      button.onPressed!();
+      await t.pumpAndSettle();
+      expect(find.byType(LinkBarcodePage, skipOffstage: false), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.byType(LinkBarcodePage, skipOffstage: false), findsNothing);
       await close(t);
     });
 

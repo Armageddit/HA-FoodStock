@@ -44,7 +44,7 @@ class _LinkBarcodePageState extends State<LinkBarcodePage> {
     });
     try {
       final linked = await ProductService().addBarcode(product.id, widget.barcode, size);
-      if (mounted) Navigator.pop(context, linked.sizeOf(widget.barcode) ?? size);
+      if (mounted) closeWith(context, linked.sizeOf(widget.barcode) ?? size);
     } on FoodStockApiException catch (e) {
       if (!mounted) return;
       setState(() {

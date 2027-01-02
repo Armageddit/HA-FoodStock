@@ -477,6 +477,7 @@ void main() {
     expect((await ProductImages.load(url!, merged.id, merged.imageVersion!)).$1, isNotEmpty);
     expect((await OfflineCache.find(six))!.$1.id, target.id);
     await expectLater(products.getProduct(source.id), failsWith(404, ''));
+    expect((await products.setBarcodeSize(target.id, six, 8)).sizeOf(six), 8, reason: 'in der Rückfrage genannt');
     expect([for (final e in await inventory.getInventoryForProduct(target.id)) (e.quantity, e.expirationDate)],
         [(6, soon), (6, soon), (3, late)]);
 
@@ -497,6 +498,11 @@ void main() {
     expect((line.quantityDelta, line.reason, line.undone), (0, 'Zusammengeführt mit „Sechserpack $run“', null));
     expect(history.map((t) => t.productName).toSet(), {'Cola $run'});
     expect(history.where((t) => t.event == 'added').map((t) => t.quantityDelta).toList()..sort(), [3, 6, 6, 6]);
+
+    // Ohne Barcode gibt es später keinen Beleg mehr, dass es wirklich hier angekommen ist.
+    final plain = await products.createProduct(barcode: '', name: 'Ohne Barcode $run');
+    expect((await mergeProducts(target, plain)).stock, 19);
+    await expectLater(mergeProducts(target, plain), failsWith(404, 'lässt sich nicht feststellen'));
   }, skip: skip);
 
   // Läuft auch gegen FoodStock 1.0.2: --plain-name Verwaltung

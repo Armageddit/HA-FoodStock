@@ -43,8 +43,8 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   Ein „Foto“ ist das aktuelle Bild aus dem laufenden Bildstrom.
 - Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
 - Ein einzelner Barcode gilt sofort. Sind mehrere im Bild, markiert die Kamera alle (`BarcodeMarks`): Man tippt
-  einen an oder hält ihn eine Sekunde in der Mitte. Liegt zwei Sekunden lang keiner dort, kommt die Liste mit den
-  Namen. Das entscheidet `BarcodeVote`, geraten wird nie.
+  einen an oder hält ihn eine Sekunde in der Mitte. Liegt zwei Sekunden lang keiner dort oder wechselt es drei
+  Sekunden lang hin und her, kommt die Liste mit den Namen. Das entscheidet `BarcodeVote`, geraten wird nie.
 - Kleine Barcodes fehlen immer wieder in einzelnen Bildern. Sie zählen deshalb eine halbe Sekunde weiter mit, sonst
   flackern die Markierungen und der andere Barcode gilt plötzlich als einziger.
 - Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
@@ -84,7 +84,8 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
 - Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
   vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
 - Ist das gebuchte Produkt inzwischen in einem anderen aufgegangen (404), sucht `Outbox` es über den
-  Barcode und bucht dort. Die Kennung bleibt gleich.
+  Barcode und bucht dort. Die Kennung bleibt gleich. Deshalb gehört zu jeder Buchung ein Barcode, auch wenn
+  niemand gescannt hat.
 - Jede Buchung gehört zu ihrer Serveradresse und geht nie an eine andere.
 - Der Server bucht unter dem Namen, der beim Senden angemeldet ist. Hat jemand anderes gebucht,
   fragt die App deshalb vor der Anmeldung nach.
@@ -158,7 +159,12 @@ vor 1.0.7 nennt keine weiteren Barcodes (`extraBarcodes` ist dann null), und die
   Formular, Änderungen an den weiteren gelten sofort.
 - Zusammenführen (`mergeProducts`) löscht das andere Produkt auf dem Server und lässt sich nicht zurücknehmen.
   Vorher muss gesendet oder verworfen sein, was auf diesem Handy dafür wartet. Nach einer verlorenen Antwort
-  sieht die App nach, ob es schon geschehen ist. Ein zweiter Versuch fände das andere Produkt nicht mehr.
+  sieht die App nach, ob es schon geschehen ist. Ein zweiter Versuch fände das andere Produkt nicht mehr. Als
+  Beleg gelten nur dessen Barcodes: Es kann auch in einem dritten aufgegangen sein.
+- Steht das andere mit 1 Stück pro Packung da, lässt sich in der Rückfrage die richtige Größe nennen. Sie wird
+  danach in einer eigenen Anfrage gesetzt.
+- Gehört ein Barcode laut Server jetzt zu einem anderen Produkt als auf dem Handy gemerkt, nimmt
+  `OfflineCache.remember` das alte heraus und lädt Produkte und Bestand neu.
 
 ### Wartungsaufgaben
 

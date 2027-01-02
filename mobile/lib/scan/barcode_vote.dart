@@ -32,9 +32,18 @@ class _Seen {
 ///
 /// Ist nur einer im Bild, gilt er sofort. Sind es mehrere, stehen sie in [choice]
 /// zur Wahl, und der in der Mitte gilt erst, wenn er dort eine Weile bleibt. Liegt
-/// auf Dauer keiner in der Mitte, wird nachgefragt statt geraten.
+/// auf Dauer keiner in der Mitte oder immer wieder ein anderer, wird nachgefragt
+/// statt geraten.
 class BarcodeVote {
   static const hold = Duration(seconds: 1), ask = Duration(seconds: 2);
+
+  /// So lange darf die Wahl insgesamt dauern. Zwischen zwei dicht nebeneinander
+  /// wechselt die Mitte sonst endlos.
+  static const patience = Duration(seconds: 3);
+
+  /// Länger, als ein Bild je braucht. Dann stand die Kamera still, etwa weil die App
+  /// im Hintergrund war.
+  static const pause = Duration(seconds: 5);
 
   /// So lange zählt ein Barcode noch mit, wenn nur noch andere gelesen werden. Kleine
   /// und unscharfe fehlen immer wieder in einzelnen Bildern.
@@ -49,8 +58,8 @@ class BarcodeVote {
   /// weil der andere kurz nicht lesbar war.
   bool _choosing = false;
 
-  /// Seit wann sich [_aimed] und [_choosing] nicht geändert haben.
-  DateTime _since = DateTime(0);
+  /// Seit wann sich [_aimed] und [_choosing] nicht geändert haben, und seit wann [_choosing] gilt.
+  DateTime _since = DateTime(0), _started = DateTime(0);
 
   /// Das letzte Bild und das letzte, in dem etwas zu lesen war.
   DateTime _last = DateTime(0), _lastRead = DateTime(0);
@@ -70,8 +79,7 @@ class BarcodeVote {
   List<BarcodeHit>? add(List<BarcodeHit> hits) {
     final now = clock.now(), passed = now.difference(_last);
     _last = now;
-    // Die Kamera stand still, etwa weil die App im Hintergrund war. Diese Zeit zählt nicht als Halten.
-    if (passed > ask) reset();
+    if (_choosing && passed > pause) reset(); // Diese Zeit zählt nicht als Halten.
     if (hits.isEmpty) {
       // Ein leeres Bild sagt nichts, erst mehrere heißen, dass die Auswahl nicht mehr stimmt.
       if (now.difference(_lastRead) > keep && (_choosing || _seen.length > 1)) reset();
@@ -84,8 +92,10 @@ class BarcodeVote {
     // Ein Lesefehler kommt kaum zweimal, deshalb steht nur zur Wahl, was öfter zu lesen war.
     final sure = [for (final MapEntry(:key, :value) in _seen.entries) if (value.times > 1) BarcodeHit(key, value.box)];
     final choosing = _choosing || sure.length > 1;
-    if (aimed != _aimed) _aimedTimes = 0;
-    if (aimed != _aimed || choosing != _choosing) _since = now;
+    final same = aimed == _aimed;
+    if (!same) _aimedTimes = 0;
+    if (!same || choosing != _choosing) _since = now;
+    if (choosing && !_choosing) _started = now;
     if (read) _aimedTimes++;
     _aimed = aimed;
     _choosing = choosing;
@@ -94,8 +104,11 @@ class BarcodeVote {
       final waited = now.difference(_since);
       _choice = BarcodeChoice(
           sure, aimed, aimed == null ? 0 : (waited.inMilliseconds / hold.inMilliseconds).clamp(0, 1).toDouble());
-      if (aimed == null) return waited >= ask && sure.isNotEmpty ? sure : null;
-      return read && waited >= hold ? [BarcodeHit(aimed, _seen[aimed]!.box)] : null;
+      if (aimed != null && read && waited >= hold) return [BarcodeHit(aimed, _seen[aimed]!.box)];
+      if (sure.isEmpty || aimed != null && same) return null; // Wer gerade einen hinhält, wird nicht unterbrochen.
+      if (aimed == null && waited >= ask) return sure;
+      // Ist nur noch einer übrig, soll der andere nicht bloß kurz unlesbar gewesen sein.
+      return now.difference(_started) >= (sure.length > 1 ? patience : patience + ask) ? sure : null;
     }
     if (_seen.length > 1) return null;
     final MapEntry(:key, :value) = _seen.entries.single;
