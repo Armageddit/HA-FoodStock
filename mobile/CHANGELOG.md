@@ -25,11 +25,14 @@ Unterwegs ohne Verbindung nach Hause benutzbar. Am Server ändert sich nichts, e
 
 - **Geräte ohne Blitz**, zum Beispiel viele Tablets: Der Knopf für das Licht ist dort nicht mehr zu sehen. Er startete
   die Kamera jedes Mal neu.
+- **Sehr lange Namen aus Open Food Facts** werden gekürzt. Bisher konnten sie die App für viele Sekunden anhalten.
 
 ### Gut zu wissen
 
-- Ein alter Haken kommt nie nach dem Einlagern desselben Produkts an. Hat ein anderes Handy es inzwischen eingelagert,
-  gilt er nicht mehr. Das erkennt die App nur bei einem Server ab 1.0.5.
+- Ein alter Haken soll nicht für den nächsten Einkauf gelten. Lagerst du das Produkt später selbst ein, kommt er immer
+  davor an. Hat ein anderes Handy es inzwischen eingelagert, lässt die App ihn weg. Das erkennt sie nur bei einem Server
+  ab 1.0.5 und nur, solange davon noch etwas da ist. Ist schon wieder alles verbraucht, kann das Produkt als gekauft auf
+  der Liste stehen. Dann nimm den Haken weg.
 - Rezeptideen brauchen weiter eine Verbindung, den Text dafür schreibt der Server.
 - Nach dem Update fehlt die Einkaufsliste ohne Verbindung, bis die App einmal beim Server war.
 

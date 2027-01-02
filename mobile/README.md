@@ -140,11 +140,13 @@ Ein Haken geht über dieselbe Warteschlange (`Outbox.mark`), deshalb stimmt die 
 Buchungen desselben Artikels. Er ist ein `PendingBooking` mit `listStatus` und ändert keinen Bestand.
 
 - Je Produkt wartet nur der letzte Stand. Ein neuer Haken ersetzt den alten und stellt sich hinten an.
-- Ein alter Haken darf nie nach dem Einlagern desselben Produkts ankommen, sonst gälte er für den nächsten
-  Einkauf. Hängt er fest, wartet das Einlagern dahinter, auch wenn erst der Server den Barcode zuordnet.
+- Ein alter Haken soll nicht nach dem Einlagern desselben Produkts ankommen, sonst gälte er für den nächsten
+  Einkauf. Für dieses Handy ist das sicher: Hängt er fest, wartet das Einlagern dahinter, auch wenn erst der
+  Server den Barcode zuordnet.
 - Hat ein anderes Handy inzwischen eingelagert, sieht die App das vor dem Senden an `added_at` der
   Packungen (ab 1.0.5) und lässt den Haken weg. Weil die Uhren nicht gleich gehen müssen, zählt das erst
   zwei Minuten nach dem Abhaken. Was das Handy selbst davor eingelagert hat, ist ausgenommen (`storedAt`).
+  Nicht zu erkennen ist es, wenn das dort Eingelagerte schon wieder verbraucht ist: Dann gilt der alte Haken.
 - 404 heißt, es steht nicht mehr auf der Liste: still weglassen. Die App fragt dafür die Liste noch
   einmal ab, denn 404 antwortet auch ein fremder Server.
 - Haken haben keine Kennung, denn zweimal abhaken ändert nichts. Sie gehören auch keinem Benutzer.
@@ -159,6 +161,8 @@ später doch noch, gilt seine Antwort.
   `FoodStockApiClient.send`, dort kämen Anmeldung und Sprache dazu.
 - Nur https, nur `world.openfoodfacts.org`, keine Weiterleitung, 8 Sekunden, höchstens 256 KB, nur Barcodes
   mit richtiger Prüfziffer. Alles, was nicht wie eine Antwort von dort aussieht, zählt als nicht erreichbar.
+- Dort kann jeder etwas eintragen. `publicText` kürzt deshalb auf 255 Zeichen und entfernt Steuerzeichen, auch bei
+  Vorschlägen, die über den Server kommen.
 - `piecesIn` liest die Packungsgröße mit denselben Regeln wie `pieces` im Backend. Die Beispiele in den
   Tests sind auf beiden Seiten dieselben.
 - In Tests antwortet immer eine Attrappe.
