@@ -159,8 +159,11 @@ class _ProductImageSectionState extends State<ProductImageSection> {
     final whole = _photo ??
         await _run(l10n.pictureLoading, () async {
           await ServerVersion.require();
+          // Auf einem anderen Handy kann es inzwischen ein neues geben. Das alte darf es nicht ersetzen.
+          _version = (await _products.getProduct(_id)).imageVersion;
+          if (_version == null) throw FoodStockApiException(404, l10n.noPicture);
           final (bytes, current) = await ProductImages.load(ApiConfig.baseUrl, _id, _version!);
-          if (!current) throw FoodStockApiException(0, l10n.noConnection); // Sonst ersetzt ein altes das neue.
+          if (!current) throw FoodStockApiException(0, l10n.noConnection);
           return bytes;
         });
     if (whole == null || !mounted) return;

@@ -666,7 +666,7 @@
   "removePicture": "사진 삭제",
   "cropPicture": "사진 자르기",
   "crop": "자르기",
-  "cropHint": "상품만 보일 때까지 모서리나 가장자리를 끌어 주세요.",
+  "cropHint": "제품만 보일 때까지 모서리나 가장자리를 끌어 주세요.",
   "wholePicture": "전체 사진",
   "cropFailed": "사진을 자를 수 없습니다.",
   "fetchPicture": "Open Food Facts에서 사진 가져오기",
