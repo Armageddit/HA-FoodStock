@@ -94,12 +94,14 @@ class _ProductPageState extends State<ProductPage> {
   /// Holt den Bestand neu. Die Produktliste kann schon älter sein.
   /// Gibt die Fehlermeldung zurück, wenn das nicht klappt.
   Future<String?> _loadStock() async {
+    final before = _product;
     try {
       final product = await _products.getProduct(widget.product.id);
       final packages = await InventoryService().getInventoryForProduct(widget.product.id);
       if (mounted) {
         setState(() {
-          _product = product;
+          // Ein Barcode, der sich inzwischen geändert hat, ist neuer als diese Antwort.
+          if (identical(before, _product)) _product = product;
           _stock = product.stock;
           _surplus = product.surplus;
           _packages = packages;

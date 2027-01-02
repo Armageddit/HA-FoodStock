@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -465,6 +466,19 @@ void main() {
       expect(extra(), [(six, 6), (crate, 24)]);
       expect(find.text('$merged\nBarcode $crate: 24 Stück pro Packung.'), findsOneWidget);
       expect(find.text('3 Barcodes mit 1, 6 und 24 Stück'), findsOneWidget);
+    });
+
+    testWidgets('kommt der Bestand erst nach der neuen Packungsgröße an, bleibt sie stehen', (t) async {
+      backend.products[2]['package_size'] = 1;
+      await askCrate(t);
+      await answer(t, 24);
+      final slow = backend.slowReads['/inventory'] = Completer();
+      await confirm(t);
+      expect(extra(), [(six, 6), (crate, 24)]);
+      slow.complete();
+      await t.pumpAndSettle();
+      expect(find.text('3 Barcodes mit 1, 6 und 24 Stück'), findsOneWidget);
+      expect(find.text('Aktuell 27 Stück im Bestand', skipOffstage: false), findsOneWidget);
     });
 
     for (final size in [null, 1]) {
