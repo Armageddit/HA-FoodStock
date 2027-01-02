@@ -185,17 +185,17 @@ FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_
 Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend. Für
 die Buchungen ohne Verbindung steht ein kleiner Zwischenserver im Test, der die Verbindung kappt oder
 Antworten verschluckt. Tests für neuere Server überspringen sich bei einem älteren.
-Mit `-P appIdSuffix=.test` entsteht eine eigene App namens „FoodStock Test“ mit violettem Symbol. Die
-installierte App und ihre Anmeldung bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
+Mit `-P appIdSuffix=.geraetetest` entsteht dafür eine eigene App. Die normale App, die Testversion
+und ihre Anmeldungen bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
 deinstalliert am Ende die normale App.
 
 ```bash
 flutter build apk --release --target-platform android-arm64 -t integration_test/device_test.dart \
-  -P appIdSuffix=.test --dart-define=FOODSTOCK_TEST_URL=http://127.0.0.1:8055 \
+  -P appIdSuffix=.geraetetest --dart-define=FOODSTOCK_TEST_URL=http://127.0.0.1:8055 \
   --dart-define=FOODSTOCK_TEST_USER=... --dart-define=FOODSTOCK_TEST_PASSWORD=...
 adb reverse tcp:8055 tcp:8055
 adb install -r build/app/outputs/flutter-apk/app-release.apk
-adb shell pm grant com.foodstock.foodstockmobile.test android.permission.CAMERA
-adb shell am start -n com.foodstock.foodstockmobile.test/com.foodstock.foodstockmobile.MainActivity
+adb shell pm grant com.foodstock.foodstockmobile.geraetetest android.permission.CAMERA
+adb shell am start -n com.foodstock.foodstockmobile.geraetetest/com.foodstock.foodstockmobile.MainActivity
 adb logcat -s flutter
 ```
