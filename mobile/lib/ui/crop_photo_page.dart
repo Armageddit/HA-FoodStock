@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 
 import '../core/app_language.dart';
+import 'widgets/dialogs.dart' show closeWith;
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 
 /// Lässt [photo] zuschneiden. null, wenn es bleiben soll, wie es ist.
@@ -39,7 +40,7 @@ class _CropPhotoPageState extends State<CropPhotoPage> {
   Rect _part = _whole;
 
   Rect _from = _whole;
-  Offset _start = Offset.zero;
+  Offset _moved = Offset.zero;
   bool _left = false, _top = false, _right = false, _bottom = false, _move = false;
 
   @override
@@ -74,20 +75,22 @@ class _CropPhotoPageState extends State<CropPhotoPage> {
 
   void _grab(Offset at, Rect photo) {
     final r = _onScreen(photo);
-    bool near(double a, double b) => (a - b).abs() <= _reach;
+    // Nach innen höchstens ein Drittel, damit in der Mitte immer Platz zum Verschieben bleibt.
+    bool near(double inside, double size) => inside >= -_reach && inside <= min(_reach, size / 3);
     final inX = at.dx > r.left - _reach && at.dx < r.right + _reach;
     final inY = at.dy > r.top - _reach && at.dy < r.bottom + _reach;
-    _left = inY && near(at.dx, r.left) && at.dx - r.left <= r.right - at.dx; // der nähere, falls beide nah sind
-    _right = inY && near(at.dx, r.right) && !_left;
-    _top = inX && near(at.dy, r.top) && at.dy - r.top <= r.bottom - at.dy;
-    _bottom = inX && near(at.dy, r.bottom) && !_top;
+    _left = inY && near(at.dx - r.left, r.width);
+    _right = inY && near(r.right - at.dx, r.width);
+    _top = inX && near(at.dy - r.top, r.height);
+    _bottom = inX && near(r.bottom - at.dy, r.height);
     _move = !_left && !_right && !_top && !_bottom && r.contains(at);
     _from = _part;
-    _start = at;
+    _moved = Offset.zero;
   }
 
-  void _drag(Offset at, Rect photo) {
-    final dx = (at.dx - _start.dx) / photo.width, dy = (at.dy - _start.dy) / photo.height, f = _from;
+  void _drag(Offset step, Rect photo) {
+    _moved += step;
+    final dx = _moved.dx / photo.width, dy = _moved.dy / photo.height, f = _from;
     setState(() => _part = _move
         ? f.translate(dx.clamp(-f.left, 1 - f.right), dy.clamp(-f.top, 1 - f.bottom))
         : Rect.fromLTRB(
@@ -106,18 +109,19 @@ class _CropPhotoPageState extends State<CropPhotoPage> {
       );
 
   Future<void> _cut() async {
+    if (_cutting) return; // Zweimal getippt, bevor der Knopf gesperrt war.
     setState(() {
       _cutting = true;
       _failed = false;
     });
     Uint8List? cut;
     try {
-      cut = await compute(cutOut, (widget.photo, _part));
+      cut = await cutOut(widget.photo, _part);
     } catch (e) {
       debugPrint('Foto nicht zugeschnitten: $e');
     }
     if (!mounted) return;
-    if (cut != null) return Navigator.pop(context, cut);
+    if (cut != null) return closeWith(context, cut);
     setState(() {
       _cutting = false;
       _failed = true;
@@ -176,7 +180,7 @@ class _CropPhotoPageState extends State<CropPhotoPage> {
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down, // Es zählt, wo der Finger aufsetzt.
       onPanStart: _cutting ? null : (d) => _grab(d.localPosition, photo),
-      onPanUpdate: _cutting ? null : (d) => _drag(d.localPosition, photo),
+      onPanUpdate: _cutting ? null : (d) => _drag(d.delta, photo),
       child: CustomPaint(
         size: space,
         foregroundPainter: _Frame(photo, _onScreen(photo)),
@@ -223,19 +227,29 @@ class _Frame extends CustomPainter {
   bool shouldRepaint(_Frame old) => photo != old.photo || part != old.part;
 }
 
-/// Schneidet [job] aus: das Bild und der Ausschnitt von 0 bis 1, aufrecht gesehen. Läuft in einem
-/// eigenen Isolate. Was die Kamera sonst noch ins Foto geschrieben hat, etwa den Ort, fällt weg.
+/// Schneidet [part] aus, von 0 bis 1 und so, wie das Foto zu sehen ist: Gelesen wird es auf demselben
+/// Weg wie für den Bildschirm. Was sonst noch darin steht, etwa der Ort der Aufnahme, fällt weg.
 @visibleForTesting
-Uint8List cutOut((Uint8List, Rect) job) {
-  final (bytes, part) = job;
-  final image = img.decodeImage(bytes)!; // steht schon aufrecht, auch wenn es gedreht gespeichert ist
-  final x = (part.left * image.width).round(), y = (part.top * image.height).round();
+Future<Uint8List> cutOut(Uint8List photo, Rect part) async {
+  final codec = await ui.instantiateImageCodec(photo);
+  final image = (await codec.getNextFrame()).image;
+  final points = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
+  final job = (points, image.width, image.height, part);
+  codec.dispose();
+  image.dispose();
+  return compute(_encode, job);
+}
+
+Uint8List _encode((ByteData, int, int, Rect) job) {
+  final (points, width, height, part) = job;
+  final x = (part.left * width).round(), y = (part.top * height).round();
   final cut = img.copyCrop(
-    image,
+    img.Image.fromBytes(width: width, height: height, bytes: points.buffer, numChannels: 4),
     x: x,
     y: y,
-    width: max(1, (part.right * image.width).round() - x),
-    height: max(1, (part.bottom * image.height).round() - y),
-  )..exif = img.ExifData();
-  return cut.hasAlpha ? img.encodePng(cut) : img.encodeJpg(cut, quality: 90);
+    width: max(1, (part.right * width).round() - x),
+    height: max(1, (part.bottom * height).round() - y),
+  );
+  // JPEG kennt keine durchsichtigen Stellen, sie würden schwarz.
+  return cut.every((p) => p.a == 255) ? img.encodeJpg(cut, quality: 90) : img.encodePng(cut);
 }

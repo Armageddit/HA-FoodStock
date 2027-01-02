@@ -630,6 +630,21 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('hat ein anderes Handy das Bild geändert, wird das neue zugeschnitten oder keins', (t) async {
+      backend.setImage(1, jpeg(120));
+      await openProduct(t);
+      backend.setImage(1, jpeg(50, width: 800, height: 600));
+      await cropToRightHalf(t);
+      final now = img.decodeImage(backend.images[1]!)!;
+      expect([now.width, now.getPixel(9, 9).r], [closeTo(400, 2), closeTo(50, 4)]);
+
+      backend.setImage(1, null);
+      await tap(t, 'Zuschneiden');
+      expect(find.widgetWithText(MessageBox, 'Kein Bild.'), findsOneWidget);
+      expect(find.byType(CropPhotoPage), findsNothing);
+      expect(backend.images, isEmpty);
+    });
+
     testWidgets('ohne Verbindung wird kein altes Bild zugeschnitten', (t) async {
       backend.setImage(1, jpeg(120));
       await openProduct(t);
@@ -881,6 +896,8 @@ void main() {
         await tap(t, 'Foto aufnehmen');
         await cropToRightHalf(t);
         expect(pictures(t), [(200, 300)], reason: 'so steht es auch in der Vorschau');
+        await cropToRightHalf(t);
+        expect(pictures(t), [(200, 300)], reason: 'wieder vom ganzen Foto aus');
         await tap(t, '1 Stück einlagern');
         expect(img.decodeImage(backend.images[2]!)!.width, closeTo(200, 2));
         expect(kept(), isEmpty);

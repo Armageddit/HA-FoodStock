@@ -48,6 +48,7 @@ import 'package:foodstockmobile/ui/widgets/barcode_size_dialog.dart';
 import 'package:foodstockmobile/ui/widgets/correct_stock_dialog.dart';
 import 'package:foodstockmobile/ui/widgets/dialogs.dart';
 import 'package:foodstockmobile/ui/widgets/language_picker.dart';
+import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
@@ -210,7 +211,7 @@ void main() {
     'Neue Aufgabe': () => const MaintenanceFormPage(),
     'Aufgabe': () => const MaintenanceTaskPage(1),
     'Zusammenführen': () => MergeProductsPage(target: product),
-    'Zuschneiden': () => CropPhotoPage(Uint8List(0)),
+    'Zuschneiden': () => CropPhotoPage(img.encodeJpg(img.Image(width: 40, height: 30))),
     'OCR-Testlabor': () => const OcrTestbenchPage(),
     'Produkte': () => const ProductListPage(),
     'Produkt': () => ProductPage(product: product),

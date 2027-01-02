@@ -126,6 +126,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Bild zu einem neuen Produkt: eigenes Foto und was gewählt ist.
   Uint8List? _photo;
+  Uint8List? _wholePhoto; // vor dem Zuschneiden
   _Picture? _chosenPicture;
   bool get _hasPublicPicture => _lookup != _Lookup.known && (_product?.remoteImageUrl ?? '').isNotEmpty;
   _Picture get _picture => !_asksForPicture
@@ -332,7 +333,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _byHand = false;
       _savedSize = 1;
       _chosenSize = _sizeHint = null;
-      _photo = _chosenPicture = null;
+      _photo = _wholePhoto = _chosenPicture = null;
       _stock = 0;
       _date = null;
       _noDate = false;
@@ -717,14 +718,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (run != _run) return;
       _error = error ?? _error;
       if (photo == null) return;
-      _photo = photo;
+      _photo = _wholePhoto = photo;
       _chosenPicture = _Picture.photo;
     });
     _syncCamera();
   }
 
   Future<void> _cropPicture() async {
-    final run = _run, cut = await cropPhoto(context, _photo!);
+    final run = _run, cut = await cropPhoto(context, _wholePhoto!);
     if (cut != null && mounted && run == _run) setState(() => _photo = cut);
   }
 
