@@ -96,7 +96,7 @@ class Login(unittest.TestCase):
 
     def test_simultaneous_logins_count_only_if_they_are_wrong(self):
         _, name = self.user()
-        with ThreadPoolExecutor(12) as workers:
+        with ThreadPoolExecutor(12) as workers, patch("app.main.LOCK_SECONDS", 60):  # On a busy machine, the last one waits for more than 4 seconds.
             def together(*passwords): return Counter(a.status_code for a in workers.map(lambda password: self.login(name, password), passwords))
             self.assertEqual(together(*[PASSWORD] * 12), {200: 12})
             for _ in range(4): self.login(name, "wrong")

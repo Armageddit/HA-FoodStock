@@ -24,10 +24,10 @@ os.environ.update(
 
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import NullPool, create_engine, text  # noqa: E402
+from sqlalchemy import NullPool, create_engine, inspect, text  # noqa: E402
 
-from app.database import SessionLocal, engine  # noqa: E402
-from app.main import DATA_DIR, app, book, product_out  # noqa: E402
+from app.database import SessionLocal, create_tables, engine  # noqa: E402
+from app.main import BARCODE_LOCK, DATA_DIR, app, book, products_out, saved  # noqa: E402
 from app.models import User  # noqa: E402
 
 ROUNDS = 15
@@ -222,8 +222,22 @@ class AtTheSameTime(unittest.TestCase):
             for request in (("POST", f"{path}/done", {}), ("POST", f"{path}/history/1/undo", None), ("PATCH", path, {"name": "x"}), ("DELETE", path, None)):
                 with self.subTest(request[:2]):
                     answer = self.workers.submit(self.send, *request).result(timeout=20)
-                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": "Die Aufgabe wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}))
+                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": "Die Aufgabe wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.", "code": "task_busy"}))
         self.assertEqual(self.http.post(f"{path}/done", json={}).status_code, 200); self.http.delete(path)
+
+    def test_a_new_table_does_not_wait_without_an_end(self):
+        """Another program changes a product and forgets to save, while the first start after an update creates product_barcodes."""
+        p = self.product()
+        with engine.begin() as db: db.execute(text("drop table product_barcodes"))
+        try:
+            with patch("app.database.START_LOCK_SECONDS", 1), self.other_connection() as db:
+                db.execute(text(f"update products set name = 'offen' where id = {p}"))
+                waiting = self.workers.submit(create_tables)
+                try: self.assertRaisesRegex(RuntimeError, "nichts geändert. Ein anderes Programm blockiert eine Tabelle.*pgAdmin", waiting.result, timeout=20)
+                except TimeoutError: self.stands_still()
+            self.assertFalse(inspect(engine).has_table("product_barcodes"))
+        finally: create_tables()
+        self.assertEqual(self.http.post(f"/products/{p}/barcodes", json={"barcode": str(next(self.numbers))}).status_code, 201)
 
     def test_a_waiting_request_never_stops_the_server(self):
         p = self.product(barcode=str(next(self.numbers)))
@@ -253,7 +267,7 @@ class AtTheSameTime(unittest.TestCase):
                     with self.other_connection() as db: db.execute(text(f"select 1 from products where id = {p} for update nowait"))
 
     def test_nothing_waits_for_a_product_without_an_end(self):
-        p = self.product(minimum_stock=1); busy = {"detail": "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}
+        p = self.product(minimum_stock=1); busy = {"detail": "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.", "code": "product_busy"}
         with patch("app.main.LOCK_SECONDS", 1), self.other_connection() as db:
             db.execute(text(f"select 1 from products where id = {p} for update"))
             for request in (
@@ -271,8 +285,8 @@ class AtTheSameTime(unittest.TestCase):
         with self.other_connection() as db, patch("app.main.LOCK_SECONDS", 1):
             def out(*args):
                 """Runs after the image is saved, right before the old file is removed: now somebody else has the lock."""
-                db.execute(text(f"select 1 from products where id = {p} for update")); return product_out(*args)
-            with patch("app.main.product_out", out), self.assertLogs("uvicorn.error", "WARNING"): answer = self.workers.submit(self.send, "POST", f"/products/{p}/image", None, IMAGES[1]).result(timeout=20)
+                stored = saved(*args); db.execute(text(f"select 1 from products where id = {p} for update")); return stored
+            with patch("app.main.saved", out), self.assertLogs("uvicorn.error", "WARNING"): answer = self.workers.submit(self.send, "POST", f"/products/{p}/image", None, IMAGES[1]).result(timeout=20)
         self.assertEqual((answer.status_code, answer.json()["image_path"]), (200, f"products/{p}.jpg"))
         self.assertEqual(self.http.get(f"/products/{p}/image").headers["content-type"], "image/jpeg")
 
@@ -282,6 +296,83 @@ class AtTheSameTime(unittest.TestCase):
             self.assertEqual(self.together(*[("POST", "/products", {"name": "x", "barcode": number})] * 3, ("PATCH", f"/products/{other}", {"name": "x", "barcode": number}))["409"], 3)
             self.assertEqual(self.together(*[("POST", "/storage-locations", {"name": number})] * 3), {"201": 1, "409": 2})
             self.assertEqual(self.together(*[("POST", "/users", {"username": f"u{number}", "password": "only-for-tests"})] * 3), {"201": 1, "409": 2})
+
+    def test_a_barcode_is_given_to_one_product(self):
+        """As the main one or as a further one, whoever is first."""
+        for _ in range(ROUNDS):
+            number = str(next(self.numbers)); products = [self.product() for _ in range(5)]
+            total = self.together(
+                *[("POST", f"/products/{p}/barcodes", {"barcode": number, "package_size": 6}) for p in products[:3]],
+                ("POST", "/products", {"name": "x", "barcode": number}), *[("PATCH", f"/products/{p}", {"name": "x", "barcode": number}) for p in products[3:]],
+            )
+            self.assertEqual((total["201"] + total["200"], total["409"]), (1, 5), total)
+            owners = [p["id"] for p in self.http.get("/products").json() if number in (p["barcode"], *(b["barcode"] for b in p["extra_barcodes"]))]
+            self.assertEqual(owners, [self.http.get(f"/scan/{number}").json()["product"]["id"]])
+
+    def test_the_same_barcode_is_added_once(self):
+        for _ in range(ROUNDS):
+            number = str(next(self.numbers)); p = self.product()
+            self.assertEqual(self.together(*[("POST", f"/products/{p}/barcodes", {"barcode": number})] * 4), {"201": 1, "200": 3})
+
+    def test_bookings_while_their_product_is_merged(self):
+        """Each of them is either booked and moved along, or refused. The same goes for repetitions."""
+        refused = 0
+        for turn in range(ROUNDS):
+            pair = [self.product(minimum_stock=90) for _ in range(2)]; target, source = pair if turn % 2 else pair[::-1]
+            packages = [self.add(p, 10) for p in pair]; number = str(next(self.numbers)); self.http.patch(f"/products/{source}", json={"name": "x", "barcode": number})
+            bookings = [
+                ("POST", "/inventory", {"product_id": source, "quantity": 5, "barcode": number, "package_size": 5}), ("POST", f"/products/{source}/consume", {"quantity": 2}), ("POST", f"/products/{source}/consume", {"quantity": 1, "inventory_id": packages[pair.index(source)]}),
+                ("POST", f"/products/{source}/correct", {"quantity_delta": 3, "reason": "gezählt"}), ("POST", f"/products/{target}/consume", {"quantity": 4}),
+            ]
+            for _, _, body in bookings: body["client_operation_id"] = str(uuid4())
+            merge = ("POST", f"/products/{target}/merge", {"source_id": source}); order = bookings[:]; order.insert(turn % 3, merge)
+            answers = [a.status_code for a in self.workers.map(lambda request: self.send(*request), order, timeout=30)]; self.assertEqual(answers.pop(turn % 3), 200)
+            self.assertLessEqual(set(answers), {200, 201, 404}); self.assertEqual(answers[-1], 200); refused += answers.count(404)
+            stock = 20 + sum(change for change, status in zip((5, -2, -1, 3, -4), answers) if status != 404)
+            self.assertEqual((self.stock(target), sum(self.entries(target).values()), self.shopping(target), self.shopping(source)), (stock, stock, 90 - stock, None))
+            self.assertEqual([self.send(*request).status_code for request in bookings], answers); self.assertEqual(self.stock(target), stock)
+            self.assertEqual(self.http.get(f"/scan/{number}").json()["package_size"], 5 if answers[0] == 201 else 1)
+        self.assertGreater(refused, 0)
+
+    def test_merging_in_all_directions(self):
+        for _ in range(ROUNDS):
+            a, b, c = products = [self.product(barcode=str(next(self.numbers))) for _ in range(3)]
+            for p in products: self.add(p, 2)
+            total = self.together(*[("POST", f"/products/{target}/merge", {"source_id": source}) for target, source in ((a, b), (b, a), (b, c), (c, b), (c, a), (a, c))])
+            self.assertEqual(total, {"200": 2, "404": 4})
+            left, = [p for p in self.http.get("/products").json() if p["id"] in products]; self.assertEqual((left["stock"], len(left["extra_barcodes"])), (6, 2))
+
+    def test_undoing_and_changing_while_merging(self):
+        for turn in range(ROUNDS):
+            number = str(next(self.numbers)); pair = [self.product() for _ in range(2)]; target, source = pair if turn % 2 else pair[::-1]; self.http.patch(f"/products/{source}", json={"name": "x", "barcode": number})
+            self.add(source, 2); self.add(source, 3); self.http.post(f"/products/{source}/consume", json={"quantity": 4}); self.send("POST", f"/products/{source}/image", None, IMAGES[0])
+            line = next(t["Transaction"]["id"] for t in self.http.get("/transactions").json() if t["Transaction"]["product_id"] == source and t["Transaction"]["event"] == "consumed")
+            requests = [("POST", f"/transactions/{line}/undo", None), ("POST", f"/products/{target}/merge", {"source_id": source}), ("POST", f"/products/{source}/image", None, IMAGES[1]), ("PATCH", f"/products/{source}", {"name": "y", "minimum_stock": 1}), ("DELETE", f"/products/{source}", None), ("POST", "/products", {"name": "z", "barcode": number})]
+            total = self.together(*requests)
+            self.assertLessEqual(set(total), {"200", "200 undone", "200 deactivated", "404", "409"}, total); self.assertEqual(total["409"], 1)
+            self.assertIn(self.send("POST", f"/transactions/{line}/undo", None).json()["status"], ("undone", "already_applied")); self.assertEqual(self.stock(target), 5)
+            self.assertEqual(self.http.get(f"/products/{target}/image").status_code, 200); self.assertEqual(list((DATA_DIR / "products").glob(f"{source}.*")), [])
+
+    def test_the_answer_is_read_before_others_can_merge_the_product(self):
+        p, other, number = self.product(), self.product(), str(next(self.numbers))
+        with self.other_connection() as db:
+            def out(*args):
+                self.assertIsNone(db.execute(text(f"select 1 from products where id = {p} for update skip locked")).first()); db.rollback(); return products_out(*args)
+            with patch("app.main.products_out", out):
+                for request in (("PATCH", f"/products/{p}", {"name": "x"}), ("POST", f"/products/{p}/barcodes", {"barcode": number}), ("PATCH", f"/products/{p}/barcodes/{number}", {"package_size": 6}), ("DELETE", f"/products/{p}/barcodes/{number}", None), ("POST", f"/products/{p}/image", None, IMAGES[0]), ("DELETE", f"/products/{p}/image", None), ("POST", f"/products/{p}/merge", {"source_id": other})):
+                    with self.subTest(request[:2]): self.assertLess(self.workers.submit(self.send, *request).result(timeout=20).status_code, 300)
+
+    def test_nothing_waits_for_the_barcodes_without_an_end(self):
+        p, other, number = self.product(), self.product(), str(next(self.numbers))
+        with patch("app.main.LOCK_SECONDS", 1), self.other_connection() as db:
+            db.execute(text(f"select pg_advisory_xact_lock({BARCODE_LOCK})"))
+            for request, what in ((("POST", "/products", {"name": "x", "barcode": number}), "Ein anderes Produkt"), (("PATCH", f"/products/{p}", {"name": "x", "barcode": number}), "Das Produkt"), (("POST", f"/products/{p}/barcodes", {"barcode": number}), "Das Produkt"), (("POST", f"/products/{p}/merge", {"source_id": other}), "Das Produkt")):
+                with self.subTest(request[:2]):
+                    answer = self.workers.submit(self.send, *request).result(timeout=20)
+                    self.assertEqual((answer.status_code, answer.json()), (503, {"detail": f"{what} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.", "code": "product_busy" if what == "Das Produkt" else "other_product_busy"}))
+            # Whoever assigns no barcode does not wait at all.
+            for request in (("POST", "/products", {"name": "x"}), ("PATCH", f"/products/{p}", {"name": "x"}), ("POST", "/inventory", {"product_id": p, "barcode": number, "package_size": 2})): self.assertLess(self.workers.submit(self.send, *request).result(timeout=20).status_code, 300)
+        self.assertEqual(self.http.post("/products", json={"name": "x", "barcode": number}).status_code, 201)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,46 @@
+configuration:
+  database_host:
+    name: "Database: indirizzo"
+    description: "Nome con cui il database è raggiungibile, per esempio il componente aggiuntivo TimescaleDB."
+  database_port:
+    name: "Database: porta"
+    description: "Di solito 5432."
+  database_name:
+    name: "Database: nome"
+    description: "Nome del database in cui viene salvato tutto."
+  database_user:
+    name: "Database: utente"
+    description: "Utente del database. Non è quello per accedere all’app."
+  database_password:
+    name: "Database: password"
+    description: "Password del database. Non è quella per accedere all’app."
+  jwt_secret:
+    name: "Chiave segreta"
+    description: "Chiave segreta: almeno 32 caratteri casuali. Protegge gli accessi, nessuno deve digitarla. Dopo una modifica tutti devono accedere di nuovo."
+  initial_admin_username:
+    name: "Amministratore: nome utente"
+    description: "Nome utente per accedere all’app. Se non esiste ancora, viene creato all’avvio come amministratore. Gli utenti esistenti restano."
+  initial_admin_password:
+    name: "Amministratore: password"
+    description: "Password per accedere all’app, almeno 12 caratteri. Se l’utente esiste già, vale solo insieme all’opzione successiva. Dopo l’accesso va cancellata da qui."
+  reset_admin_password:
+    name: "Amministratore: reimpostare la password"
+    description: "Password dimenticata? Inserire sopra il nome utente e una nuova password, attivare questa opzione, salvare e riavviare. L’utente sarà di nuovo attivo e amministratore. Poi disattivarla, altrimenti a ogni riavvio vale di nuovo la password indicata sopra."
+  jwt_expires_hours:
+    name: "Restare connessi: ore"
+    description: "Durata di un accesso. 168 ore sono 7 giorni."
+  expiring_days:
+    name: "In scadenza: numero di giorni"
+    description: "Con quanti giorni di anticipo un articolo risulta in scadenza e una manutenzione da fare presto. Vale per i sensori e il messaggio quotidiano."
+  notification_enabled:
+    name: "Messaggio quotidiano"
+    description: "Segnalare una volta al giorno ciò che è scaduto, in scadenza o richiede manutenzione."
+  notification_time:
+    name: "Ora del messaggio quotidiano"
+    description: "Per esempio 08:00. Se a quell’ora il componente aggiuntivo non è in funzione, il messaggio arriva dopo l’avvio."
+  notification_service:
+    name: "Servizio per il messaggio quotidiano"
+    description: "Vuoto: notifica in Home Assistant. Per il telefono, per esempio notify.mobile_app_telefono."
+  language:
+    name: "Lingua"
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands. Vale per i nomi dei sensori, il messaggio quotidiano e il registro. Nell’app e nell’interfaccia web ognuno sceglie la propria lingua."

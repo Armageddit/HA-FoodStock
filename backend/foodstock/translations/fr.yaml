@@ -1,0 +1,46 @@
+configuration:
+  database_host:
+    name: "Base de données : adresse"
+    description: "Nom sous lequel la base de données est joignable, par exemple le module TimescaleDB."
+  database_port:
+    name: "Base de données : port"
+    description: "Normalement 5432."
+  database_name:
+    name: "Base de données : nom"
+    description: "Nom de la base de données dans laquelle tout est enregistré."
+  database_user:
+    name: "Base de données : utilisateur"
+    description: "Utilisateur de la base de données. Ce n’est pas celui qui sert à se connecter à l’application."
+  database_password:
+    name: "Base de données : mot de passe"
+    description: "Mot de passe de la base de données. Ce n’est pas celui qui sert à se connecter à l’application."
+  jwt_secret:
+    name: "Clé secrète"
+    description: "Clé secrète : au moins 32 caractères aléatoires. Elle protège les connexions, personne ne doit la saisir. Après une modification, tout le monde doit se reconnecter."
+  initial_admin_username:
+    name: "Administrateur : nom d’utilisateur"
+    description: "Nom d’utilisateur pour se connecter à l’application. S’il n’existe pas encore, il est créé comme administrateur au démarrage. Les utilisateurs existants sont conservés."
+  initial_admin_password:
+    name: "Administrateur : mot de passe"
+    description: "Mot de passe pour se connecter à l’application, au moins 12 caractères. Si l’utilisateur existe déjà, il ne s’applique qu’avec l’option suivante. Veuillez l’effacer ici après la connexion."
+  reset_admin_password:
+    name: "Administrateur : redéfinir le mot de passe"
+    description: "Mot de passe oublié ? Saisissez ci-dessus le nom d’utilisateur et un nouveau mot de passe, activez cette option, enregistrez et redémarrez. L’utilisateur est alors de nouveau actif et administrateur. Désactivez-la ensuite, sinon le mot de passe ci-dessus s’applique de nouveau à chaque redémarrage."
+  jwt_expires_hours:
+    name: "Rester connecté : heures"
+    description: "Durée d’une connexion. 168 heures correspondent à 7 jours."
+  expiring_days:
+    name: "Bientôt périmé : nombre de jours"
+    description: "Nombre de jours à l’avance pour signaler un article bientôt périmé ou un entretien à faire bientôt. S’applique aux capteurs et au message quotidien."
+  notification_enabled:
+    name: "Message quotidien"
+    description: "Signaler une fois par jour ce qui est périmé, bientôt périmé ou à entretenir."
+  notification_time:
+    name: "Heure du message quotidien"
+    description: "Par exemple 08:00. Si le module n’est pas en marche à cette heure, le message arrive après le démarrage."
+  notification_service:
+    name: "Service pour le message quotidien"
+    description: "Vide : notification dans Home Assistant. Pour un téléphone, par exemple notify.mobile_app_telephone."
+  language:
+    name: "Langue"
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands. S’applique aux noms des capteurs, au message quotidien et au journal. Dans l’application et dans l’interface web, chacun choisit sa propre langue."

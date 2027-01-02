@@ -48,6 +48,8 @@ Das Add-on legt vier Sensoren an, mit Wartungsaufgaben sechs, und hält sie aktu
 
 Die beiden Sensoren für die Wartung erscheinen erst, wenn in der App die erste Aufgabe angelegt ist.
 
+Die Option `language` ändert nur die angezeigten Namen der Sensoren und ihre Einheit (`unit_of_measurement`, zum Beispiel „items“ statt „Artikel“). Die Kennungen in der Tabelle und alle anderen Attribute sind in jeder Sprache gleich.
+
 Für eine zweite Installation daneben setzt die Umgebungsvariable `FOODSTOCK_NAME` einen anderen Namen. Mit `FoodStock Test` heißen die Sensoren `sensor.foodstock_test_…`.
 
 Die Produkte stehen im Attribut `produkte`, höchstens 50 je Sensor, mit `name`, `menge` und `einheit`, bei den ersten beiden auch mit `mhd` und `tage` (Tage bis zum MHD). Bei der Wartung heißt das Attribut `aufgaben` und enthält `name`, `termin` und `tage`. `weitere` nennt die Anzahl der nicht aufgeführten.
@@ -60,6 +62,7 @@ Einmal am Tag kommt eine Meldung, wenn etwas abgelaufen ist, bald abläuft oder 
 | `notification_enabled` | `true` | Tagesmeldung ein oder aus |
 | `notification_time` | `"08:00"` | Uhrzeit in der Zeitzone von Home Assistant |
 | `notification_service` | leer | Leer: Benachrichtigung in Home Assistant. Fürs Handy der Dienst der Home-Assistant-App, zum Beispiel `notify.mobile_app_handy` |
+| `language` | `de` | Sprache der Sensornamen, der Tagesmeldung und des Protokolls: `de`, `en`, `es`, `fr`, `it`, `ja`, `ko` oder `nl` |
 
 Nach einer Änderung das Add-on neu starten. Bestehende Installationen übernehmen die Vorgaben von selbst.
 
@@ -92,6 +95,16 @@ Getestet ist die Anbindung nur mit einem nachgebauten Home Assistant. So lässt 
 5. Ist etwas abgelaufen oder läuft bald ab, kommt die erste Meldung gleich nach dem Update, vor 8 Uhr erst um 8 Uhr. Nach einem Neustart des Add-ons kommt am selben Tag keine zweite, am nächsten Tag zur eingestellten Uhrzeit wieder eine.
 6. Den Dienst fürs Handy in den Entwicklerwerkzeugen unter **Aktionen** mit einem kurzen Text ausprobieren und erst dann in `notification_service` eintragen.
 
+## Sprachen
+
+Deutsch, Englisch, Spanisch, Französisch, Italienisch, Japanisch, Koreanisch und Niederländisch. **Die Übersetzungen hat noch kein Muttersprachler geprüft.**
+
+* In der Weboberfläche wählt jeder seine Sprache oben neben der Darstellung, auch schon auf der Anmeldeseite. Ohne Auswahl gilt die Sprache des Browsers, und gibt es die nicht, Deutsch.
+* Die API antwortet in der Sprache aus dem Header `Accept-Language`, ohne ihn auf Deutsch.
+* Für alles, was ohne Anfrage entsteht, gilt die Option `language` in der Add-on-Konfiguration.
+
+Die Texte liegen in `app/languages` und `translations`. Wie eine weitere Sprache dazukommt, steht in `docs/07-localization.md`.
+
 ## Persistenter Speicher
 
 Das Add-on nutzt ausschließlich das von Home Assistant vorgesehene, persistente `/data`-Verzeichnis. Die integrierte Verwaltungsoberfläche ist nach dem Start direkt im Home-Assistant-Menü **FoodStock** (Ingress) und im Heimnetz unter `http://<Home-Assistant-IP>:8000/ui/` erreichbar:
@@ -107,9 +120,11 @@ Produktbilder werden mit `POST /products/{id}/image` als JPEG, PNG oder WebP hoc
 
 ## API und App-Vertrag
 
+Jeder Fehler hat neben dem Text `detail` ein festes Kürzel `code`, zum Beispiel `barcode_taken`. Alle Kürzel stehen in `docs/05-api.md`.
+
 Nach `POST /auth/token` (Formfelder `username`, `password`) muss jede App-Anfrage den Header `Authorization: Bearer <access_token>` tragen. Die interaktive vollständige OpenAPI-Dokumentation steht unter `/docs` bereit.
 
-Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users`, `GET /transactions` (Admin) und `GET/POST/PATCH/DELETE /maintenance`.
+Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST/PATCH/DELETE /products/{id}/barcodes` (weitere Barcodes), `POST /products/{id}/merge` (zwei Produkte zusammenführen), `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users`, `GET /transactions` (Admin) und `GET/POST/PATCH/DELETE /maintenance`.
 
 Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID als `client_operation_id`. Derselbe Vorgang kann damit sicher wiederholt werden, ohne den Bestand zweimal zu verändern. Verbrauch und Korrekturen sind serverseitige Transaktionen; der Server wählt beim Verbrauch die aktive Einheit mit dem frühesten MHD und erzeugt bei Bedarf eine `missing`-Einheit, wodurch negative Bestände korrekt dargestellt werden. Bei Korrekturen nach unten nennt der Administrator die Packungen, die es nicht mehr gibt; der Server wählt nie selbst aus. Ist der Bestand beim Einlagern im Minus, entscheidet der Nutzer: Entweder waren die fehlenden Stücke aus der neuen Packung (`settle_missing`), dann zählt sie entsprechend weniger, oder die Packung zählt voll und die Fehlmenge wird ausgebucht. Beides steht im Verlauf als Korrektur.
 

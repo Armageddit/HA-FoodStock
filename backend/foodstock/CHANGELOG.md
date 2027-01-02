@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.0.8
+
+### Neu
+
+- **Acht Sprachen:** Die Weboberfläche gibt es jetzt auf Deutsch, Englisch, Französisch, Italienisch, Spanisch, Niederländisch, Japanisch und Koreanisch. Umschalten lässt sie sich oben neben der Darstellung, auch schon vor der Anmeldung. Vor jeder Sprache steht die passende Flagge. Ohne Auswahl gilt die Sprache des Browsers. Die App bekommt die Auswahl mit Version 0.6.0.
+- **Sprache in Home Assistant:** Mit der neuen Option „Sprache“ in der Konfiguration des Add-ons erscheinen die Namen der Sensoren, die Tagesmeldung und das Protokoll in einer dieser Sprachen. Ohne Änderung bleiben sie deutsch.
+- **Beschriftete Felder in acht Sprachen:** Die Konfiguration des Add-ons ist in der Sprache beschriftet, die du in deinem Home-Assistant-Profil gewählt hast.
+
+### Gut zu wissen
+
+- Die Übersetzungen hat noch kein Muttersprachler geprüft. Klingt etwas falsch, melde es bitte.
+- Automationen und Dashboards funktionieren in jeder Sprache weiter: Die Kennungen der Sensoren und ihre Attribute bleiben, wie sie sind. Nur Anzeigename und Einheit wechseln mit der Sprache.
+- Was ihr selbst eingetragen habt, wird nicht übersetzt, zum Beispiel Produktnamen und Lagerorte. Auch die Gründe im Verlauf bleiben deutsch. Nur die Einheit „Stück“ wird in der Anzeige übersetzt.
+- Ältere Apps funktionieren unverändert und bekommen weiter deutsche Texte.
+
+## 1.0.7
+
+### Neu
+
+- **Mehrere Barcodes pro Produkt:** Einzelflasche und Sechserpack gehören jetzt zum selben Produkt. Jeder Barcode merkt sich, wie viel in seiner Packung ist: Beim Einlagern steht bei der Flasche 1 da und beim Sechserpack 6. Der Bestand zählt weiter in Stück. Ab App 0.5.0.
+- **Produkte zusammenführen:** Sind Flasche und Sechserpack schon als zwei Produkte angelegt, macht ein Administrator daraus eins. Bestand, MHD, Verlauf und Barcodes bleiben erhalten, das andere Produkt verschwindet. Im Verlauf steht dann „Zusammengeführt mit …“. Ab App 0.5.0.
+
+### Verbessert
+
+- Die Produktliste lädt schneller, vor allem bei vielen Produkten.
+- Antwortet Open Food Facts nur langsam, wartet FoodStock länger auf das Produktbild, statt gleich aufzugeben.
+
+### Gut zu wissen
+
+- Zusammenführen lässt sich nicht rückgängig machen. Name, Soll- und Idealbestand, Lagerort und Bild bleiben die des Produkts, das du behältst. Hat es kein Bild, bekommt es das vom anderen.
+- Ist eins der beiden Produkte im Minus und vom anderen noch etwas da, verrechnet FoodStock das miteinander. Abgezogen wird von den Packungen mit dem frühesten MHD, im Verlauf steht es als Korrektur.
+- Beim ersten Start legt FoodStock eine Tabelle für die weiteren Barcodes an. Produkte, Bestand und Verlauf bleiben unverändert.
+- Eine App vor 0.5.0 funktioniert weiter, kennt aber nur die Packungsgröße der Einzelflasche: Beim Sechserpack schlägt sie die falsche Menge vor, und wer dort „Stück pro Packung“ ändert, ändert es bei der Einzelflasche.
+
 ## 1.0.6
 
 ### Neu

@@ -1,0 +1,46 @@
+configuration:
+  database_host:
+    name: "Database: adres"
+    description: "Naam waaronder de database bereikbaar is, bijvoorbeeld de add-on TimescaleDB."
+  database_port:
+    name: "Database: poort"
+    description: "Normaal 5432."
+  database_name:
+    name: "Database: naam"
+    description: "Naam van de database waarin alles wordt opgeslagen."
+  database_user:
+    name: "Database: gebruiker"
+    description: "Gebruiker van de database. Niet die voor het inloggen in de app."
+  database_password:
+    name: "Database: wachtwoord"
+    description: "Wachtwoord van de database. Niet dat voor het inloggen in de app."
+  jwt_secret:
+    name: "Geheime sleutel"
+    description: "Geheime sleutel: minstens 32 willekeurige tekens. Deze beveiligt alle aanmeldingen, niemand hoeft hem in te typen. Na een wijziging moet iedereen opnieuw inloggen."
+  initial_admin_username:
+    name: "Beheerder: gebruikersnaam"
+    description: "Gebruikersnaam voor het inloggen in de app. Bestaat die nog niet, dan wordt die bij de start als beheerder aangemaakt. Bestaande gebruikers blijven behouden."
+  initial_admin_password:
+    name: "Beheerder: wachtwoord"
+    description: "Wachtwoord voor het inloggen in de app, minstens 12 tekens. Bestaat de gebruiker al, dan geldt het alleen samen met de volgende schakelaar. Wis het hier weer na het inloggen."
+  reset_admin_password:
+    name: "Beheerder: wachtwoord opnieuw instellen"
+    description: "Wachtwoord vergeten? Vul hierboven de gebruikersnaam en een nieuw wachtwoord in, zet dit aan, sla op en start opnieuw. De gebruiker is dan weer actief en beheerder. Zet dit daarna uit, anders geldt na elke herstart weer het wachtwoord van hierboven."
+  jwt_expires_hours:
+    name: "Ingelogd blijven: uren"
+    description: "Zo lang blijft een aanmelding geldig. 168 uur is 7 dagen."
+  expiring_days:
+    name: "Bijna over de datum: aantal dagen"
+    description: "Zoveel dagen van tevoren geldt een artikel als bijna over de datum en onderhoud als binnenkort aan de beurt. Geldt voor de sensoren en het dagelijkse bericht."
+  notification_enabled:
+    name: "Dagelijks bericht"
+    description: "Eén keer per dag melden wat over de datum is, bijna over de datum is of onderhoud nodig heeft."
+  notification_time:
+    name: "Tijd van het dagelijkse bericht"
+    description: "Bijvoorbeeld 08:00. Draait de add-on dan niet, dan komt het bericht na de start."
+  notification_service:
+    name: "Dienst voor het dagelijkse bericht"
+    description: "Leeg: melding in Home Assistant. Voor een telefoon bijvoorbeeld notify.mobile_app_telefoon."
+  language:
+    name: "Taal"
+    description: "de: Deutsch, en: English, es: Español, fr: Français, it: Italiano, ja: 日本語, ko: 한국어, nl: Nederlands. Geldt voor de namen van de sensoren, het dagelijkse bericht en het logboek. In de app en in de webinterface kiest iedereen zijn eigen taal."

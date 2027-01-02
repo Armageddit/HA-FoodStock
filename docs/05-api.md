@@ -28,6 +28,16 @@ http://<foodstock-host>:8000/docs
 
 The generated OpenAPI specification is available through the FastAPI application.
 
+## Language
+
+Since 1.0.8. The header `Accept-Language` chooses the language of all texts for the user, for example
+`Accept-Language: en` or `Accept-Language: en-US,en;q=0.9,de;q=0.5`. Without the header, or if it names no language
+that FoodStock has, the texts are German as before. `Content-Language` in the answer names the language that was used.
+
+Only `detail` of errors and the [recipe prompt](#recipe-prompt) are translated. Data is never translated: product names,
+locations, units like `Stück`, and the `reason` of a transaction stay as they were stored.
+[Localization](07-localization.md) lists the languages.
+
 ## Authentication
 
 Authenticated endpoints require a bearer access token.
@@ -241,7 +251,8 @@ Authorization: Bearer <token>
 
 Product creation is available to authenticated users.
 
-A barcode must be unique when provided. An empty barcode counts as none.
+A barcode must be unique when provided, also among the [further barcodes](#further-barcodes) of all products.
+An empty barcode counts as none.
 
 `minimum_stock` and `ideal_stock` can be at most 100000. Larger values stored by older versions stay
 readable. `default_storage_location_id` must be the ID of an existing storage location.
@@ -259,7 +270,7 @@ Authorization: Bearer <admin-token>
 
 Product modification requires administrator privileges.
 
-Returns `409` if another product already uses the barcode. Changed values for `minimum_stock` and
+Returns `409` if the barcode is already in use, also as a further barcode of this product. Changed values for `minimum_stock` and
 `ideal_stock` update the shopping list immediately.
 
 ### Deactivate product
@@ -278,6 +289,81 @@ active = false
 ```
 
 and returns a deactivation result.
+
+### Further barcodes
+
+Since 1.0.7. A single bottle and a six-pack have different barcodes, but are the same product. Stock is always
+counted in pieces, and each barcode has its own `package_size`. `barcode` and `package_size` of the product
+belong together and stay the main ones. Every product contains the others in the order in which they were added:
+
+```json
+"extra_barcodes": [{"barcode": "4001234567897", "package_size": 6}]
+```
+
+```http
+POST /products/{product_id}/barcodes
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"barcode": "4001234567897", "package_size": 6}
+```
+
+Every user can add a barcode. `package_size` is 1 if left out.
+
+-   `201` with the product
+-   `200` with the product if the barcode already belongs to it, as main or further one. Nothing changes, not
+    even the size
+-   `409` if it belongs to another product, which can also be a deactivated one. The text contains its name
+-   `422` if it contains a slash, a line break or another control character, or is only `.` or `..`. It could
+    neither be scanned nor removed later. Main barcodes are not checked for this, and keep such characters when
+    their product is merged into another one
+
+```http
+PATCH /products/{product_id}/barcodes/{barcode}
+DELETE /products/{product_id}/barcodes/{barcode}
+Authorization: Bearer <admin-token>
+```
+
+`PATCH` expects `{"package_size": 6}`. Both return the product, and `404` if it does not have this further
+barcode. To make a further barcode the main one, delete it here first and then set it with
+`PATCH /products/{product_id}`.
+
+### Merge products
+
+```http
+POST /products/{product_id}/merge
+Authorization: Bearer <admin-token>
+Content-Type: application/json
+
+{"source_id": 12}
+```
+
+Since 1.0.7. Merges product 12 into the one in the address, and returns that one. This cannot be undone.
+
+-   Packages and transactions move with their quantities, dates and IDs. `stock` is the sum of both. Withdrawals
+    of both products can still be undone, unless their missing stock is settled by merging, see below (`409`).
+-   All barcodes of the other product become further barcodes, each with its package size. If this product has no
+    main barcode, it stays that way.
+-   Name, brand, stock targets, location and image of this product stay. Only if it has no image, it gets the one
+    of the other product.
+-   The other product is deleted with its image and its entry on the shopping list. The history gets a transaction
+    `merged` with the quantity 0 and the reason `Zusammengeführt mit „Name“`.
+
+If one product has missing stock and the other one has packages, the missing pieces were taken from these
+packages. They are subtracted from those that expire first, so that the packages on the list match `stock` as
+after every booking. Two kinds of transactions `corrected` explain it, together they are 0:
+`schon vor dem Zusammenführen entnommen` and `Fehlmenge beim Zusammenführen verrechnet`. If one of the products
+has a [`surplus`](#surplus-from-older-versions), nothing is subtracted. The surplus stays, and grows by the
+missing stock of the other product as far as there are packages. Example: 5 listed and 2 missing, merged with a
+product of which 3 are missing, result in a `stock` of 0 and a `surplus` of 5. A correction resolves it.
+
+-   `404` if one of the products does not exist, for example because it was merged before
+-   `409` if this product is deactivated. The other one may be
+-   `422` if both are the same
+
+Everything is saved together or not at all. A booking for the other product at the same time is either moved
+along, or refused with `404`. If a booking from before is sent again with its `client_operation_id`, the answer
+is `already_applied` with the stock of this product, even though the address still contains the old ID.
 
 ### Upload product image
 
@@ -329,8 +415,8 @@ POST /products/{product_id}/image/external
 Authorization: Bearer <admin-token>
 ```
 
-Looks up the product's barcode at Open Food Facts, stores the image found there and returns the
-product. All other product data stays unchanged. The request has no body and can take up to 20 seconds.
+Looks up the product's barcode at Open Food Facts, or else its first further one, stores the image found
+there and returns the product. All other product data stays unchanged. The request has no body and can take up to 20 seconds.
 
 The image is only loaded via HTTPS from `openfoodfacts.org` and its subdomains, also after redirects.
 The rules for uploads regarding size and format apply here too.
@@ -358,7 +444,7 @@ GET /scan/{barcode}
 Authorization: Bearer <token>
 ```
 
-The backend first checks the local product database.
+The backend first checks the local product database, including further barcodes.
 
 If no local product exists, it queries Open Food Facts.
 
@@ -399,8 +485,12 @@ The response may contain:
 `10 Stück` or `6 x 1,5 l`, and `null` if there is no clear number above 1. It is a guess: a pack of chewing
 gum also has "15 Stück". A client must ask before using it.
 
-For a known product, `package_size_hint` contains the same kind of guess from its own name, as long as its
-`package_size` is 1.
+For a known product, `package_size` next to `product` (since 1.0.7) is the number of pieces in the package with
+exactly the scanned barcode. `product.package_size` always belongs to the main barcode. For an unknown product it
+is `null`.
+
+`package_size_hint` contains the same kind of guess as above from the name of a known product, as long as its
+`package_size` is 1. It is `null` if a further barcode was scanned.
 
 ### Refresh data of a known product
 
@@ -410,7 +500,8 @@ Authorization: Bearer <token>
 ```
 
 Looks up the product's barcode at Open Food Facts and returns `found`, `source` and `suggestion`
-in the format shown above. The local product is never changed. A client must show the difference
+in the format shown above. Without a main barcode, the first further one is used. `suggestion.barcode` tells
+which one it was, and `suggestion.package_size` belongs to the package with this barcode. The local product is never changed. A client must show the difference
 and send accepted values with `PATCH /products/{product_id}`.
 
 Returns `422` if the product has no barcode and `502` if Open Food Facts cannot be reached.
@@ -433,6 +524,7 @@ The request can contain:
 -   Optional storage location
 -   Optional `settle_missing`, `false` if left out
 -   Optional `package_size`, 1 to 1000 (since 1.0.6)
+-   Optional `barcode`, the one that was scanned (since 1.0.7)
 -   Optional `client_operation_id`
 
 The backend creates an inventory entry.
@@ -441,6 +533,8 @@ If no storage location is supplied, the product's default storage location is us
 
 `package_size` is remembered for the product and suggested next time. It changes no quantity: ten eggs are
 always sent as `"quantity": 10`. Every user can set it here, although only administrators can change a product.
+With `barcode`, it is remembered for this barcode instead. If the barcode does not belong to the product any
+more, the packages are stored as usual and no size changes.
 
 A successful response contains the created inventory ID and current product stock.
 
@@ -643,7 +737,8 @@ Typical response:
 }
 ```
 
-This also applies if the same operation arrives several times at once.
+This also applies if the same operation arrives several times at once, or if its product was merged into another
+one in the meantime.
 
 This mechanism is intended to support safe retries and bookings that the mobile application sends later.
 
@@ -702,6 +797,9 @@ The current result limit range is:
 The transaction response contains the transaction data together with associated product and user information.
 `expiration_date` is the date of the package that was changed. It is `null` for packages without a date
 and for missing stock.
+
+The event `merged` (since 1.0.7) has the quantity 0, see [Merge products](#merge-products). Clients should show
+events they do not know.
 
 `undone` tells whether a withdrawal (`consumed`) was undone. It is `null` for all other transactions, which
 cannot be undone.
@@ -804,7 +902,7 @@ Returns generated recipe-prompt text based on the current inventory.
 
 The endpoint does **not** call an AI provider.
 
-It only generates structured prompt text.
+It only generates structured prompt text, in the [language](#language) of the request.
 
 An AI provider can be integrated separately in the future.
 
@@ -835,28 +933,88 @@ The exact response body depends on the endpoint and FastAPI validation behavior.
 
 ## Error Format
 
-The current application uses FastAPI's standard error format:
+Every error has the same format:
 
 ```json
 {
-  "detail": "..."
+  "detail": "Name fehlt, Sollbestand darf höchstens 100000 sein",
+  "code": "invalid_input"
 }
 ```
 
-`503` means that nothing was changed and the same request can be sent again: another change of the same
-product took too long, or, for `/health`, the database cannot be reached.
+`detail` is always one text that can be shown to the user, also for invalid input (`422`), in the
+[language](#language) of the request. Only an unknown address (`Not Found`) and a wrong method (`Method Not Allowed`)
+have the same English text in every language.
 
-`detail` is always one German text that can be shown to the user, also for invalid input (`422`):
+`code` exists since 1.0.8. It is the same in every language and stays the same in later versions, so clients should
+check it instead of `detail`. New codes can be added, clients should then show `detail`.
 
-```json
-{
-  "detail": "Name fehlt, Sollbestand darf höchstens 100000 sein"
-}
-```
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `unreadable_request` | The form of an upload or a login cannot be read |
+| 401 | `login_failed` | Wrong user name or password, or the user is not active. The answer does not tell which |
+| 401 | `not_logged_in` | The request has no token |
+| 401 | `token_invalid` | The token is unusable or has expired |
+| 401 | `password_changed` | The password was changed after the token was issued |
+| 401 | `user_inactive` | The user has been deactivated or no longer exists |
+| 403 | `admin_required` | Only for administrators |
+| 403 | `completion_of_other_user` | Only administrators can undo what someone else has entered as done |
+| 404 | `unknown_address` | There is no such endpoint. An older server answers the same without `code` |
+| 404 | `product_not_found` | Product not found |
+| 404 | `user_not_found` | User not found |
+| 404 | `location_not_found` | Location not found |
+| 404 | `image_not_found` | The product has no image |
+| 404 | `external_image_not_found` | Open Food Facts has no image for the barcode |
+| 404 | `package_of_other_product` | `inventory_id` does not belong to this product |
+| 404 | `further_barcode_not_found` | The product does not have this further barcode |
+| 404 | `shopping_item_not_found` | The product is not on the shopping list |
+| 404 | `transaction_not_found` | Transaction not found |
+| 404 | `task_not_found` | Task not found |
+| 404 | `completion_not_found` | Completion not found |
+| 405 | `method_not_allowed` | The endpoint exists, but not with this method |
+| 409 | `username_taken` | Username taken |
+| 409 | `location_taken` | Location taken |
+| 409 | `removed_location_taken` | A removed storage location has this name. Creating it again brings it back |
+| 409 | `barcode_taken` | Another product has this barcode, as its main or as a further one |
+| 409 | `barcode_already_further` | The new main barcode is already a further barcode of this product |
+| 409 | `barcode_of_other_product` | The new further barcode belongs to another product |
+| 409 | `package_gone` | The chosen package is not in stock any more |
+| 409 | `package_too_small` | The chosen package does not contain enough |
+| 409 | `product_removed` | Products can only be merged into an active one |
+| 409 | `not_a_withdrawal` | Only withdrawals can be undone |
+| 409 | `missing_stock_settled` | The withdrawal cannot be undone, its missing stock has been settled |
+| 409 | `task_already_done` | The task has no due date left |
+| 409 | `task_done_since` | The task was already entered as done on this or a later day |
+| 409 | `operation_of_other_task` | `client_operation_id` belongs to another task |
+| 409 | `not_latest_completion` | Only the latest entry can be undone |
+| 413 | `image_too_large` | More than 10 MB |
+| 415 | `image_type_not_allowed` | Neither JPEG, PNG nor WebP |
+| 422 | `invalid_input` | One or more fields are invalid, `detail` names all of them |
+| 422 | `unreadable_request` | The body is not valid JSON |
+| 422 | `unstorable_input` | The database cannot store a value, for example a far too large number in the address |
+| 422 | `unknown_location` | The storage location in the request does not exist |
+| 422 | `cannot_deactivate_self` | Cannot deactivate self |
+| 422 | `cannot_demote_self` | Administrators cannot remove their own rights |
+| 422 | `image_missing` | The upload has no field `file` |
+| 422 | `product_without_barcode` | Open Food Facts can only be asked with a barcode |
+| 422 | `correction_is_zero` | `quantity_delta` is 0 and there is no surplus to settle |
+| 422 | `packages_required` | There is more than one package, `packages` has to name the ones that are gone |
+| 422 | `packages_do_not_add_up` | The quantities in `packages` do not match the correction |
+| 422 | `merge_with_itself` | Merge with itself |
+| 422 | `interval_incomplete` | `interval_count` and `interval_unit` belong together |
+| 422 | `due_date_missing` | A repeating task needs `due_date` |
+| 422 | `date_in_future` | `done_on` is later than today |
+| 429 | `too_many_attempts` | `Retry-After` contains the seconds to wait |
+| 502 | `open_food_facts_unreachable` | Open food facts unreachable |
+| 502 | `external_image_unusable` | Open Food Facts delivered something else than an image |
+| 503 | `database_unreachable` | Only for `/health` |
+| 503 | `product_busy` | Another change of this product took too long |
+| 503 | `other_product_busy` | The same for another product that is involved, or for the assignment of barcodes |
+| 503 | `task_busy` | The same for a maintenance task |
 
-Clients should not use localized error messages as stable machine-readable identifiers.
+`503` means that nothing was changed and the same request can be sent again.
 
-A future API version may introduce structured application-specific error codes.
+An unexpected error (`500`) is the only answer that is plain text and has no `code`.
 
 ## API and Offline Synchronization
 

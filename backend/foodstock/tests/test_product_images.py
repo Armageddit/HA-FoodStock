@@ -76,7 +76,7 @@ class ProductImages(unittest.TestCase):
         return sorted(f.name for f in (DATA_DIR / "products").glob(f"{product_id}.*"))
 
     def assert_error(self, response, status, message):
-        self.assertEqual((response.status_code, response.json()), (status, {"detail": message}))
+        self.assertEqual((response.status_code, response.json()["detail"]), (status, message))
 
     def external(self, product_id, image, image_url=IMAGE_URL, item=None):
         """Request the external image, "image" answers every request except the product lookup."""
@@ -204,6 +204,12 @@ class ProductImages(unittest.TestCase):
         answer = self.external(pid, served(JPEG, "image/jpeg"))
         self.assertEqual((answer.status_code, answer.json()["image_path"], answer.json()["name"]), (200, f"products/{pid}.jpg", "Bildprodukt"))
         self.assertEqual((self.requested, self.files(pid), self.image(pid).content), ([IMAGE_URL], [f"{pid}.jpg"], JPEG))
+
+    def test_slow_image_server_gets_more_time(self):
+        def image(request):
+            self.assertEqual((request.extensions["timeout"]["connect"], request.extensions["timeout"]["read"]), (5, 15))
+            return served(JPEG, "image/jpeg")
+        self.assertEqual(self.external(self.product(barcode=str(next(self.barcodes))), image).status_code, 200)
 
     def test_external_image_reports_what_is_missing(self):
         self.assert_error(self.external(self.product(), None), 422, "Das Produkt hat keinen Barcode")

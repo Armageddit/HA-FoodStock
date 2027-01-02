@@ -33,6 +33,7 @@ from app.database import Base  # noqa: E402
 from app.homeassistant import HomeAssistant, Settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Inventory, InventoryStatus, MaintenanceTask, Product, ShoppingListItem, ShoppingStatus  # noqa: E402
+from app.texts import LANGUAGES  # noqa: E402
 
 TOKEN = "supervisor-token-for-tests"
 ADDON = Path(__file__).parent.parent
@@ -179,6 +180,18 @@ class Sensors(HomeAssistantTest):
         (_, body), = self.ha.calls
         self.assertEqual((body["notification_id"], body["title"]), ("foodstock_test_ablauf", "FoodStock Test: 1 abgelaufen, 1 Wartung fällig"))
 
+    def test_another_language_changes_only_what_people_read(self):
+        """Otherwise Home Assistant would get a second set of sensors, and automations and templates would stop working."""
+        self.stock("Joghurt", days=-1, quantity=4); self.stock("Käse", days=2); self.task("Filter", -1); self.shopping("Milch")
+        def states(language):
+            self.ha.states.clear(); self.connect(language=language).update(); return json.loads(json.dumps(self.ha.states))
+        german, labels = states("de"), {}
+        for language in LANGUAGES:
+            with self.subTest(language):
+                other = states(language); labels[language] = [[state["attributes"].pop(name) for name in ("friendly_name", "unit_of_measurement")] for state in other.values()]
+                self.assertEqual(other, {name: {**state, "attributes": {key: value for key, value in state["attributes"].items() if key not in ("friendly_name", "unit_of_measurement")}} for name, state in german.items()})
+        self.assertEqual(labels["en"], [["FoodStock Expired", "items"], ["FoodStock Expiring soon", "items"], ["FoodStock Shopping list", "items"], ["FoodStock Stock", "items"], ["FoodStock Maintenance due", "tasks"], ["FoodStock Maintenance due soon", "tasks"]])
+
     def test_attributes_stay_below_the_recorder_limit(self):
         for number in range(60): self.stock(f"{number:02} " + "ü" * 200, days=1, quantity=1000, unit="ß" * 50)
         self.connect().update()
@@ -247,6 +260,15 @@ class DailyMessage(HomeAssistantTest):
     def test_food_and_maintenance_share_one_message(self):
         self.stock("Joghurt", days=-1); self.task("Filter", 3); self.at(8, 0); self.connect(notification_service="notify.mobile_app_handy").update()
         self.assertEqual(self.ha.calls, [(PHONE, {"title": "FoodStock: 1 abgelaufen, 1 Wartung bald fällig", "message": "Abgelaufen:\n- Joghurt, 1 Stück, MHD 04.01.2027\n\nWartung bald fällig:\n- Filter, am 08.01.2027"})])
+
+    def test_content_in_english(self):
+        self.stock("Yoghurt", days=-1, quantity=4); self.stock("Cheese *new*", days=1); self.task("Filter", -2); self.task("Heating", 7)
+        self.at(8, 0); self.connect(language="en").update()
+        self.assertEqual(self.ha.calls, [(PERSISTENT, {
+            "notification_id": "foodstock_ablauf", "title": "FoodStock: 1 expired, 1 expiring soon, 1 maintenance task due, 1 maintenance task due soon",
+            "message": "Expired:\n- Yoghurt, 4 pcs, best before 4 Jan 2027\n\nExpiring soon:\n- Cheese \\*new\\*, 1 pc, best before 6 Jan 2027 (tomorrow)\n\nMaintenance due:\n- Filter, due since 3 Jan 2027\n\nMaintenance due soon:\n- Heating, due on 12 Jan 2027"})])
+        self.ha.calls.clear(); self.clock.value += timedelta(days=1); self.connect(language="en", notification_service="notify.unknown").update()
+        self.assertTrue(self.ha.calls[0][1]["message"].endswith("The configured service `notify.unknown` did not accept the message. Please check the add-on configuration."))
 
     def test_long_lists_are_shortened(self):
         for number in range(13): self.stock(f"Dose {number:02}", days=2)
@@ -404,19 +426,26 @@ class Configuration(unittest.TestCase):
         self.assertEqual(self.settings(), Settings())
         self.assertEqual(self.settings(EXPIRING_DAYS="null", NOTIFICATION_ENABLED="null", NOTIFICATION_TIME="null", NOTIFICATION_SERVICE="null"), Settings())
         for name in ("", "null/../x", "1", "x" * 41, "Name ", "Zwei  Leerzeichen", "Näme"): self.assertEqual(self.settings(FOODSTOCK_NAME=name), Settings())
+        self.assertEqual([self.settings(FOODSTOCK_LANGUAGE=language).language for language in ("en", "de", "", "null", "xx")], ["en", "de", "de", "de", "de"])
         self.assertEqual(self.settings(EXPIRING_DAYS="-1", NOTIFICATION_TIME="25:00", NOTIFICATION_SERVICE="notify.x/../../config"), Settings())
 
     def test_addon_files_fit_together(self):
         """An option without a default would keep existing installations from starting."""
         config = yaml.safe_load((ADDON / "config.yaml").read_text(encoding="utf-8"))
-        labels = yaml.safe_load((ADDON / "translations" / "de.yaml").read_text(encoding="utf-8"))["configuration"]
+        labels = {file.stem: yaml.safe_load(file.read_text(encoding="utf-8"))["configuration"] for file in (ADDON / "translations").glob("*.yaml")}
         script = (ADDON / "run.sh").read_text(encoding="utf-8")
         self.assertIs(config["homeassistant_api"], True)
         self.assertEqual(set(config["options"]), set(config["schema"]))
         new = {"expiring_days": "7", "notification_enabled": "true", "notification_time": "08:00", "notification_service": ""}
         self.assertEqual({key: json.dumps(config["options"][key]).strip('"') for key in new}, new)
-        self.assertEqual(list(labels), list(config["schema"]), "Jedes Feld braucht eine Beschriftung")
-        self.assertTrue(all(label["name"] and label["description"] for label in labels.values()))
+        self.assertEqual(config["schema"]["language"], f"list({'|'.join(sorted(file.stem for file in (ADDON / 'app' / 'languages').glob('*.json')))})")
+        self.assertEqual(config["options"]["language"], "de")
+        self.assertIn("export FOODSTOCK_LANGUAGE=\"$(bashio::config 'language')\"", script)
+        self.assertEqual(f"list({'|'.join(sorted(labels))})", config["schema"]["language"])
+        for language, fields in labels.items():
+            with self.subTest(language):
+                self.assertEqual(list(fields), list(config["schema"]), "Jedes Feld braucht eine Beschriftung")
+                self.assertTrue(all(field["name"] and field["description"] for field in fields.values()))
         for key in (*new, "initial_admin_username", "initial_admin_password", "reset_admin_password"): self.assertIn(f"export {key.upper()}=\"$(bashio::config '{key}')\"", script)
         self.assertEqual(self.settings(**{key.upper(): value for key, value in new.items()}), Settings())
         for key, good, bad in [("notification_time", ["08:00", "8:00", "23:59"], ["24:00", "8", "08:00 Uhr"]), ("notification_service", ["", "notify.mobile_app_handy"], ["mobile_app_handy", "notify.", "notify.a/b"])]:

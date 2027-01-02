@@ -1,5 +1,5 @@
 name: FoodStock
-version: "1.0.6"
+version: "1.0.8"
 slug: foodstock
 description: Private Lebensmittelverwaltung
 url: "https://github.com/Armageddit/HA-FoodStock"
@@ -34,6 +34,7 @@ options:
   notification_enabled: true
   notification_time: "08:00"
   notification_service: ""
+  language: de
 schema:
   database_host: str
   database_port: int
@@ -49,6 +50,7 @@ schema:
   notification_enabled: bool
   notification_time: 'match(^([01]?\d|2[0-3]):[0-5]\d$)'
   notification_service: 'match(^(notify\.[a-z0-9_]+)?$)'
+  language: list(de|en|es|fr|it|ja|ko|nl)
 map:
   - type: data
     read_only: false
