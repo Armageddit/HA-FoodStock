@@ -38,7 +38,12 @@ class CorrectStockDialog extends StatefulWidget {
 }
 
 class _CorrectStockDialogState extends State<CorrectStockDialog> {
-  static List<String> get _reasons => [l10n.reasonCounted, l10n.reasonThrownAway, l10n.reasonGivenAway];
+  /// Im Verlauf stehen sie in jeder Sprache deutsch. Zu sehen ist die Übersetzung, auch dort.
+  static Map<String, String> get _reasons => {
+        l10n.reasonCounted: 'Nachgezählt',
+        l10n.reasonThrownAway: 'Weggeworfen',
+        l10n.reasonGivenAway: 'Verschenkt',
+      };
   static const _maxDelta = 1000; // Grenze des Backends
 
   /// Gilt für alle Versuche in diesem Dialog, damit das Backend nur einmal bucht.
@@ -79,9 +84,10 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
   bool get _mustChoose => _surplus > 0 && _surplus < _listed && _rows.length > 1;
   int get _chosen => _gone.fold(0, (sum, n) => sum + n);
 
-  /// Einen kürzeren Grund lehnt das Backend ab.
-  bool get _complete =>
-      (_delta != 0 || _surplus > 0) && _chosen == _surplus && _reason.text.trim().length >= 3;
+  String get _reasonToSend => _reasons[_reason.text.trim()] ?? _reason.text.trim();
+  static const _minReason = 3; // Einen kürzeren Grund lehnt das Backend ab.
+
+  bool get _complete => (_delta != 0 || _surplus > 0) && _chosen == _surplus && _reasonToSend.length >= _minReason;
 
   List<(InventoryEntry, int)> get _missing =>
       [for (final (i, row) in _rows.indexed) ...fefoPlan(row, _gone[i])];
@@ -100,7 +106,7 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
     });
     try {
       final stock = await ProductService().correctStock(widget.product.id,
-          delta: _delta, reason: _reason.text.trim(), operationId: _operationId, packages: _missing);
+          delta: _delta, reason: _reasonToSend, operationId: _operationId, packages: _missing);
       if (mounted) Navigator.pop(context, (before: _stock, counted: _counted, stock: stock));
     } on FoodStockApiException catch (e) {
       // Dann ist sicher nichts gebucht. Meist hat inzwischen jemand anders etwas entnommen.
@@ -192,14 +198,18 @@ class _CorrectStockDialogState extends State<CorrectStockDialog> {
               controller: _reason,
               readOnly: _saving || _unclear,
               inputFormatters: [LengthLimitingTextInputFormatter(1000)],
-              decoration: InputDecoration(labelText: l10n.reason, border: const OutlineInputBorder()),
+              decoration: InputDecoration(
+                labelText: l10n.reason,
+                helperText: _reasonToSend.isNotEmpty && _reasonToSend.length < _minReason ? l10n.atLeast(n: _minReason) : null,
+                border: const OutlineInputBorder(),
+              ),
             ),
             if (!_unclear) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 children: [
-                  for (final reason in _reasons)
+                  for (final reason in _reasons.keys)
                     ActionChip(label: Text(reason), onPressed: _saving ? null : () => _reason.text = reason),
                 ],
               ),

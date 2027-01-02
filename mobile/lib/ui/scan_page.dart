@@ -761,7 +761,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Was vor dem Einlagern noch fehlt, in Worten für den Hinweis am Knopf.
   List<String> get _missing => [
         if (_removed) l10n.missingRestore,
-        if (_name.text.trim().length < 2) l10n.missingName,
+        if (_name.text.trim().isEmpty) l10n.missingName,
         if (_date == null && !_noDate) l10n.missingDate,
         if (_asksForSize) l10n.missingSize,
         if (_locations == null)

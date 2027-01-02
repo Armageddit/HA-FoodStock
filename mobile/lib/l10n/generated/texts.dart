@@ -484,7 +484,7 @@ abstract class Texts {
   /// No description provided for @mergeStockLess.
   ///
   /// In en, this message translates to:
-  /// **'{amount} more were taken out than stored there, the stock will then be {after}.'**
+  /// **'{amount} more taken out than stored there, the stock will then be {after}.'**
   String mergeStockLess({required Object after, required Object amount});
 
   /// No description provided for @mergeStockMore.
@@ -2250,6 +2250,12 @@ abstract class Texts {
   /// **'Cancel'**
   String get cancel;
 
+  /// No description provided for @leaveIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get leaveIt;
+
   /// No description provided for @mergeSize.
   ///
   /// In en, this message translates to:
@@ -2487,7 +2493,7 @@ abstract class Texts {
   /// No description provided for @correctedPackages.
   ///
   /// In en, this message translates to:
-  /// **'The missing packages have been removed. {amount} remain.'**
+  /// **'The missing packages have been removed. {amount} left.'**
   String correctedPackages({required Object amount});
 
   /// No description provided for @correctedTo.

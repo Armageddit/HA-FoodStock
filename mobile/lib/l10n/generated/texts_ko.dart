@@ -1405,6 +1405,9 @@ class TextsKo extends Texts {
   String get cancel => '취소';
 
   @override
+  String get leaveIt => '닫기';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return '바코드 $barcode번은 그 제품에서 포장당 $amount로 되어 있습니다. 맞지 않으면 올바른 숫자를 눌러 주세요.';
   }

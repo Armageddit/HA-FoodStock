@@ -197,6 +197,7 @@ void main() {
       'lib/core/app_language.dart': ['Stück'], // so heißt die Einheit auf dem Server
       'lib/models/recipe_needs.dart': ['Nüsse', 'Erdnüsse'], // so stehen sie auf dem Handy
       'lib/services/outbox.dart': ['geöffnet'], // Grund im Verlauf des Servers
+      'lib/ui/widgets/correct_stock_dialog.dart': ['Nachgezählt'], // Grund im Verlauf, sichtbar ist die Übersetzung
       'lib/services/public_images.dart': ['Das Bild ist zu groß'], // sieht niemand
     };
     final umlaut = RegExp('[äöüßÄÖÜ„]'), literal = RegExp(r"'((?:[^'\\]|\\.)*)'");

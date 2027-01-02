@@ -372,7 +372,7 @@ class TextsEn extends Texts {
 
   @override
   String mergeStockLess({required Object after, required Object amount}) {
-    return '$amount more were taken out than stored there, the stock will then be $after.';
+    return '$amount more taken out than stored there, the stock will then be $after.';
   }
 
   @override
@@ -1567,6 +1567,9 @@ class TextsEn extends Texts {
   String get cancel => 'Cancel';
 
   @override
+  String get leaveIt => 'Cancel';
+
+  @override
   String mergeSize({required Object amount, required Object barcode}) {
     return 'The barcode $barcode is set to $amount per package there. If this is wrong, tap the right number.';
   }
@@ -1716,7 +1719,7 @@ class TextsEn extends Texts {
 
   @override
   String correctedPackages({required Object amount}) {
-    return 'The missing packages have been removed. $amount remain.';
+    return 'The missing packages have been removed. $amount left.';
   }
 
   @override

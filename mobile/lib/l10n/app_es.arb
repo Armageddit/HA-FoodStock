@@ -347,6 +347,7 @@
   "differentUnits": "Atención, unidades diferentes: «{source}» cuenta en {sourceUnit}, «{target}» en {targetUnit}. Aun así, los números simplemente se suman.",
   "mergeRest": "También se pasan el historial y los códigos de barras.",
   "cancel": "Cancelar",
+  "leaveIt": "Cancelar",
   "mergeSize": "Allí el código de barras {barcode} figura con {amount} por paquete. Si no es correcto, toque el número adecuado.",
   "remembersForBarcode": "{app} recuerda el número para este código de barras.",
   "barcodeSizeAfter": "Código de barras {barcode}: después {size}",
