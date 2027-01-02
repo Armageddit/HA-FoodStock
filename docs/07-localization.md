@@ -50,7 +50,7 @@ The web interface lists the new language by itself.
 -   **Web interface:** what was chosen there last, otherwise the language of the browser, otherwise German.
 -   **Home Assistant:** the option `language` of the add-on. It applies to the names of the sensors, the daily message and the log.
     The ids of the sensors, their attributes and the values in them stay the same in every language, because automations
-    and dashboards depend on them.
+    and dashboards depend on them. Only `friendly_name` and `unit_of_measurement` follow the language.
 
 ## Dates
 

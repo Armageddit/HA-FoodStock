@@ -48,7 +48,7 @@ Das Add-on legt vier Sensoren an, mit Wartungsaufgaben sechs, und hält sie aktu
 
 Die beiden Sensoren für die Wartung erscheinen erst, wenn in der App die erste Aufgabe angelegt ist.
 
-Die Option `language` ändert nur die angezeigten Namen der Sensoren. Die Kennungen in der Tabelle und alle Attribute sind in jeder Sprache gleich.
+Die Option `language` ändert nur die angezeigten Namen der Sensoren und ihre Einheit (`unit_of_measurement`, zum Beispiel „items“ statt „Artikel“). Die Kennungen in der Tabelle und alle anderen Attribute sind in jeder Sprache gleich.
 
 Für eine zweite Installation daneben setzt die Umgebungsvariable `FOODSTOCK_NAME` einen anderen Namen. Mit `FoodStock Test` heißen die Sensoren `sensor.foodstock_test_…`.
 

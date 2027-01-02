@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
 from datetime import date, timedelta
 from html.parser import HTMLParser
@@ -114,6 +115,12 @@ class Lookup(unittest.TestCase):
         self.assertEqual(own, {"a": {"x": "x fr", "y": "y en", "z": "z de", "z_one": "z eins"}, "date": "{d} {month}", "months": ["Jan"]})
         self.assertNotIn("months", lookup.completed({"a": {}, "date": "{dd}/{mm}/{yyyy}"}, english), "Months without a use")
         self.assertEqual(lookup.completed({"a": {"z": "z ja"}}, german)["a"], {"x": "x de", "y": "y de", "z": "z ja"}, "A singular from another language")
+
+    def test_a_huge_header_does_not_stop_the_server(self):
+        started = time.perf_counter()
+        for wanted in ("," * 5_000_000, "xx;q=0.5," * 500_000, "fr" + "," * 5_000_000): lookup.best_language(wanted)
+        self.assertLess(time.perf_counter() - started, 0.5)
+        self.assertEqual((lookup.best_language("fr" + "," * 5_000_000), lookup.best_language("," * 5_000_000 + "fr")), ("fr", "de"))
 
     def test_the_language_of_the_log_is_an_option(self):
         for option, text in {"en": "Database: ready", "de": "Datenbank: bereit", "": "Datenbank: bereit", "null": "Datenbank: bereit"}.items():

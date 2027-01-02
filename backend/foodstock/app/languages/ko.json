@@ -146,7 +146,7 @@
     "sensor_expiring": "기한 임박",
     "sensor_shopping": "장보기 목록",
     "sensor_stock": "재고",
-    "sensor_tasks_due": "관리 작업 예정일",
+    "sensor_tasks_due": "해야 할 관리 작업",
     "sensor_tasks_soon": "곧 할 관리 작업",
     "unit_items": "개",
     "unit_tasks": "건",

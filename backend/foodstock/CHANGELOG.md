@@ -11,7 +11,7 @@
 ### Gut zu wissen
 
 - Die Übersetzungen hat noch kein Muttersprachler geprüft. Klingt etwas falsch, melde es bitte.
-- Automationen und Dashboards funktionieren in jeder Sprache weiter: Die Kennungen der Sensoren und ihre Attribute bleiben, wie sie sind.
+- Automationen und Dashboards funktionieren in jeder Sprache weiter: Die Kennungen der Sensoren und ihre Attribute bleiben, wie sie sind. Nur Anzeigename und Einheit wechseln mit der Sprache.
 - Was ihr selbst eingetragen habt, wird nicht übersetzt, zum Beispiel Produktnamen und Lagerorte. Auch die Gründe im Verlauf bleiben deutsch. Nur die Einheit „Stück“ wird in der Anzeige übersetzt.
 - Ältere Apps funktionieren unverändert und bekommen weiter deutsche Texte.
 

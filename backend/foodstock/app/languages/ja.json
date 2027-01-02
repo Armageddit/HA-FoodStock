@@ -146,7 +146,7 @@
     "sensor_expiring": "期限間近",
     "sensor_shopping": "買い物リスト",
     "sensor_stock": "在庫",
-    "sensor_tasks_due": "メンテナンス予定日",
+    "sensor_tasks_due": "要メンテナンス",
     "sensor_tasks_soon": "まもなくメンテナンス",
     "unit_items": "点",
     "unit_tasks": "件",

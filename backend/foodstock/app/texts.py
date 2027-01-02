@@ -37,7 +37,8 @@ LANGUAGES = {language: own if language == DEFAULT else completed(completed(own, 
 def best_language(wanted: str) -> str:
     """Choose by the header Accept-Language, for example "en-US,en;q=0.9,de;q=0.5". German if it names none of ours."""
     def weight(entry: str) -> float: found = re.search(r";\s*q\s*=\s*([01](?:\.[0-9]*)?)\s*$", entry); return float(found[1]) if found else 1
-    entries = sorted(wanted.split(","), key=weight, reverse=True)  # Entries with the same weight keep their order.
+    # Anyone can send this header, and sorting one of several megabytes would stop the whole server for seconds.
+    entries = sorted(wanted[:500].split(","), key=weight, reverse=True)  # Entries with the same weight keep their order.
     return next((language for entry in entries if weight(entry) and (language := re.split(r"[-_;\s]", entry.strip().lower())[0]) in LANGUAGES), DEFAULT)
 def own_language() -> str:
     """The language for everything that no request asks for: an option of the add-on."""
