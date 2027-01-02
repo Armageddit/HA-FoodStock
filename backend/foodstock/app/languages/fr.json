@@ -1,5 +1,6 @@
 {
   "name": "Français",
+  "flag": "🇫🇷",
   "date": "{dd}/{mm}/{yyyy}",
   "units": {
     "Stück": "pièces",

@@ -4,8 +4,8 @@
 
 FoodStock speaks German, English, Spanish, French, Italian, Japanese, Korean and Dutch: the backend since 1.0.8, the app
 from 0.6.0. Everyone chooses the language in the web interface and in the app, also before logging in. There, each
-language is listed under its own name:
-Deutsch, English, Español, Français, Italiano, 日本語, 한국어, Nederlands.
+language is listed with a flag and under its own name:
+🇩🇪 Deutsch, 🇬🇧 English, 🇪🇸 Español, 🇫🇷 Français, 🇮🇹 Italiano, 🇯🇵 日本語, 🇰🇷 한국어, 🇳🇱 Nederlands.
 
 German is the default and the language in which the texts are written first. **No native speaker has checked the other
 translations yet.**
@@ -33,6 +33,7 @@ If a text is missing in a language, the English one appears, and if that is miss
 -   A text with several lines is a list with one line each.
 -   `date` says how a date is written. Possible parts are `{d}`, `{dd}`, `{m}`, `{mm}`, `{yyyy}` and `{month}`, the last
     one together with a list `months`.
+-   `flag` is an emoji. Chrome and Edge on Windows show its two letters instead, for example `DE`.
 -   `units` translates the default unit `Stück`.
 
 ### Add a language

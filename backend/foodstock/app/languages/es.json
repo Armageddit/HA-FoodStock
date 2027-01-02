@@ -1,5 +1,6 @@
 {
   "name": "Español",
+  "flag": "🇪🇸",
   "date": "{dd}/{mm}/{yyyy}",
   "units": {
     "Stück": "unidades",

@@ -1,5 +1,6 @@
 {
   "name": "Nederlands",
+  "flag": "🇳🇱",
   "date": "{dd}-{mm}-{yyyy}",
   "units": {
     "Stück": "stuks",

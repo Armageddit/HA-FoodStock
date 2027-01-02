@@ -81,7 +81,7 @@ document.addEventListener('click',async e=>{const b=e.target;if(!b.matches('.tas
 // Sprache: Die Wahl bleibt in diesem Browser gespeichert und gilt sofort, Eingetipptes bleibt stehen.
 const showDefaultUnit=()=>$('#p-unit').value=words().units[defaultUnit]??defaultUnit;
 function showTexts(){$$('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));$$('[data-label]').forEach(e=>e.setAttribute('aria-label',t(e.dataset.label)));if(storedUnit($('#p-unit').value||defaultUnit)===defaultUnit)showDefaultUnit();$('#login-error').textContent=''}
-$('#language').innerHTML=Object.entries(LANGUAGES).map(([code,l])=>`<option value="${code}" lang="${code}">${l.name}</option>`).join('');$('#language').value=document.documentElement.lang;
+$('#language').innerHTML=Object.entries(LANGUAGES).map(([code,l])=>`<option value="${code}" lang="${code}" aria-label="${l.name}">${l.flag} ${l.name}</option>`).join('');$('#language').value=document.documentElement.lang;
 $('#language').onchange=e=>{localStorage.setItem('foodstock_language',document.documentElement.lang=e.target.value);showTexts();if(token)refresh()};
 showTexts();
 if(token){$('#login').classList.add('hidden');$('#app').classList.remove('hidden');$('#logout').classList.remove('hidden');refresh()}
