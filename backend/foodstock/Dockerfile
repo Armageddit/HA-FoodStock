@@ -2,7 +2,7 @@
 FROM ghcr.io/home-assistant/base:3.24
 
 LABEL \
-    io.hass.version="1.0.8" \
+    io.hass.version="1.0.9" \
     io.hass.type="app" \
     io.hass.arch="aarch64|amd64"
 

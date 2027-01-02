@@ -4,7 +4,7 @@ info:
   title: FoodStock API
   description: Private authenticated FoodStock API. Texts for the user follow the header `Accept-Language`, without it they
     are German
-  version: 1.0.8
+  version: 1.0.9
 servers:
 - url: http://192.168.66.10:8000
   description: FoodStock Home
@@ -14,6 +14,8 @@ paths:
       tags:
       - system
       summary: Root
+      description: Say which version is running. A browser is sent on to the web interface, so that its address is easier
+        to type.
       operationId: root__get
       responses:
         '200':
