@@ -10,6 +10,7 @@
 ### Verbessert
 
 - Die Produktliste lädt schneller, vor allem bei vielen Produkten.
+- Antwortet Open Food Facts nur langsam, wartet FoodStock länger auf das Produktbild, statt gleich aufzugeben.
 
 ### Gut zu wissen
 
