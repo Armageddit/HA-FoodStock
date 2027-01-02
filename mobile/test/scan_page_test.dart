@@ -564,7 +564,7 @@ void main() {
     await run(t);
     ocr.nextBarcode = null;
     await tap(t, 'Übernehmen');
-    expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+    expect(find.textContaining('Weder der Server noch Open Food Facts ist erreichbar.'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextField, 'Marke'), 'Reishof');
     await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Basmati');
     await run(t, 2);
@@ -741,10 +741,11 @@ void main() {
       ..nextText = 'MHD 12.05.2031';
     await run(t);
     await tap(t, 'Übernehmen');
-    expect(find.textContaining('nicht erreichbar'), findsOneWidget);
+    expect(find.textContaining('Weder der Server'), findsOneWidget);
     backend.offline = false;
     ocr.nextBarcode = null;
     await tap(t, 'Produkt erneut suchen');
+    expect(find.textContaining('Weder der Server'), findsNothing);
     expect(find.text('Milch'), findsOneWidget);
     expect(backend.products, hasLength(1));
     await close(t);
@@ -2041,5 +2042,232 @@ void main() {
     expect(camera.status, CameraStatus.running);
     expect(hw.requests, 1);
     await close(t);
+  });
+
+  group('neues Produkt, der Server ist nicht erreichbar, das Internet schon', () {
+    const tea = '4002221050136';
+    final suggested = find.textContaining('Der Vorschlag kommt direkt von Open Food Facts.');
+    setUp(() {
+      backend
+        ..version = '1.0.8'
+        ..world[tea] = {
+          'product_name': 'Ostfriesentee', 'brands': 'Nordwind,Teehaus', 'categories': 'Tees,Getränke', //
+          'quantity': '20 Stück',
+        };
+    });
+
+    /// Scannt [code] und geht ohne MHD weiter zum Formular.
+    Future<void> scan(WidgetTester t, String code) async {
+      ocr.nextBarcode = code;
+      await run(t);
+      ocr.nextBarcode = null;
+      await tap(t, 'Ohne MHD');
+    }
+
+    /// Der Server war schon da, jetzt ist die Verbindung nach Hause weg.
+    Future<void> leave(WidgetTester t) async {
+      await ServerVersion.refresh();
+      await open(t);
+      backend
+        ..offline = true
+        ..internet = true
+        ..requests.clear();
+    }
+
+    /// Beantwortet, wie viele Stück in einer Packung sind.
+    Future<void> choose(WidgetTester t, int size) async {
+      final button = find.descendant(of: find.byType(PackageQuestion), matching: find.text('$size'));
+      await t.ensureVisible(button);
+      await t.tap(button);
+      await run(t, 5);
+    }
+
+    /// Ein neues Produkt hat noch keinen Lagerort.
+    Future<void> store(WidgetTester t) async {
+      await t.ensureVisible(find.byType(DropdownButton<int>));
+      await t.tap(find.byType(DropdownButton<int>));
+      await run(t, 5);
+      await tap(t, 'Keller');
+      await tapStore(t);
+    }
+
+    String text(WidgetTester t, String label) =>
+        t.widget<TextField>(find.widgetWithText(TextField, label)).controller!.text;
+
+    testWidgets('der Vorschlag steht da, wird eingelagert und kommt später vollständig an', (t) async {
+      await leave(t);
+      await scan(t, tea);
+      expect(suggested, findsOneWidget);
+      expect((text(t, 'Marke'), text(t, 'Produkt')), ('Nordwind', 'Ostfriesentee'));
+      expect(find.textContaining('Bitte prüfen. Kennt der Server den Barcode schon'), findsOneWidget);
+      expect(find.textContaining('nicht erreichbar'), findsNothing, reason: 'ein Hinweis genügt');
+      expect(find.textContaining('Laut Open Food Facts sind es 20'), findsOneWidget);
+      await choose(t, 20);
+      await store(t);
+      expect(Outbox().waiting.single.title, 'Nordwind Ostfriesentee');
+      backend.offline = false;
+      await Outbox().flush();
+      final product = backend.products.single;
+      expect((product['name'], product['manufacturer'], product['package_size']), ('Ostfriesentee', 'Nordwind', 20));
+      expect(jsonDecode(backend.sent('POST', '/products').last.body), containsPair('category', 'Tees'));
+      expect(backend.inventory.single['quantity'], 20);
+      await close(t);
+    });
+
+    testWidgets('gibt es das Produkt beim Server inzwischen, gelten dessen Angaben', (t) async {
+      await leave(t);
+      await scan(t, tea);
+      await choose(t, 20);
+      await store(t);
+      backend
+        ..addProduct(tea, 'Mein Tee', packageSize: 25)
+        ..offline = false;
+      await Outbox().flush();
+      final product = backend.products.single;
+      expect((product['name'], product['manufacturer'], product['package_size']), ('Mein Tee', null, 25));
+      expect(backend.inventory.single['quantity'], 20);
+      await close(t);
+    });
+
+    testWidgets('dort unbekannt ist etwas anderes als keine Verbindung, eintippen geht immer', (t) async {
+      await leave(t);
+      await scan(t, rice);
+      expect(find.textContaining('Open Food Facts kennt diesen Barcode nicht.'), findsOneWidget);
+      expect(find.textContaining('erreichbar'), findsNothing);
+      await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Basmati');
+      await choose(t, 1);
+      await store(t);
+      expect(Outbox().waiting.single.title, 'Basmati');
+
+      backend.internet = false;
+      await scan(t, tea);
+      expect(find.textContaining('Weder der Server noch Open Food Facts ist erreichbar.'), findsOneWidget);
+      // Der nächste Versuch fragt beide noch einmal.
+      backend.internet = true;
+      await tap(t, 'Produkt erneut suchen');
+      expect(suggested, findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('ist der Server da, fragt nur er, auch wenn er nichts weiß', (t) async {
+      await ServerVersion.refresh();
+      await open(t);
+      await scan(t, tea);
+      expect(find.text('Neues Produkt, bitte Namen eingeben'), findsOneWidget);
+      await run(t, 30);
+      backend.answers['/scan/$rice'] = (500, {'detail': 'Interner Fehler'});
+      await tap(t, 'Neu beginnen');
+      await scan(t, rice);
+      await run(t, 30);
+      expect(backend.askedWorld, isEmpty);
+      await close(t);
+    });
+
+    testWidgets('kennt das Handy das Produkt oder wird ausgelagert, fragt die App nicht', (t) async {
+      backend.addProduct(milk, 'Milch', location: 1);
+      await OfflineCache.refresh();
+      await leave(t);
+      await scan(t, milk);
+      await run(t, 30);
+      await tap(t, 'Auslagern');
+      ocr.nextBarcode = tea;
+      await run(t, 30);
+      expect(backend.askedWorld, isEmpty);
+      await close(t);
+    });
+
+    testWidgets('eine Nummer, die kein Barcode ist, geht nicht an Open Food Facts', (t) async {
+      await leave(t);
+      await t.enterText(find.widgetWithText(TextField, 'EAN von Hand eingeben'), '12345678');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await run(t, 5);
+      await tap(t, 'Ohne MHD');
+      expect(find.text('Server nicht erreichbar. WLAN oder VPN prüfen.'), findsOneWidget);
+      await run(t, 30);
+      expect(backend.askedWorld, isEmpty);
+      await close(t);
+    });
+
+    group('war der Server weg und ist vielleicht wieder da,', () {
+      late Completer<void> server;
+      Future<void> scanSlow(WidgetTester t) async {
+        await ServerVersion.refresh();
+        await open(t);
+        FoodStockApiClient().reachable = false;
+        server = backend.slowReads['/scan/$tea'] = Completer();
+        await scan(t, tea);
+      }
+
+      testWidgets('hat er zwei Sekunden Vorsprung', (t) async {
+        await scanSlow(t);
+        expect(backend.askedWorld, isEmpty);
+        server.complete();
+        await run(t, 30);
+        expect(backend.askedWorld, isEmpty);
+        await close(t);
+      });
+
+      testWidgets('ersetzt seine späte Antwort den Vorschlag', (t) async {
+        backend.addProduct(tea, 'Mein Tee', brand: 'Eigen');
+        await scanSlow(t);
+        await run(t, 20);
+        expect(suggested, findsOneWidget);
+        server.complete();
+        await run(t, 5);
+        expect(text(t, 'Produkt'), 'Eigen Mein Tee');
+        expect(find.textContaining('Bekannt'), findsOneWidget);
+        expect(suggested, findsNothing);
+        await close(t);
+      });
+
+      testWidgets('und weiß er nichts, bleibt der Vorschlag', (t) async {
+        await scanSlow(t);
+        await run(t, 20);
+        server.complete();
+        await run(t, 5);
+        expect((text(t, 'Marke'), text(t, 'Produkt')), ('Nordwind', 'Ostfriesentee'));
+        expect(find.textContaining('Vorschlag von Open Food Facts, bitte prüfen'), findsOneWidget);
+        expect(find.textContaining('Keine Verbindung'), findsNothing);
+        await close(t);
+      });
+    });
+
+    testWidgets('was schon eingetippt ist, bleibt stehen', (t) async {
+      await leave(t);
+      final world = backend.slowReads['/api/v2/product/$tea.json'] = Completer();
+      await scan(t, tea);
+      expect(find.textContaining('Die App sucht bei Open Food Facts'), findsOneWidget);
+      await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Omas Tee');
+      world.complete();
+      await run(t, 5);
+      expect((text(t, 'Marke'), text(t, 'Produkt')), ('Nordwind', 'Omas Tee'));
+      await close(t);
+    });
+
+    testWidgets('eine Antwort zum vorigen Artikel landet nicht beim nächsten', (t) async {
+      await leave(t);
+      final world = backend.slowReads['/api/v2/product/$tea.json'] = Completer();
+      await scan(t, tea);
+      await tap(t, 'Neu beginnen');
+      await scan(t, rice);
+      world.complete();
+      await run(t, 5);
+      expect((text(t, 'Marke'), text(t, 'Produkt')), ('', ''));
+      expect(suggested, findsNothing);
+      await close(t);
+    });
+
+    testWidgets('eingelagert, bevor die Antwort da ist: die Buchung bleibt, wie sie war', (t) async {
+      await leave(t);
+      final world = backend.slowReads['/api/v2/product/$tea.json'] = Completer();
+      await scan(t, tea);
+      await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Omas Tee');
+      await choose(t, 1);
+      await store(t);
+      world.complete();
+      await run(t, 5);
+      expect((Outbox().waiting.single.name, Outbox().waiting.single.brand), ('Omas Tee', ''));
+      await close(t);
+    });
   });
 }

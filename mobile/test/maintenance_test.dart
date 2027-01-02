@@ -244,8 +244,8 @@ void main() {
       backend.offline = true;
       await start(t);
       await press(t, find.text('Ohne Verbindung weiter'));
-      expect(field, findsNothing);
-      await press(t, find.widgetWithText(TextButton, 'Wartung'));
+      expect(inField('1 in den nächsten 7 Tagen'), isTrue);
+      await press(t, field);
       expect(find.text(filter), findsOneWidget);
       await t.tap(find.byType(BackButton));
       await settle(t);

@@ -15,6 +15,8 @@ import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/image_preload.dart';
+import 'package:foodstockmobile/services/network.dart';
 import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
@@ -22,6 +24,7 @@ import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/public_images.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
+import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
@@ -217,6 +220,180 @@ void main() {
       }
       expect(await Future.wait(all), hasLength(7));
       expect(started.toSet(), hasLength(7));
+    });
+  });
+
+  group('vorab laden', () {
+    /// Produkte 2 bis 7 mit je einem Bild von rund [size] Byte. 2 und 3 haben Bestand, 4 steht
+    /// auf der Einkaufsliste.
+    late int size;
+    setUp(() async {
+      backend.unmetered = true;
+      for (var id = 2; id <= 7; id++) {
+        backend
+          ..addProduct('$id', 'Produkt $id')
+          ..setImage(id, jpeg(id * 30));
+      }
+      backend
+        ..stockUp(2, 1, null)
+        ..stockUp(3, 1, null)
+        ..needs(4);
+      // Mit dem Kopf der Datei.
+      size = [for (final i in backend.images.values) i.length].reduce((a, b) => a > b ? a : b) + 200;
+      FoodStockApiClient().setAccessToken('angemeldet');
+    });
+
+    Future<void> sync() async {
+      await OfflineCache.refresh();
+      await ImagePreload.run();
+    }
+
+    /// Die Bilder, nach denen seit dem letzten Mal gefragt wurde, in dieser Reihenfolge.
+    List<int> loaded() {
+      final ids = [for (final r in backend.requests) ?int.tryParse(RegExp(r'^/products/(\d+)/image$').firstMatch(r.url.path)?[1] ?? '')];
+      backend.requests.clear();
+      return ids;
+    }
+
+    Set<int> kept() => {for (final f in ProductImages.root.listSync(recursive: true).whereType<File>()) int.parse(f.uri.pathSegments.last)};
+
+    test('alle, zuerst was da ist oder gebraucht wird, und danach auch ohne Verbindung', () async {
+      await sync();
+      expect(loaded(), [2, 3, 4, 5, 6, 7]);
+      await sync();
+      expect(loaded(), isEmpty, reason: 'nichts zweimal');
+      backend.setImage(5, jpeg(10));
+      await sync();
+      expect(loaded(), [5], reason: 'nur, was sich geändert hat');
+      backend.offline = true;
+      ProductImages.restart();
+      final versions = await OfflineCache.readImageVersions();
+      for (var id = 2; id <= 7; id++) {
+        expect(await load(versions[id]!, id: id), gives(backend.images[id]!));
+      }
+    });
+
+    test('nicht mit Datenlimit, und wird es unterwegs eins, ist Schluss', () async {
+      backend.unmetered = false;
+      await sync();
+      expect(loaded(), isEmpty);
+      var asked = 0;
+      Network.ask = () async => ++asked <= 3; // einmal vorweg, dann vor jedem Bild
+      await sync();
+      expect(loaded(), [2, 3]);
+    });
+
+    test('ohne Auskunft vom Handy lädt nichts vorab', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      expect(await Network.askAndroid(), isFalse);
+      for (final metered in [true, false]) {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(const MethodChannel('foodstock/network'), (_) async => metered);
+        expect(await Network.askAndroid(), !metered);
+      }
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('foodstock/network'), null);
+    });
+
+    test('was zu sehen ist, geht vor', () async {
+      await OfflineCache.refresh();
+      final versions = await OfflineCache.readImageVersions();
+      final slow = {for (final id in [2, 5, 6, 7]) id: backend.slowReads['/products/$id/image'] = Completer()};
+      // 5 und 6 sind zu sehen, erst danach kommt das erste vorab.
+      final visible = [load(versions[5]!, id: 5), load(versions[6]!, id: 6)];
+      await pumpEventQueue();
+      final ahead = ImagePreload.run();
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(loaded(), [5, 6]);
+      slow[5]!.complete();
+      await visible[0];
+      await pumpEventQueue();
+      expect(loaded(), isEmpty, reason: '6 lädt noch');
+      slow[6]!.complete();
+      await visible[1];
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(loaded(), [2]);
+      // Lädt eins vorab, wartet ein sichtbares trotzdem nicht.
+      final next = load(versions[7]!, id: 7);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(loaded(), [7]);
+      slow[7]!.complete();
+      await next;
+      slow[2]!.complete();
+      await ahead;
+      expect(kept(), {2, 3, 4, 5, 6, 7});
+    });
+
+    test('reicht der Platz nicht, bleibt das Wichtige, und nichts lädt im Kreis', () async {
+      ProductImages.maxBytes = size * 5; // bis 80 % geht es, also bis zum vierten Bild
+      await sync();
+      final first = loaded();
+      expect(first.take(3), [2, 3, 4]);
+      expect(first.length, inInclusiveRange(4, 5));
+      for (var i = 0; i < 3; i++) {
+        ProductImages.restart();
+        await sync();
+        expect(loaded(), isEmpty, reason: 'ein fehlendes verdrängt keins und wird nicht dauernd geholt');
+      }
+      // Jetzt wird 7 gebraucht, und dafür geht eins, das niemand braucht.
+      backend.needs(7);
+      await sync();
+      expect(loaded(), contains(7));
+      expect(kept(), containsAll([2, 3, 4, 7]));
+      await sync();
+      expect(loaded(), isEmpty);
+      // Auch viel Blättern verdrängt nicht, was unterwegs gebraucht wird.
+      final versions = await OfflineCache.readImageVersions();
+      for (final id in [5, 6, 5, 6]) {
+        await load(versions[id]!, id: id);
+      }
+      expect(kept(), containsAll([2, 3, 4, 7]));
+    });
+
+    test('passt nicht einmal das Wichtige hinein, bleibt es unter der Grenze und ruhig', () async {
+      ProductImages.maxBytes = size * 2;
+      await sync();
+      expect(loaded(), [2, 3]);
+      await sync();
+      expect(loaded(), isEmpty);
+      expect(kept(), {2, 3});
+    });
+
+    test('ein fehlendes Bild hält die übrigen nicht auf, ein streikender Server schon', () async {
+      backend.images.remove(3);
+      await sync();
+      expect(loaded(), [2, 3, 4, 5, 6, 7]);
+      ProductImages.root.deleteSync(recursive: true);
+      ProductImages.restart();
+      for (var id = 2; id <= 7; id++) {
+        backend.answers['/products/$id/image'] = (500, {'detail': 'Fehler'});
+      }
+      await sync();
+      expect(loaded(), hasLength(3));
+    });
+
+    test('nach einem Wechsel des Servers und ohne Anmeldung geht nichts mehr raus', () async {
+      backend.slowReads['/products/2/image'] = Completer();
+      await OfflineCache.refresh();
+      final ahead = ImagePreload.run();
+      while (backend.sent('GET', '/products/2/image').isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await ApiConfig.setBaseUrl('http://woanders:8002');
+      backend.slowReads.remove('/products/2/image')!.complete();
+      await ahead;
+      expect(loaded(), [2]);
+      await ApiConfig.setBaseUrl(home);
+      FoodStockApiClient().clearAccessToken();
+      await ImagePreload.run();
+      expect(loaded(), isEmpty);
+    });
+
+    test('ein Server vor 1.0.4 wird nicht gefragt', () async {
+      backend.version = '1.0.3';
+      await sync();
+      expect(loaded(), isEmpty);
     });
   });
 
@@ -1231,6 +1408,31 @@ void main() {
         await settle(t);
         expect(backend.images, {2: jpeg(20), 3: jpeg(120)});
         expect(kept(), isEmpty);
+      });
+
+      testWidgets('ohne Verbindung nach Hause sucht die App selbst, und das Bild holt später der Server', (t) async {
+        backend
+          ..publicImages[fresh] = jpeg(20)
+          ..world[fresh] = {'product_name': 'Reis', 'image_url': 'https://images.openfoodfacts.org/$fresh.jpg'};
+        await ServerVersion.refresh();
+        await open(t);
+        backend
+          ..offline = true
+          ..internet = true;
+        await scan(t);
+        await t.scrollUntilVisible(row('Bild von Open Food Facts'), 200,
+            scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first);
+        await settle(t);
+        expect(selected(t, 'Bild von Open Food Facts'), isTrue);
+        expect(pictures(t), [(400, 300)], reason: 'es ist schon zu sehen');
+        await tap(t, '1 Stück einlagern');
+        expect(Outbox().waiting.single.name, 'Reis');
+        backend.offline = false;
+        Outbox().flush().ignore();
+        await settle(t);
+        expect(backend.images, {2: backend.publicImages[fresh]});
+        expect(changes(2), ['image/external']);
+        await close(t);
       });
 
       testWidgets('mit der verworfenen oder abgelehnten Buchung verschwindet auch die Datei', (t) async {

@@ -281,6 +281,7 @@ void main() {
       expect((Outbox().waiting.length, Outbox().elsewhere.length), (0, 2));
       expect(await Outbox().book(add(rice, product: 2)), BookingResult.sent);
       expect(backend.sent('POST', '/inventory').single.url.host, 'woanders');
+      await pumpEventQueue(); // Die Einkaufsliste lädt nach dem Buchen nebenher neu.
 
       backend.requests.clear();
       await ApiConfig.setBaseUrl(home);
@@ -367,7 +368,7 @@ void main() {
       late.complete(http.Response('[]', 200));
       expect(await old, isEmpty);
       await version;
-      expect(await OfflineCache.readLocations(), hasLength(2));
+      expect((await OfflineCache.readLocations())!.$1, hasLength(2));
       expect(ServerVersion.isRecent, isTrue);
       expect(successes, 0, reason: 'über den neuen Server sagt sie nichts');
     });
@@ -543,6 +544,7 @@ void main() {
     test('wird gebucht, ohne Wahl nimmt der Server die zuerst ablaufende', () async {
       expect(await Outbox().book(take(milk, product: 1, quantity: 2, package: 2)), BookingResult.sent);
       expect(quantities(), [3, 1]);
+      await pumpEventQueue(); // Die Einkaufsliste lädt nach dem Buchen nebenher neu.
       backend.requests.clear();
       expect(await Outbox().book(take(milk, product: 1)), BookingResult.sent);
       expect(quantities(), [2, 1]);
@@ -836,7 +838,7 @@ void main() {
 
     test('gilt nur für den Server, von dem er stammt', () async {
       await OfflineCache.refresh();
-      expect((await OfflineCache.readLocations())!.map((l) => l.name), ['Keller', 'Kühlschrank']);
+      expect((await OfflineCache.readLocations())!.$1.map((l) => l.name), ['Keller', 'Kühlschrank']);
       await ApiConfig.setBaseUrl('http://woanders:8002');
       expect(await OfflineCache.find(milk), isNull);
       expect(await OfflineCache.readLocations(), isNull);

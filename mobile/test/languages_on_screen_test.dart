@@ -19,6 +19,7 @@ import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/maintenance_setting.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/expiring_list.dart';
@@ -343,6 +344,58 @@ void main() {
             await t.pumpWidget(app(page));
             await wait(t);
             await check(t, name, font);
+          }
+          await close(t);
+        });
+
+        testWidgets('ohne Verbindung', (t) async {
+          await prepare(t, code, font);
+          backend
+            ..needs(1)
+            ..needs(2);
+          await OfflineCache.refresh();
+          backend.offline = true;
+          final [first, second] = (await OfflineCache.readShopping())!.$1;
+          await Outbox().mark(first, 'purchased');
+          await Outbox().mark(second, 'on_list');
+          for (final (name, page, shown) in [
+            ('Einkaufsliste', const ShoppingListPage(), l10n.stillWaiting),
+            ('Warteschlange', const OutboxPage(), l10n.markedTitle(title: 'Hof Milk')),
+            ('Start', HomePage(active: true, onStock: () {}), l10n.foodTotal),
+            ('Ablauf', const ExpiringListPage(range: ExpiryRange.expired), 'Hof Milk'),
+            ('Lagerorte', const LocationsPage(), 'A'),
+          ]) {
+            await t.pumpWidget(app(page, theme: font == 2 ? AppTheme.dark : null));
+            await wait(t);
+            expect(find.textContaining(shown), findsWidgets, reason: name);
+            await check(t, name, font);
+          }
+          await close(t);
+        });
+
+        testWidgets('neues Produkt ohne den Server', (t) async {
+          await prepare(t, code, font);
+          const found = '4006381333955';
+          backend
+            ..offline = true
+            ..internet = true
+            ..world[found] = {'product_name': 'Tea', 'brands': 'Hof', 'quantity': '6 x 20 g'};
+          for (final (barcode, internet, note) in [
+            (found, true, l10n.publicFound),
+            ('036000291452', true, l10n.publicUnknown),
+            ('10012345678902', false, l10n.publicUnreachable),
+          ]) {
+            backend.internet = internet;
+            await t.pumpWidget(const SizedBox());
+            await t.pump(const Duration(seconds: 2));
+            ocr.nextBarcode = barcode;
+            await t.pumpWidget(app(ScanPage(active: true, onNavigateToHome: () {}), theme: font == 2 ? AppTheme.dark : null));
+            await wait(t, 30);
+            await t.ensureVisible(find.text(l10n.withoutDate));
+            await t.tap(find.text(l10n.withoutDate));
+            await wait(t, 12);
+            expect(find.text(note), findsOneWidget);
+            await check(t, 'Einlagern $barcode', font);
           }
           await close(t);
         });

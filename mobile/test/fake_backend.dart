@@ -6,10 +6,12 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/inventory_service.dart' show isoDate;
+import 'package:foodstockmobile/services/network.dart';
 import 'package:foodstockmobile/services/new_product_images.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/public_images.dart';
+import 'package:foodstockmobile/services/public_products.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/ui/widgets/tab_loader.dart' show daysUntil;
 import 'package:http/http.dart' as http;
@@ -34,6 +36,8 @@ class FakeBackend {
     ServerVersion.restart();
     ProductImages.restart();
     PublicImages.restart();
+    PublicProducts.restart();
+    Network.ask = () async => unmetered;
   }
 
   String version = '1.0.3';
@@ -88,6 +92,19 @@ class FakeBackend {
 
   /// Server nicht erreichbar.
   bool offline = false;
+
+  /// Ob das Handy dann trotzdem ins Internet kommt, also zu Open Food Facts.
+  bool internet = false;
+
+  /// Netz ohne Datenlimit. Nur dann lädt die App Bilder vorab.
+  bool unmetered = false;
+
+  /// Was Open Food Facts der App selbst zu einem Barcode antwortet, als `product`.
+  final world = <String, Map<String, dynamic>>{};
+
+  /// Eine feste Antwort von dort, zum Beispiel die Anmeldeseite eines fremden WLANs.
+  http.Response? worldAnswer;
+  List<http.Request> get askedWorld => [for (final r in requests) if (r.url.host == PublicProducts.host) r];
 
   /// Bucht, die Antwort geht aber verloren. Gilt für die nächste passende Anfrage.
   /// Bucht, antwortet aber einmal mit 500.
@@ -196,6 +213,15 @@ class FakeBackend {
         if (_since('1.0.5')) 'added_at': added,
       });
 
+  /// Setzt ein Produkt auf die Einkaufsliste.
+  void needs(int productId, {int quantity = 1, String status = 'needed'}) {
+    final p = products.firstWhere((p) => p['id'] == productId);
+    shopping.add({
+      'product_id': productId, 'name': p['name'], 'manufacturer': p['manufacturer'], 'quantity': quantity, //
+      'unit': 'Stück', 'current_stock': 0, 'minimum_stock': 2, 'ideal_stock': null, 'status': status,
+    });
+  }
+
   /// Packungen, deren MHD in [from] bis [to] Tagen ist.
   int _expiring(int? from, int to) => inventory.where((i) {
         if (i['expiration_date'] == null) return false;
@@ -249,8 +275,14 @@ class FakeBackend {
   }
 
   Future<http.Response> _respond(http.Request r) async {
-    if (offline) throw http.ClientException('offline');
-    final path = r.url.path;
+    final path = r.url.path, public = r.url.host.endsWith('openfoodfacts.org');
+    if (offline && !(public && internet)) throw http.ClientException('offline');
+    if (r.url.host == PublicProducts.host) {
+      if (worldAnswer case final fixed?) return fixed;
+      final code = path.split('/').last.split('.').first, product = world[code];
+      final answer = {'code': code, 'status': product == null ? 0 : 1, 'product': ?product};
+      return http.Response.bytes(utf8.encode(jsonEncode(answer)), product == null ? 404 : 200);
+    }
     if (failFor == path) {
       failFor = null;
       throw http.ClientException('Verbindung weg');
@@ -306,9 +338,9 @@ class FakeBackend {
     if (meStatus == 401) return (401, {'detail': 'Ungültiges oder abgelaufenes Token'});
     if (path == '/dashboard') {
       return (200, {
-        'inventory_units': inventory.length,
+        'inventory_units': inventory.where((i) => i['status'] == 'active').fold(0, (sum, i) => sum + (i['quantity'] as int)),
         'expiring': {'expired': _expiring(null, -1), 'urgent': _expiring(0, 3), 'soon': _expiring(4, 7), 'upcoming': 0},
-        'shopping_items': shopping.length,
+        'shopping_items': shopping.where((i) => i['status'] == 'needed' || i['status'] == 'on_list').length,
         if (_maintained) 'maintenance': {'due': _dueWithin(null, 0), 'soon': _dueWithin(1, 7)},
       });
     }
@@ -326,6 +358,12 @@ class FakeBackend {
       return (200, locations.firstWhere((l) => l['id'] == int.parse(place[1]!))..addAll(body()));
     }
     if (path == '/shopping-list') return (200, shopping);
+    if (RegExp(r'^/shopping-list/(\d+)$').firstMatch(path) case final listed? when r.method == 'PATCH') {
+      final item = shopping.where((i) => i['product_id'] == int.parse(listed[1]!)).firstOrNull;
+      if (item == null) return (404, {'detail': 'Der Artikel steht nicht auf der Einkaufsliste'});
+      item['status'] = body()['status'];
+      return (200, {'status': item['status'] as String});
+    }
     if (path.startsWith('/scan/')) {
       final code = path.substring(6);
       if (_withBarcode(code) case (final known, final entry)?) {
@@ -406,7 +444,10 @@ class FakeBackend {
         }
       }
       stockUp(id, (b['quantity'] as int) - used, b['expiration_date'] as String?,
-          location: b['storage_location_id'] as int?);
+          location: b['storage_location_id'] as int?,
+          added: DateTime.now().toUtc().toIso8601String().replaceFirst('Z', ''));
+      final wanted = products.firstWhere((p) => p['id'] == id)['minimum_stock'] as int;
+      if (_stock(id) >= wanted) shopping.removeWhere((i) => i['product_id'] == id);
       return (201, {'status': 'created', 'inventory_id': inventory.last['id'], 'stock': _stock(id)});
     }
     if (path == '/ai/prompt') return (200, {'prompt': 'Erstelle 3 Rezeptvorschläge'});

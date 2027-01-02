@@ -198,12 +198,15 @@ void main() {
       'lib/models/recipe_needs.dart': ['Nüsse', 'Erdnüsse'], // so stehen sie auf dem Handy
       'lib/services/outbox.dart': ['geöffnet'], // Grund im Verlauf des Servers
       'lib/services/public_images.dart': ['Das Bild ist zu groß'], // sieht niemand
+      'lib/services/public_products.dart': ['Die Antwort ist zu groß'],
     };
     final umlaut = RegExp('[äöüßÄÖÜ„]'), literal = RegExp(r"'((?:[^'\\]|\\.)*)'");
     final found = <String>[];
     for (final (file, line) in _code()) {
       // Der Verlauf erkennt die festen Gründe des Servers, angezeigt werden sie übersetzt.
       if (line.contains('debugPrint(') || file.endsWith('history_page.dart')) continue;
+      // Muster für Texte von Open Food Facts wie „10 Stück“.
+      if (file == 'lib/models/package_size.dart' && line.trimLeft().startsWith("r'")) continue;
       for (final m in literal.allMatches(line)) {
         if (umlaut.hasMatch(m[1]!) && !(allowed[file] ?? const []).contains(m[1])) found.add('$file: ${m[1]}');
       }
