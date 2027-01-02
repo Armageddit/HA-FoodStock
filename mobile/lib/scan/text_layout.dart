@@ -43,8 +43,9 @@ String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
           line.single,
     ];
     final same = [for (final (i, line) in upright.indexed) if (turns == null || turns[i] == turn) line];
-    for (final line in _readingOrder(same)) {
-      final text = _joinLine(line, cut, alone, size);
+    final tilt = _tilt(same);
+    for (final line in tilt == null ? same : _readingOrder(same, tilt)) {
+      final text = _joinLine(line, cut, alone, size, tilt);
       result.add(text);
       if (!line.any((w) => w.text.contains(RegExp(r'\d')))) continue;
       uprightDigits |= turn.isEven;
@@ -57,42 +58,87 @@ String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns}) {
 }
 
 /// ML Kit mischt Spalten: Auf Eierkartons kommt dann „Gew.kl. M“ zwischen
-/// „haltbar bis:“ und „13.01“. Eine Zeile rückt deshalb direkt hinter die, unter
-/// der sie steht. Außer, links neben ihr steht etwas: Das gehört eher dazu.
-List<List<Word>> _readingOrder(List<List<Word>> lines) {
-  final boxes = {for (final line in lines) line: line.map((w) => w.box).reduce((a, b) => a.expandToInclude(b))};
-  final result = [...lines];
-  for (final line in [...lines]..sort((a, b) => boxes[a]!.center.dy.compareTo(boxes[b]!.center.dy))) {
-    final box = boxes[line]!;
-    List<Word>? above;
-    for (final other in lines) {
-      final o = boxes[other]!, height = math.min(box.height, o.height);
-      if (box.center.dy - o.center.dy < height / 2 || box.top - o.bottom > height) continue;
-      if (math.min(box.right, o.right) - math.max(box.left, o.left) < math.min(box.width, o.width) / 2) continue;
-      if (above == null || o.center.dy > boxes[above]!.center.dy) above = other;
-    }
-    if (above == null) continue;
-    final from = result.indexOf(line), to = result.indexOf(above);
-    bool beside(List<Word> other) {
-      final o = boxes[other]!;
-      return o.center.dx < box.left && o.center.dy > box.top && o.center.dy < box.bottom;
-    }
+/// „haltbar bis:“ und „13.01“. Eine Beschriftung rückt deshalb direkt vor das Datum,
+/// das unter ihr steht. Aber nur, wenn das eindeutig ist, sonst bleibt die Reihenfolge
+/// von ML Kit: Ein Datum hinter dem falschen Schlüsselwort ist schlimmer als keins.
+List<List<Word>> _readingOrder(List<List<Word>> lines, double tilt) {
+  final boxes = {for (final line in lines) line: _straight(line, tilt)};
+  final values = {for (final line in lines) if (line.any((w) => w.text.contains(RegExp(r'\d')))) line};
+  final labels = {
+    for (final value in values)
+      if (_lineAbove(value, boxes) case final label? when !values.contains(label)) value: label,
+  };
+  bool lone(List<Word> line) => line.length == 1 && _loneNumber.hasMatch(line.single.text);
+  bool level(Rect a, Rect b) => (a.center.dy - b.center.dy).abs() < math.max(a.height, b.height) / 2;
 
-    if (result.sublist(math.min(from, to) + 1, math.max(from, to)).any(beside)) continue;
-    result.removeAt(from);
-    result.insert(result.indexOf(above) + 1, line);
+  final result = [...lines];
+  for (final MapEntry(key: value, value: label) in labels.entries) {
+    if (!value.map((w) => w.text).join(' ').contains(_likeDate)) continue;
+    final box = boxes[value]!, head = boxes[label]!;
+    final from = result.indexOf(label), to = result.indexOf(value);
+    if (to <= from + 1) continue;
+    final unclear = lines.any((other) {
+      if (other == value || other == label) return false;
+      final o = boxes[other]!, isValue = values.contains(other);
+      // Rechts neben der Beschriftung steht schon ein Wert.
+      if (isValue && level(o, head) && o.center.dx > head.center.dx) return true;
+      // Auch dieser Wert könnte zu ihr gehören.
+      if (isValue && (labels[other] ?? label) == label && o.center.dy > head.top && o.center.dy < box.bottom) {
+        return true;
+      }
+      // Links neben dem Wert steht, wozu er gehört.
+      return !isValue && level(o, box) && o.center.dx < box.center.dx;
+    });
+    // Eine einzelne Zahl könnte immer der Tag sein, sie bleibt vor dem Monat.
+    if (unclear || result.sublist(from, to + 1).any(lone)) continue;
+    result.insert(to - 1, result.removeAt(from));
   }
   return result;
+}
+
+/// Was ein Datum sein könnte, aber nicht „0,512 kg“ oder „DE-140003“.
+final _likeDate = RegExp(r'\d ?[.,/\- ] ?(?:\d{2}|\d{4})(?!\d)');
+
+/// Die nächste Zeile, unter der [line] steht.
+List<Word>? _lineAbove(List<Word> line, Map<List<Word>, Rect> boxes) {
+  final box = boxes[line]!;
+  List<Word>? best;
+  for (final MapEntry(key: other, value: o) in boxes.entries) {
+    final height = math.min(box.height, o.height);
+    if (box.center.dy - o.center.dy < height / 2 || box.top - o.bottom > height) continue;
+    if (math.min(box.right, o.right) - math.max(box.left, o.left) < math.min(box.width, o.width) / 2) continue;
+    if (best == null || o.center.dy > boxes[best]!.center.dy) best = other;
+  }
+  return best;
+}
+
+/// Wie schräg die Packung gehalten ist, im Bogenmaß. null, wenn das nicht zu
+/// erkennen ist, etwa weil jede Zeile nur ein Wort hat.
+double? _tilt(List<List<Word>> lines) {
+  final along = lines.fold(Offset.zero, (sum, line) => sum + line.last.box.center - line.first.box.center);
+  return along.dx > along.dy.abs() * 2 ? along.direction : null;
+}
+
+/// Lage der Zeile, wenn die Packung gerade gehalten wäre. Schon bei 5 Grad steht ein
+/// Wert sonst neben der falschen Zeile.
+Rect _straight(List<Word> line, double tilt) {
+  final c = math.cos(tilt), s = math.sin(tilt);
+  // Um ein schräges Wort ist der Rahmen größer als das Wort.
+  Rect straight(Rect box) => Rect.fromCenter(
+        center: Offset(box.center.dx * c + box.center.dy * s, box.center.dy * c - box.center.dx * s),
+        width: math.max(1, (box.width * c - box.height * s.abs()) / (c * c - s * s)),
+        height: math.max(1, (box.height * c - box.width * s.abs()) / (c * c - s * s)),
+      );
+  return line.map((w) => straight(w.box)).reduce((a, b) => a.expandToInclude(b));
 }
 
 /// Eine einzelne Zahl als eigene Zeile, vielleicht der Tag zum Monat daneben.
 final _loneNumber = RegExp(r'^(?=.*\d)\S{1,2}[.,:;/\-]?$');
 
-String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image) {
+String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image, double? tilt) {
   final sorted = [...line]..sort((a, b) => a.box.left.compareTo(b.box.left));
   final first = sorted.first, last = sorted.last;
   final box = line.map((w) => w.box).reduce((a, b) => a.expandToInclude(b));
-  // Ein Tag kann als eigene Zeile erkannt worden sein, angeschnitten oder ganz.
   bool level(Word w) => !line.contains(w) && w.box.center.dy > box.top && w.box.center.dy < box.bottom;
   final beside = cut.where(level);
   // Was links weiter weg steht, als ein Tag breit ist, gehört nicht zum Datum.
@@ -101,8 +147,22 @@ String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image) {
       beside.any((w) => w.box.center.dx < box.center.dx && first.box.left - w.box.right < day);
   final after = last.box.right > image.width - _charWidth(last) * 2.5 ||
       beside.any((w) => w.box.center.dx > box.center.dx);
+
+  // Ein Tag kann als eigene Zeile erkannt worden sein. Bei schräger Haltung steht er
+  // höher oder tiefer. Ist die Neigung nicht bekannt, zählt in der Nähe beides.
+  bool tilted(Word w) {
+    if (tilt != null) {
+      final row = _straight(line, tilt), y = _straight([w], tilt).center.dy;
+      return y > row.top && y < row.bottom;
+    }
+    final away = box.center - w.box.center;
+    return first.box.left - w.box.right < day && away.dy.abs() < box.height / 2 + away.dx * 0.4;
+  }
+
   bool dayBefore(int i) => alone.any((w) =>
-      level(w) && w.box.center.dx < line[i].box.left && (i == 0 || w.box.center.dx > line[i - 1].box.left));
+      (level(w) || tilted(w)) &&
+      w.box.center.dx < line[i].box.left &&
+      (i == 0 || w.box.center.dx > line[i - 1].box.left));
   return [
     if (before) cutMark,
     for (final (i, word) in line.indexed) ...[

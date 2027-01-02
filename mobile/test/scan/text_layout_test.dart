@@ -90,8 +90,12 @@ void main() {
     expect(date([[word('11.2027', 220, 454, top: 14, bottom: 160)]]), '30.11.2027');
     expect(date([[word('11.2027', 220, 454, top: 8, bottom: 160)]]), isNull);
     expect(date([[word('11.2027', 180, 560, top: 14, bottom: 160)]]), isNull);
-    // Ein kurzes Stück sagt nichts über die Breite der Ziffern.
-    expect(date([[word('1.27', 200, 260, top: 40, bottom: 160)]]), isNull);
+    // Die Breite wird eher zu groß geschätzt, mit 45 statt 36.
+    expect(date([[word('11.2027', 195, 429, top: 40, bottom: 160)]]), isNull);
+    // Ein kurzes Stück sagt nichts über die Breite der Ziffern, da zählt die Höhe.
+    final label = [word('haltbar', 220, 320, top: 5, bottom: 30), word('bis:', 330, 380, top: 5, bottom: 30)];
+    expect(date([label, [word('05/27', 220, 382, top: 40, bottom: 160)]]), isNull);
+    expect(date([label, [word('05/27', 310, 472, top: 40, bottom: 160)]]), '31.5.2027');
   });
 
   group('nebeneinander stehende Spalten', () {
@@ -105,9 +109,14 @@ void main() {
       [word('DE-140003', 385, 485, top: 112, bottom: 135)],
     ];
     test('das Datum steht unter seinem Schlüsselwort', () {
-      expect(joinWords(eggs, image).split('\n').skip(1).take(3), ['hatbar bis:', '13.01', 'DE-140003']);
+      expect(joinWords(eggs, image), contains('\nhatbar bis:\n13.01\n'));
       expect(date(eggs), '13.1.2027');
-      expect(date([eggs[4], eggs[2], eggs[3], eggs[0], eggs[1]]), '13.1.2027');
+    });
+
+    test('nach hinten rückt kein Wert', () {
+      final lines = [eggs[4], eggs[2], eggs[3], eggs[0], eggs[1]];
+      expect(joinWords(lines, image), startsWith('13.01\n'));
+      expect(date(lines), isNull);
     });
 
     test('ein Wort links daneben geht vor', () {
@@ -129,6 +138,142 @@ void main() {
         expect(date(lines), '20.6.2027', reason: joinWords(lines, image));
       }
       expect(date([made, best, old]), isNull);
+    });
+
+    /// Eine Zeile aus Wörtern, um [degrees] gedreht um die Bildmitte. Die Zeichen sind 11 breit und 22 hoch.
+    List<Word> line(String text, double left, double top, {double degrees = 0}) {
+      final angle = degrees * math.pi / 180, middle = image.center(Offset.zero);
+      Rect turned(Rect box) {
+        final corners = [
+          for (final c in [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight])
+            middle + Offset.fromDirection((c - middle).direction + angle, (c - middle).distance),
+        ];
+        return corners.map((c) => c & Size.zero).reduce((a, b) => a.expandToInclude(b));
+      }
+
+      return [
+        for (final m in RegExp(r'\S+').allMatches(text))
+          (text: m[0]!, box: turned(Rect.fromLTRB(left + m.start * 11, top, left + m.end * 11, top + 22))),
+      ];
+    }
+
+    /// Alle Zeilen in der Reihenfolge von ML Kit, die nichts verschieben darf
+    void unchanged(List<List<Word>> lines, {String? reason}) =>
+        expect(joinWords(lines, image).split('\n'), [for (final l in lines) l.map((w) => w.text).join(' ')], reason: reason);
+
+    test('steht rechts neben dem Schlüsselwort ein Datum, rückt nichts dazwischen', () {
+      final label = line('Mindestens haltbar bis:', 100, 50), day = line('20.06.2027', 400, 50);
+      for (final below in ['10.31', '05/28', 'DE-140003', 'Gew.kl. M', '20.12.2026', '08.03.2027', 'L 1234 10:31']) {
+        final lines = [label, day, line(below, 100, 80), line('trocken lagern', 100, 110)];
+        unchanged(lines, reason: below);
+        expect(date(lines), '20.6.2027', reason: below);
+        unchanged([line('Gewichtsklasse', 390, 20), ...lines], reason: '$below, und über dem Datum steht auch etwas');
+      }
+    });
+
+    test('untereinander stehende Reihen bleiben zusammen', () {
+      List<List<Word>> rows(List<(String, String)> rows) => [
+            for (final (i, (left, right)) in rows.indexed) ...[line(left, 100, 40 + i * 30), line(right, 380, 40 + i * 30)],
+          ];
+      for (final (lines, expected) in [
+        (rows([('haltbar bis:', '25.01'), ('kühlen ab:', '15.01')]), '25.1.2027'),
+        (rows([('kühlen ab:', '15.01'), ('haltbar bis:', '25.01')]), '25.1.2027'),
+        (rows([('gelegt am:', '28.12'), ('haltbar bis:', '25.01')]), '25.1.2027'),
+        (rows([('Haltbar bis:', '20.06.2027'), ('Einsendeschluss:', '31.12.2027'), ('Inhalt:', '500 g')]), '20.6.2027'),
+      ]) {
+        unchanged(lines);
+        expect(date(lines), expected, reason: joinWords(lines, image));
+      }
+    });
+
+    test('stehen zwei Werte unter dem Schlüsselwort, bleibt die Reihenfolge', () {
+      final label = line('Mindestens haltbar bis Ende / Los:', 100, 50), side = line('Gewichtsklasse', 490, 70);
+      unchanged([label, side, line('10.31', 100, 80), line('06.2028', 300, 80)]);
+      // auch wenn der zweite ein Stück daneben steht
+      unchanged([line('haltbar bis', 100, 50), side, line('10.31', 100, 80), line('06.2028', 250, 80)]);
+    });
+
+    test('was kein Datum sein kann, rückt nicht', () {
+      for (final value in ['0,512 kg', 'DE-140003', '500 g']) {
+        unchanged([line('verpackt am', 100, 50), line('Gewicht', 400, 50), line(value, 100, 80)], reason: value);
+      }
+      expect(joinWords([line('verpackt am', 100, 50), line('Gewicht', 400, 50), line('20.12.26', 100, 80)], image),
+          'Gewicht\nverpackt am\n20.12.26');
+    });
+
+    test('ist eine Spalte nicht zu lesen, gilt die andere trotzdem', () {
+      // Stünden beide Beschriftungen vor dem einen Datum, wäre nicht klar, welche gilt.
+      final lines = [
+        line('verpackt am', 100, 50), line('zu verbrauchen bis', 250, 50), line('Gewicht kg', 480, 50), //
+        line('08.01.27', 280, 80),
+      ];
+      expect(date(lines), '8.1.2027', reason: joinWords(lines, image));
+    });
+
+    test('unter einer Nummer bleibt ein Datum, wo es ist', () {
+      // So auf einer Dose: Darüber steht die Losnummer, kein Schlüsselwort.
+      unchanged([line('LK 016', 100, 50), line('Inhalt', 400, 50), line('12/2027', 100, 80)]);
+    });
+
+    test('ohne erkennbare Neigung bleibt die Reihenfolge', () {
+      unchanged([line('MFG', 100, 50), line('EXP', 400, 50), line('20.12.2026', 100, 80), line('20.06.2027', 400, 80)]);
+    });
+
+    test('auch ein schräg gehaltener Eierkarton ist zu lesen', () {
+      for (var degrees = -15.0; degrees <= 15; degrees++) {
+        final lines = [
+          line('mindestens haltbar bis:', 200, 60, degrees: degrees),
+          line('Gew.kl. M', 480, 70, degrees: degrees),
+          line('13.01', 210, 90, degrees: degrees),
+          line('DE-140003', 200, 120, degrees: degrees),
+        ];
+        expect(date(lines), '13.1.2027', reason: '$degrees Grad: ${joinWords(lines, image)}');
+      }
+    });
+
+    for (final day in ['14', '04', '14.']) {
+      test('ein Tag $day in eigener Zeile geht nie verloren, auch nicht bei schräger Haltung', () {
+        // Das Handy des Eigentümers machte daraus schon einmal den 28.02.2027.
+        for (var degrees = -20.0; degrees <= 20; degrees++) {
+          for (final gap in [1, 2, 3, 4]) {
+            final label = line('haltbar bis Ende', 250, 70, degrees: degrees);
+            final single = line(day, 260, 105, degrees: degrees);
+            final month = line('02.2027', 260 + (day.length + gap) * 11, 105, degrees: degrees);
+            for (final lines in [[label, single, month], [label, month, single], [month, single]]) {
+              expect(date(lines), isNull, reason: '$degrees Grad, Abstand $gap: ${joinWords(lines, image)}');
+            }
+          }
+        }
+      });
+    }
+
+    test('eine einzelne Zahl dazwischen verhindert das Umstellen', () {
+      final label = line('haltbar bis Ende', 250, 50), month = line('02.2027', 300, 80);
+      expect(joinWords([label, line('Gew.kl. M', 500, 60), month], image), 'Gew.kl. M\nhaltbar bis Ende\n02.2027');
+      unchanged([label, line('14', 500, 20), month]);
+      // auch wenn der Tag und der Monat unter verschiedenen Wörtern stehen
+      final lines = [line('haltbar bis', 250, 50), line('Ende', 400, 50), line('14', 250, 80), line('02.2027', 400, 80)];
+      expect(joinWords(lines, image), 'haltbar bis\nEnde\n14\n… 02.2027');
+    });
+
+    test('Spalten bleiben auch bei schräger Haltung auseinander', () {
+      for (final (left, right, first, second) in [
+        ('Hergestellt am', 'Haltbar bis', '20.12.2026', '20.06.2027'),
+        ('Haltbar bis', 'Verpackt am', '20.06.2027', '20.12.2026'),
+      ]) {
+        for (var degrees = -15.0; degrees <= 15; degrees++) {
+          final lines = [
+            line(left, 180, 70, degrees: degrees),
+            line(right, 400, 70, degrees: degrees),
+            line(first, 180, 100, degrees: degrees),
+            line(second, 400, 100, degrees: degrees),
+          ];
+          final fromTop = [...lines]..sort((a, b) => a.first.box.top.compareTo(b.first.box.top));
+          for (final order in [lines, fromTop]) {
+            expect(date(order), '20.6.2027', reason: '$degrees Grad: ${joinWords(order, image)}');
+          }
+        }
+      }
     });
   });
 
