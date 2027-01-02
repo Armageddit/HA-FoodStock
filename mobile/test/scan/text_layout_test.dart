@@ -205,6 +205,54 @@ void main() {
       expect(date(lines), isNull);
     });
 
+    test('zwei Spalten machen aus einem richtigen Datum kein falsches', () {
+      for (final best in ['04.02.2027', '20 JUN 2027', '20062027']) {
+        final right = best.startsWith('04') ? '4.2.2027' : '20.6.2027';
+        for (final (name, lines) in [
+          // Nur die untere Zeile der Beschriftung steht direkt über dem Datum.
+          (
+            'zweizeilige Beschriftung',
+            [
+              line('Mindestens haltbar', 200, 40), line('Verpackt am:', 40, 70), line('bis Ende:', 200, 70), //
+              line('EUR/kg', 450, 70), line('20.12.2026', 50, 100), line(best, 210, 100), line('12.30', 455, 100),
+            ]
+          ),
+          (
+            'zwei Daten in der Zukunft',
+            [line('Einsendeschluss:', 40, 50), line('haltbar bis:', 320, 50), line('31.12.2027', 50, 80), line(best, 330, 80)]
+          ),
+          // „20062027“ ist ohne Schlüsselwort davor nicht als Datum zu erkennen.
+          if (best != '20062027') (
+            'Datum über dem Vordruck',
+            [line(best, 70, 40), line('Best before', 70, 70), line('Zutaten', 330, 70), line('08.30', 72, 100)]
+          ),
+        ]) {
+          expect(date(lines), anyOf(isNull, right), reason: '$name, $best: ${joinWords(lines, image, now: now)}');
+        }
+      }
+    });
+
+    test('ist eine Zuordnung unklar, bleibt alles, wie es ist', () {
+      unchanged([
+        line('haltbar bis', 100, 20), line('Gewichtsklasse', 400, 20), line('20.06.2027', 100, 50), //
+        line('Charge', 100, 100), line('08.30', 300, 100), line('10.31', 100, 130),
+      ]);
+    });
+
+    test('eine einzelne Zahl weit links gehört auch bei leichter Neigung nicht zum Datum', () {
+      for (final degrees in [-4.0, 0.0, 4.0]) {
+        final lines = [line('28', 60, 80, degrees: degrees), line('EXP 06/27', 400, 80, degrees: degrees)];
+        expect(joinWords(lines, image), degrees == 0 ? contains('…') : '28\nEXP 06/27', reason: '$degrees Grad');
+      }
+    });
+
+    test('könnte eine Zahl darunter der Tag sein, springt das Datum nicht auf eine Uhrzeit um', () {
+      // Lauter einzelne Wörter: Wie schräg die Packung liegt, ist nicht zu sehen.
+      final lines = [line('MHD', 60, 40), line('06.2027', 220, 65), line('12.30', 70, 125), line('28', 180, 92)];
+      expect(joinWords(lines, image, now: now), '$unclearMark\nMHD\n06.2027\n12.30\n28');
+      expect(date(lines), isNull);
+    });
+
     test('untereinander stehende Reihen bleiben zusammen', () {
       List<List<Word>> rows(List<(String, String)> rows) => [
             for (final (i, (left, right)) in rows.indexed) ...[line(left, 100, 40 + i * 30), line(right, 380, 40 + i * 30)],

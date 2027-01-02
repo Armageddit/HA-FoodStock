@@ -64,8 +64,8 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   richtige Datum viel seltener zu lesen als ein falsches, hilft auch das nicht.
 - Stehen Spalten nebeneinander, mischt ML Kit die Zeilen. `joinWords` rückt eine Beschriftung direkt vor das
   Datum darunter, aber nur, wenn es eindeutig dazugehört. Im Zweifel bleibt die Reihenfolge von ML Kit.
-  Ergibt die schon ein anderes Datum, gilt das geordnete nur, wenn jedes Datum klar unter seiner eigenen
-  Beschriftung steht, sonst keins von beiden.
+  Ergibt die schon ein anderes Datum, gilt das geordnete nur, wenn jedes Datum unter seiner eigenen
+  Beschriftung steht und aus einem möglichen Herstelldatum ein klares MHD wird, sonst keins von beiden.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ### Buchen ohne Verbindung

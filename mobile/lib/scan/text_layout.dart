@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'date_parser.dart' show parseBestBefore;
+import 'date_parser.dart' show MaybeMade, parseBestBefore;
 
 /// Steht dort, wo am Bildrand etwas fehlen könnte.
 const cutMark = '…';
@@ -30,9 +30,11 @@ typedef Word = ({String text, Rect box});
 /// Zeilen bleibt nur [cutMark]. Hochkant passt ein Datum meist nicht in den
 /// schmalen Ausschnitt, dann steht am Ende [sidewaysMark].
 ///
-/// Nebeneinander stehende Spalten ordnet [_readingOrder]. Ergibt die Reihenfolge
-/// von ML Kit schon ein Datum, ändert das nur etwas daran, wenn danach jedes Datum
-/// unter seiner eigenen Beschriftung steht. Sonst zählt keins von beiden.
+/// Nebeneinander stehende Spalten ordnet [_readingOrder], und ein Tag in eigener
+/// Zeile zählt auch bei schräger Haltung. Ergibt der Text schon ohne beides ein
+/// Datum, gilt ein anderes nur, wenn danach jedes unter seiner eigenen Beschriftung
+/// steht und aus einem möglichen Herstelldatum ein klares MHD wird. Sonst zählt
+/// keins von beiden.
 String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns, DateTime? now}) {
   var clear = true;
   final read = _join(lines, image, turns);
@@ -42,8 +44,10 @@ String joinWords(List<List<Word>> lines, Size image, {List<int?>? turns, DateTim
     return result;
   });
   if (sorted == read) return read;
-  final date = parseBestBefore(read, now: now);
-  return clear || date == null || date == parseBestBefore(sorted, now: now) ? sorted : '$unclearMark\n$read';
+  final before = parseBestBefore(read, now: now), after = parseBestBefore(sorted, now: now);
+  if (before == null || before == after) return sorted;
+  final better = clear && before.maybeMade != MaybeMade.no && after?.maybeMade == MaybeMade.no;
+  return better ? sorted : '$unclearMark\n$read';
 }
 
 String _join(List<List<Word>> lines, Size image, List<int?>? turns,
@@ -68,7 +72,7 @@ String _join(List<List<Word>> lines, Size image, List<int?>? turns,
     final same = [for (final (i, line) in upright.indexed) if (turns == null || turns[i] == turn) line];
     final tilt = _tilt(same);
     for (final line in tilt == null || order == null ? same : order(same, tilt)) {
-      final text = _joinLine(line, cut, alone, size, tilt);
+      final text = _joinLine(line, cut, alone, size, tilt, slanted: order != null);
       result.add(text);
       if (!line.any((w) => w.text.contains(RegExp(r'\d')))) continue;
       uprightDigits |= turn.isEven;
@@ -167,7 +171,7 @@ Rect _straight(List<Word> line, double tilt) {
 /// Eine einzelne Zahl als eigene Zeile, vielleicht der Tag zum Monat daneben.
 final _loneNumber = RegExp(r'^(?=.*\d)\S{1,2}[.,:;/\-]?$');
 
-String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image, double? tilt) {
+String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image, double? tilt, {required bool slanted}) {
   final sorted = [...line]..sort((a, b) => a.box.left.compareTo(b.box.left));
   final first = sorted.first, last = sorted.last;
   final box = line.map((w) => w.box).reduce((a, b) => a.expandToInclude(b));
@@ -183,16 +187,17 @@ String _joinLine(List<Word> line, Set<Word> cut, List<Word> alone, Size image, d
   // Ein Tag kann als eigene Zeile erkannt worden sein. Bei schräger Haltung steht er
   // höher oder tiefer. Ist die Neigung nicht bekannt, zählt in der Nähe beides.
   bool tilted(Word w) {
+    final gap = first.box.left - w.box.right;
     if (tilt != null) {
       final row = _straight(line, tilt), y = _straight([w], tilt).center.dy;
-      return y > row.top && y < row.bottom;
+      return gap < day * 1.5 && y > row.top && y < row.bottom;
     }
     final away = box.center - w.box.center;
-    return first.box.left - w.box.right < day && away.dy.abs() < box.height / 2 + away.dx * 0.4;
+    return gap < day && away.dy.abs() < box.height / 2 + away.dx * 0.4;
   }
 
   bool dayBefore(int i) => alone.any((w) =>
-      (level(w) || tilted(w)) &&
+      (level(w) || slanted && tilted(w)) &&
       w.box.center.dx < line[i].box.left &&
       (i == 0 || w.box.center.dx > line[i - 1].box.left));
   return [
