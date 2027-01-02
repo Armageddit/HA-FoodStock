@@ -770,7 +770,8 @@ async def download_image(url: str) -> tuple[str, bytes] | None:
     try: address = httpx.URL(str(url))
     except httpx.InvalidURL: raise unusable
     # Redirects are followed by hand: each target is checked, and httpx would load their body without a limit.
-    async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+    # Their image server often stalls for seconds. EXTERNAL_IMAGE_SECONDS still limits the whole download.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), follow_redirects=False) as client:
         for _ in range(4):
             allowed_host = address.host == "openfoodfacts.org" or address.host.endswith(".openfoodfacts.org")
             if address.scheme != "https" or address.port not in (None, 443) or not allowed_host: raise unusable
