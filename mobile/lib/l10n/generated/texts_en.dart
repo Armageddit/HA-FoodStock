@@ -2703,6 +2703,22 @@ class TextsEn extends Texts {
   String get removePicture => 'Remove image';
 
   @override
+  String get cropPicture => 'Crop image';
+
+  @override
+  String get crop => 'Crop';
+
+  @override
+  String get cropHint =>
+      'Drag the corners or edges until only the product is left.';
+
+  @override
+  String get wholePicture => 'Whole image';
+
+  @override
+  String get cropFailed => 'The image could not be cropped.';
+
+  @override
   String get fetchPicture => 'Get image from Open Food Facts';
 
   @override

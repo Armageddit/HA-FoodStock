@@ -2687,6 +2687,22 @@ class TextsIt extends Texts {
   String get removePicture => 'Rimuovi l’immagine';
 
   @override
+  String get cropPicture => 'Ritaglia l’immagine';
+
+  @override
+  String get crop => 'Ritaglia';
+
+  @override
+  String get cropHint =>
+      'Trascinare gli angoli o i bordi finché si vede solo il prodotto.';
+
+  @override
+  String get wholePicture => 'Immagine intera';
+
+  @override
+  String get cropFailed => 'Impossibile ritagliare l’immagine.';
+
+  @override
   String get fetchPicture => 'Prendi l’immagine da Open Food Facts';
 
   @override

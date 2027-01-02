@@ -2682,6 +2682,22 @@ class TextsFr extends Texts {
   String get removePicture => 'Supprimer l’image';
 
   @override
+  String get cropPicture => 'Recadrer l’image';
+
+  @override
+  String get crop => 'Recadrer';
+
+  @override
+  String get cropHint =>
+      'Faites glisser les coins ou les bords jusqu’à ne voir que le produit.';
+
+  @override
+  String get wholePicture => 'Image entière';
+
+  @override
+  String get cropFailed => 'Impossible de recadrer l’image.';
+
+  @override
   String get fetchPicture => 'Chercher l’image sur Open Food Facts';
 
   @override

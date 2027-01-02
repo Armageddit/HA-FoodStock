@@ -30,6 +30,7 @@ import '../services/public_images.dart';
 import '../services/scan_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
+import 'crop_photo_page.dart';
 import 'link_barcode_page.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/camera_pane.dart';
@@ -722,6 +723,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _syncCamera();
   }
 
+  Future<void> _cropPicture() async {
+    final run = _run, cut = await cropPhoto(context, _photo!);
+    if (cut != null && mounted && run == _run) setState(() => _photo = cut);
+  }
+
   Future<void> _pickDate() async {
     final now = DateTime.now();
     final first = DateTime(now.year - 5), last = DateTime(now.year + 15, 12, 31);
@@ -1377,10 +1383,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           children: [
             if (own) ...[
               PreviewFrame(child: PreviewFrame.picture(context, _photo!, label: l10n.ownPhoto)),
-              TextButton.icon(
-                onPressed: enabled ? _takePicture : null,
-                icon: const Icon(Icons.replay),
-                label: Text(l10n.retake),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: enabled ? _takePicture : null,
+                    icon: const Icon(Icons.replay),
+                    label: Text(l10n.retake),
+                  ),
+                  TextButton.icon(
+                    onPressed: enabled ? _cropPicture : null,
+                    icon: const Icon(Icons.crop),
+                    label: Text(l10n.crop),
+                  ),
+                ],
               ),
             ] else if (_hasPublicPicture)
               // Abgewählt bleibt es blass stehen, damit man es sich anders überlegen kann.

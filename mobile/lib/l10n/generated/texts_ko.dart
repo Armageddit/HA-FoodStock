@@ -2505,6 +2505,21 @@ class TextsKo extends Texts {
   String get removePicture => '사진 삭제';
 
   @override
+  String get cropPicture => '사진 자르기';
+
+  @override
+  String get crop => '자르기';
+
+  @override
+  String get cropHint => '상품만 보일 때까지 모서리나 가장자리를 끌어 주세요.';
+
+  @override
+  String get wholePicture => '전체 사진';
+
+  @override
+  String get cropFailed => '사진을 자를 수 없습니다.';
+
+  @override
   String get fetchPicture => 'Open Food Facts에서 사진 가져오기';
 
   @override
