@@ -11,6 +11,7 @@ import '../models/maintenance_task.dart';
 import '../models/pending_booking.dart';
 import '../models/product_barcode.dart';
 import '../models/scan_result.dart';
+import '../models/shopping_item.dart';
 import '../models/storage_location.dart';
 import '../scan/fefo.dart';
 import 'api_config.dart';
@@ -18,22 +19,25 @@ import 'foodstock_api_client.dart';
 import 'maintenance_setting.dart';
 import 'server_version.dart';
 
-/// Zuletzt geladene Produkte, Lagerorte, Bestände und Wartungsaufgaben, für die Zeit ohne
-/// Verbindung. Gespeichert ist nur der Stand des eingestellten Servers.
+/// Zuletzt geladene Produkte, Lagerorte, Bestände, Einkaufsliste und Wartungsaufgaben, für die Zeit
+/// ohne Verbindung. Gespeichert ist nur der Stand des eingestellten Servers.
 abstract final class OfflineCache {
   static const inventory = '/inventory', locations = '/storage-locations', maintenance = '/maintenance';
+  static const shopping = '/shopping-list';
 
   /// Mit den entfernten, von denen noch etwas eingelagert sein kann.
   static const products = '/products?include_inactive=true';
 
   /// Lädt eine Liste vom Server und merkt sie sich.
   static Future<List<dynamic>> fetch(String path) async {
-    final server = ApiConfig.baseUrl;
+    final server = ApiConfig.baseUrl, marks = _marks;
     final list = await FoodStockApiClient().getJson(path);
     if (list is! List<dynamic> || list.any((e) => e is! Map<String, dynamic>)) {
       throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
     }
-    if (server == ApiConfig.baseUrl) await _write(path, server, DateTime.now(), list);
+    // Kam währenddessen ein Haken beim Server an, fehlt er in dieser Antwort vielleicht noch.
+    final old = path == shopping && marks != _marks;
+    if (server == ApiConfig.baseUrl && !old) await _write(path, server, DateTime.now(), list);
     return list;
   }
 
@@ -43,7 +47,7 @@ abstract final class OfflineCache {
     await MaintenanceSetting.load();
     final withTasks = MaintenanceSetting.enabled.value && ServerVersion.hasMaintenance;
     try {
-      for (final path in [locations, products, inventory, if (withTasks) maintenance]) {
+      for (final path in [locations, products, inventory, shopping, if (withTasks) maintenance]) {
         await fetch(path);
       }
     } on FoodStockApiException catch (e) {
@@ -54,17 +58,19 @@ abstract final class OfflineCache {
   static Future<(List<InventoryEntry>, DateTime)?> readInventory() async =>
       _parse(await _read(inventory), InventoryEntry.fromJson);
 
+  static Future<(List<ShoppingItem>, DateTime)?> readShopping() async =>
+      _parse(await _read(shopping), ShoppingItem.fromJson);
+
   static Future<(List<MaintenanceTask>, DateTime)?> readMaintenance() async =>
       _parse(await _read(maintenance), MaintenanceTask.fromJson);
 
-  /// null, wenn sie noch nie geladen wurden.
-  static Future<List<StorageLocation>?> readLocations() async =>
-      _parse(await _read(locations), StorageLocation.fromJson)?.$1;
+  static Future<(List<StorageLocation>, DateTime)?> readLocations() async =>
+      _parse(await _read(locations), StorageLocation.fromJson);
 
   /// [ProductSuggestion.imageVersion] der bekannten Produkte, die ein Bild haben.
-  static Future<Map<int, String>> readImageVersions() async {
-    final known = _parse(await _read(products), ProductSuggestion.fromJson);
-    return {for (final p in known?.$1 ?? const <ProductSuggestion>[]) p.id!: ?p.imageVersion};
+  static Future<Map<int, String>> readImageVersions({bool onlyActive = false}) async {
+    final known = _parse(await _read(products), ProductSuggestion.fromJson)?.$1 ?? const <ProductSuggestion>[];
+    return {for (final p in known) if (p.active || !onlyActive) p.id!: ?p.imageVersion};
   }
 
   /// Bekanntes Produkt zu einem seiner Barcodes, mit seinen Chargen und deren Stand.
@@ -144,6 +150,22 @@ abstract final class OfflineCache {
       if (task['active'] != false) task,
     ]..sort((a, b) => order(a).compareTo(order(b))));
   }
+
+  /// Zählt die Haken, die der Server bestätigt hat.
+  static int _marks = 0;
+
+  /// Merkt sich einen bestätigten Haken auf der Einkaufsliste.
+  static Future<void> rememberMark(int productId, String status, String server) async {
+    _marks++;
+    final known = await _read(shopping, server);
+    if (known == null) return;
+    await _write(shopping, server, known.$2, [
+      for (final i in known.$1) i['product_id'] == productId ? {...i as Map<String, dynamic>, 'status': status} : i,
+    ]);
+  }
+
+  /// Nach einer Buchung: Was eingekauft werden muss, rechnet nur der Server aus.
+  static Future<void> reloadShopping(String server) => _reload(server, [shopping]);
 
   /// Merkt sich den Bestand nach einer bestätigten Buchung von [b]. [total] ist
   /// der Bestand des Produkts, den der Server nennt. Passt er nicht zu den

@@ -1609,6 +1609,16 @@ class TextsIt extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title: spuntato';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title: di nuovo da comprare';
+  }
+
+  @override
   String get noDate => 'senza data di scadenza';
 
   @override
@@ -2083,6 +2093,26 @@ class TextsIt extends Texts {
   @override
   String get productOffline =>
       'Inserire marca e nome. Se il server conosce già il codice a barre, vale il prodotto esistente.';
+
+  @override
+  String get productOfflineCheck =>
+      'Da controllare. Se il server conosce già il codice a barre, vale il prodotto esistente.';
+
+  @override
+  String get publicSearching =>
+      'Nessuna connessione al server. L’app cerca su Open Food Facts…';
+
+  @override
+  String get publicFound =>
+      'Nessuna connessione al server. La proposta arriva direttamente da Open Food Facts.';
+
+  @override
+  String get publicUnknown =>
+      'Nessuna connessione al server. Open Food Facts non conosce questo codice a barre.';
+
+  @override
+  String get publicUnreachable =>
+      'Né il server né Open Food Facts sono raggiungibili. Controllare Wi-Fi, VPN o dati mobili.';
 
   @override
   String get retakeDate => 'Rileggi la data di scadenza';

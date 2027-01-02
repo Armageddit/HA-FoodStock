@@ -72,7 +72,7 @@ class _InventoryListPageState extends State<InventoryListPage> {
   Future<(_Stock, DateTime)?> _offline() async {
     final saved = await OfflineCache.readInventory();
     if (saved == null) return null;
-    final locations = await OfflineCache.readLocations() ?? const <StorageLocation>[];
+    final locations = (await OfflineCache.readLocations())?.$1 ?? const <StorageLocation>[];
     await ServerVersion.load();
     final images = await OfflineCache.readImageVersions();
     return (_withWaiting(saved.$1, locations, images), saved.$2);

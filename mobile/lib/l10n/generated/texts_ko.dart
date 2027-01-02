@@ -1463,6 +1463,16 @@ class TextsKo extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title 체크함';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title 체크 해제함';
+  }
+
+  @override
   String get noDate => '소비기한 없음';
 
   @override
@@ -1914,6 +1924,23 @@ class TextsKo extends Texts {
   @override
   String get productOffline =>
       '브랜드와 이름을 입력해 주세요. 서버에 이미 있는 바코드라면 기존 제품을 사용합니다.';
+
+  @override
+  String get productOfflineCheck =>
+      '내용을 확인해 주세요. 서버에 이미 있는 바코드라면 기존 제품을 사용합니다.';
+
+  @override
+  String get publicSearching => '서버에 연결할 수 없습니다. 앱이 Open Food Facts에서 찾는 중…';
+
+  @override
+  String get publicFound => '서버에 연결할 수 없습니다. Open Food Facts에서 직접 가져온 제안입니다.';
+
+  @override
+  String get publicUnknown => '서버에 연결할 수 없습니다. Open Food Facts에도 없는 바코드입니다.';
+
+  @override
+  String get publicUnreachable =>
+      '서버와 Open Food Facts 모두 연결할 수 없습니다. Wi-Fi, VPN 또는 모바일 데이터를 확인해 주세요.';
 
   @override
   String get retakeDate => '소비기한 다시 찍기';

@@ -1596,6 +1596,16 @@ class TextsEs extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title: marcado';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title: de nuevo por comprar';
+  }
+
+  @override
   String get noDate => 'sin fecha de caducidad';
 
   @override
@@ -2069,6 +2079,26 @@ class TextsEs extends Texts {
   @override
   String get productOffline =>
       'Introduzca la marca y el nombre. Si el servidor ya conoce el código de barras, vale el producto existente.';
+
+  @override
+  String get productOfflineCheck =>
+      'Compruébelo. Si el servidor ya conoce el código de barras, vale el producto existente.';
+
+  @override
+  String get publicSearching =>
+      'Sin conexión con el servidor. La aplicación busca en Open Food Facts…';
+
+  @override
+  String get publicFound =>
+      'Sin conexión con el servidor. La propuesta viene directamente de Open Food Facts.';
+
+  @override
+  String get publicUnknown =>
+      'Sin conexión con el servidor. Open Food Facts no conoce este código de barras.';
+
+  @override
+  String get publicUnreachable =>
+      'No se puede acceder ni al servidor ni a Open Food Facts. Compruebe el wifi, la VPN o los datos móviles.';
 
   @override
   String get retakeDate => 'Leer de nuevo la fecha de caducidad';

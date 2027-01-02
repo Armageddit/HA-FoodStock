@@ -2346,6 +2346,18 @@ abstract class Texts {
   /// **'{title} opened'**
   String openedTitle({required Object title});
 
+  /// No description provided for @markedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{title} ticked off'**
+  String markedTitle({required Object title});
+
+  /// No description provided for @unmarkedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{title} open again'**
+  String unmarkedTitle({required Object title});
+
   /// No description provided for @noDate.
   ///
   /// In en, this message translates to:
@@ -3119,6 +3131,36 @@ abstract class Texts {
   /// In en, this message translates to:
   /// **'Please enter brand and name. If the server already knows the barcode, the existing product is used.'**
   String get productOffline;
+
+  /// No description provided for @productOfflineCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Please check. If the server already knows the barcode, the existing product is used.'**
+  String get productOfflineCheck;
+
+  /// No description provided for @publicSearching.
+  ///
+  /// In en, this message translates to:
+  /// **'No connection to the server. The app is searching Open Food Facts …'**
+  String get publicSearching;
+
+  /// No description provided for @publicFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No connection to the server. The suggestion comes straight from Open Food Facts.'**
+  String get publicFound;
+
+  /// No description provided for @publicUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'No connection to the server. Open Food Facts does not know this barcode.'**
+  String get publicUnknown;
+
+  /// No description provided for @publicUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Neither the server nor Open Food Facts can be reached. Check Wi-Fi, VPN or mobile data.'**
+  String get publicUnreachable;
 
   /// No description provided for @retakeDate.
   ///

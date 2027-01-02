@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'brand.dart';
 
-/// Eine Buchung, die der Server noch nicht bestätigt hat.
+/// Eine Buchung oder ein Haken auf der Einkaufsliste, den der Server noch nicht bestätigt hat.
 ///
 /// Einlagern hat nur [addId], Auslagern nur [takeId]. „Geöffnet“ hat beide:
 /// erst entnehmen, dann mit neuem MHD zurückbuchen. Diese IDs gehen als
@@ -46,6 +46,13 @@ class PendingBooking {
   final Uint8List? photoBytes;
   String? photo;
 
+  /// Nur beim Haken auf der Einkaufsliste: der neue Stand, zum Beispiel `purchased`. Am
+  /// Bestand ändert er nichts.
+  final String? listStatus;
+
+  /// Nur beim Haken: wann dieses Handy danach etwas gesendet hat, das schon vorher eingelagert war.
+  DateTime? storedAt;
+
   /// Wer gebucht hat, null wenn die App ohne Verbindung gestartet wurde.
   String? user;
 
@@ -84,15 +91,42 @@ class PendingBooking {
     this.publicImage = false,
     this.photoBytes,
     this.photo,
+    this.listStatus,
+    this.storedAt,
     this.user,
     this.taken = false,
     this.rejected = false,
     this.error,
-  }) : assert(takeId != null || addId != null),
+  }) : assert((takeId != null || addId != null) != (listStatus != null)),
        assert(inventoryId == null || takeId != null),
        assert(packageSize == null || addId != null),
        assert(alreadyTaken == null || addId != null && alreadyTaken <= quantity);
 
+  /// Auf der Einkaufsliste abgehakt, oder den Haken zurückgenommen.
+  PendingBooking.mark({
+    required this.server,
+    required this.createdAt,
+    required int this.productId,
+    required this.name,
+    this.brand,
+    required String this.listStatus,
+  })  : takeId = null,
+        addId = null,
+        barcode = null,
+        category = null,
+        quantity = 0,
+        inventoryId = null,
+        packageText = null,
+        expirationDate = null,
+        alreadyTaken = null,
+        locationId = null,
+        locationName = null,
+        publicImage = false,
+        photoBytes = null,
+        taken = false,
+        rejected = false;
+
+  bool get isMark => listStatus != null;
   bool get isOpening => takeId != null && addId != null;
   String get title => brandedName(name, brand);
 
@@ -115,7 +149,7 @@ class PendingBooking {
 
   factory PendingBooking.fromJson(Map<String, dynamic> json) => PendingBooking(
     server: json['server'] as String,
-    createdAt: DateTime.parse(json['created_at'] as String),
+    createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
     takeId: json['take_id'] as String?,
     addId: json['add_id'] as String?,
     productId: json['product_id'] as int?,
@@ -133,6 +167,8 @@ class PendingBooking {
     locationName: json['location_name'] as String?,
     publicImage: json['public_image'] as bool? ?? false,
     photo: json['photo'] as String?,
+    listStatus: json['list_status'] as String?,
+    storedAt: json['stored_at'] == null ? null : DateTime.parse(json['stored_at'] as String).toLocal(),
     user: json['user'] as String?,
     taken: json['taken'] as bool? ?? false,
     rejected: json['rejected'] as bool? ?? false,
@@ -141,7 +177,8 @@ class PendingBooking {
 
   Map<String, dynamic> toJson() => {
     'server': server,
-    'created_at': createdAt.toIso8601String(),
+    // In Weltzeit, damit sie auch nach einer Reise stimmt. Bis 0.6.0 stand hier die Ortszeit.
+    'created_at': createdAt.toUtc().toIso8601String(),
     'take_id': takeId,
     'add_id': addId,
     'product_id': productId,
@@ -159,6 +196,8 @@ class PendingBooking {
     'location_name': locationName,
     'public_image': publicImage,
     'photo': photo,
+    'list_status': listStatus,
+    'stored_at': storedAt?.toUtc().toIso8601String(),
     'user': user,
     'taken': taken,
     'rejected': rejected,

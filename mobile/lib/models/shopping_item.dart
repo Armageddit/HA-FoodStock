@@ -20,6 +20,9 @@ class ShoppingItem {
     required this.status,
   });
 
+  /// Abgehakt. Der Server zählt auf „Start“ nur, was noch offen ist.
+  static bool isDone(String status) => status == 'purchased' || status == 'stocked';
+
   factory ShoppingItem.fromJson(Map<String, dynamic> json) => _$ShoppingItemFromJson(json);
   Map<String, dynamic> toJson() => _$ShoppingItemToJson(this);
 }

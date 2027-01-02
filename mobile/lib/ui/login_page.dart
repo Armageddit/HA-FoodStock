@@ -86,7 +86,7 @@ class _LoginPageState extends State<LoginPage> {
   Future<bool> _mayBookAs(String name) async {
     final outbox = Outbox();
     await outbox.load();
-    final foreign = outbox.waiting.where((b) => b.user != name).toList();
+    final foreign = outbox.waiting.where((b) => !b.isMark && b.user != name).toList();
     if (foreign.isEmpty) return true;
     if (!mounted) return false;
         final names = {for (final b in foreign) b.user ?? l10n.unknownUser}.join(', ');

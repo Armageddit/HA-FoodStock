@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_language.dart';
+import '../models/inventory_entry.dart';
 import '../models/pending_booking.dart';
 import '../models/scan_result.dart';
+import '../models/shopping_item.dart';
 import 'api_config.dart';
 import 'auth_service.dart';
 import 'foodstock_api_client.dart';
@@ -16,10 +18,11 @@ import 'offline_cache.dart';
 import 'product_service.dart';
 import 'scan_service.dart';
 import 'server_version.dart';
+import 'shopping_service.dart';
 
 enum BookingResult { sent, queued }
 
-/// Alle Buchungen gehen über diese Warteschlange (Singleton).
+/// Alle Buchungen und die Haken auf der Einkaufsliste gehen über diese Warteschlange (Singleton).
 ///
 /// Jede Buchung wird erst auf dem Handy gespeichert, dann gesendet und erst
 /// nach der Bestätigung des Servers entfernt. Weil sie ihre
@@ -45,6 +48,7 @@ class Outbox extends ChangeNotifier {
   final _products = ProductService();
   final _inventory = InventoryService();
   final _scan = ScanService();
+  final _shopping = ShoppingService();
   final _images = ImageQueue();
 
   final _all = <PendingBooking>[];
@@ -73,9 +77,16 @@ class Outbox extends ChangeNotifier {
   /// Was zu einer anderen Serveradresse gehört.
   List<PendingBooking> get elsewhere => [for (final b in _all) if (b.server != ApiConfig.baseUrl) b];
 
-  /// Was für ein Produkt noch nicht beim Server ist, auch Abgelehntes.
+  /// Was für ein Produkt noch nicht gebucht ist, auch Abgelehntes.
   List<PendingBooking> about(int productId, List<String> barcodes) =>
-      [for (final b in _all) if (b.server == ApiConfig.baseUrl && b.isFor(productId, barcodes)) b];
+      [for (final b in _all) if (b.server == ApiConfig.baseUrl && !b.isMark && b.isFor(productId, barcodes)) b];
+
+  /// Haken auf der Einkaufsliste, die der Server noch nicht hat, nach Produktnummer. Auch der,
+  /// der gerade gesendet wird, aber kein abgelehnter.
+  Map<int, PendingBooking> get marks => {
+        for (final b in _all)
+          if (b.isMark && !b.rejected && b.server == ApiConfig.baseUrl) b.productId!: b,
+      };
 
   /// Ob es sich lohnt, das Senden noch einmal zu versuchen.
   bool get canSend => _sendable().any(waiting.contains);
@@ -139,6 +150,33 @@ class Outbox extends ChangeNotifier {
     return BookingResult.queued;
   }
 
+  /// Hakt [item] ab oder nimmt den Haken zurück. Von jedem Produkt zählt nur der letzte Stand,
+  /// ein früherer, der noch wartet, ist damit erledigt. Sonst gilt alles wie bei [book].
+  Future<BookingResult> mark(ShoppingItem item, String status) async {
+    try {
+      await load();
+    } catch (_) {
+      throw FoodStockApiException(0, l10n.queueUnreadable);
+    }
+    final server = ApiConfig.baseUrl;
+    final old = [for (final b in _all) if (b.isMark && b.server == server && b.productId == item.productId) b];
+    _all.removeWhere(old.contains);
+    try {
+      return await book(PendingBooking.mark(
+          server: server,
+          createdAt: DateTime.now(),
+          productId: item.productId,
+          name: item.name,
+          brand: item.manufacturer,
+          listStatus: status));
+    } on FoodStockApiException catch (e) {
+      // Der neue ließ sich nicht speichern. Auf dem Handy liegt also noch der alte.
+      if (e.statusCode == 0) _all.insertAll(0, old);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
   /// Sendet eine abgelehnte Buchung noch einmal.
   Future<void> retry(PendingBooking b) async {
     b
@@ -175,23 +213,30 @@ class Outbox extends ChangeNotifier {
 
   Future<void> _run() async {
     var late = false;
+    String? booked; // Der Server, bei dem sich der Bestand geändert hat.
     final failed = <PendingBooking>{};
     try {
       await load(); // Gibt immer erst ab, deshalb ist _running unten schon gesetzt.
       stopped = null;
+      _before = null;
       for (;;) {
         final b = _sendable(failed).firstOrNull;
         if (b == null) break;
         current = b;
         notifyListeners();
         try {
-          await _send(b);
+          if (!await _send(b)) {
+            await _save();
+            continue;
+          }
           if (b.publicImage || b.photo != null) {
             // Erst merken, dann die Buchung entfernen, sonst ginge es dazwischen verloren.
             await _images.add(ImageJob(
                 id: b.addId!, server: b.server, productId: b.productId!, title: b.title, photo: b.photo));
           }
           b.sent = true;
+          if (!b.isMark) booked = b.server;
+          if (b.addId != null) _noteStored(b);
           _all.remove(b);
           late |= !_direct.contains(b);
         } on FoodStockApiException catch (e) {
@@ -220,17 +265,75 @@ class Outbox extends ChangeNotifier {
       current = null;
       _running = null;
       notifyListeners();
+      if (booked != null) unawaited(OfflineCache.reloadShopping(booked));
       if (late) changed.value++;
     }
   }
 
-  Future<void> _send(PendingBooking b) async {
+  /// false, wenn erst etwas Älteres für dasselbe Produkt dran ist.
+  Future<bool> _send(PendingBooking b) async {
+    if (b.isMark) {
+      await _sendMark(b);
+      return true;
+    }
     try {
-      await _sendTo(b.productId ?? await _findProduct(b), b);
+      final known = b.productId, id = known ?? await _findProduct(b);
+      if (known == null && _isBehind(b)) return false;
+      await _sendTo(id, b);
     } on FoodStockApiException catch (e) {
       final id = e.statusCode == 404 ? await _mergedInto(b) : null;
       if (id == null) rethrow;
+      if (_isBehind(b)) return false;
       await _sendTo(id, b);
+    }
+    return true;
+  }
+
+  /// Zu welchem Produkt ein Barcode gehört, sagt manchmal erst der Server. Hängt davor schon
+  /// etwas für dieses Produkt fest, stimmt sonst die Reihenfolge nicht.
+  bool _isBehind(PendingBooking b) =>
+      _all.takeWhile((o) => o != b).any((o) => o.server == b.server && o.sameProduct(b));
+
+  // ─── Haken auf der Einkaufsliste ─────────────────────────────────────
+
+  /// Packungen beim Server, bevor in diesem Durchgang der erste wartende Haken gesendet wurde.
+  List<InventoryEntry>? _before;
+
+  Future<void> _sendMark(PendingBooking b) async {
+    _sameServer(b);
+    if (!_direct.contains(b) && await _isOutdated(b)) return;
+    _sameServer(b);
+    final id = b.productId!, status = b.listStatus!;
+    try {
+      await _shopping.setStatus(id, status);
+    } on FoodStockApiException catch (e) {
+      if (e.statusCode != 404) rethrow;
+      // Es steht nicht mehr auf der Liste. Das muss FoodStock selbst sagen, denn mit 404
+      // antwortet auch ein fremder Server.
+      final list = await OfflineCache.fetch(OfflineCache.shopping);
+      _sameServer(b);
+      if (list.any((i) => i['product_id'] == id)) rethrow;
+      return;
+    }
+    await OfflineCache.rememberMark(id, status, b.server);
+  }
+
+  /// Ob das Produkt nach dem Abhaken eingelagert wurde, meist von einem anderen Handy. Dann ist
+  /// der Einkauf erledigt. Steht es jetzt wieder auf der Liste, gälte der alte Haken sonst für
+  /// den nächsten. Vor 1.0.5 nennt der Server den Tag des Einlagerns nicht.
+  Future<bool> _isOutdated(PendingBooking b) async {
+    final stock = _before ??= await _inventory.getInventory();
+    final own = b.storedAt, since = own != null && own.isAfter(b.createdAt) ? own : b.createdAt;
+    // Etwas Spielraum, falls die Uhren nicht gleich gehen.
+    final limit = since.add(const Duration(minutes: 2));
+    return stock.any((e) => e.productId == b.productId && (e.added?.isAfter(limit) ?? false));
+  }
+
+  /// Was auf diesem Handy vor dem Abhaken eingelagert war und erst jetzt ankommt, macht den
+  /// Haken nicht ungültig.
+  void _noteStored(PendingBooking b) {
+    for (final o in _all.skipWhile((o) => o != b)) {
+      if (o.isMark && o.server == b.server && o.sameProduct(b)) o.storedAt = DateTime.now();
     }
   }
 

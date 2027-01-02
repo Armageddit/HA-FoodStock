@@ -1627,6 +1627,16 @@ class TextsEn extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title ticked off';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title open again';
+  }
+
+  @override
   String get noDate => 'no best before date';
 
   @override
@@ -2099,6 +2109,26 @@ class TextsEn extends Texts {
   @override
   String get productOffline =>
       'Please enter brand and name. If the server already knows the barcode, the existing product is used.';
+
+  @override
+  String get productOfflineCheck =>
+      'Please check. If the server already knows the barcode, the existing product is used.';
+
+  @override
+  String get publicSearching =>
+      'No connection to the server. The app is searching Open Food Facts …';
+
+  @override
+  String get publicFound =>
+      'No connection to the server. The suggestion comes straight from Open Food Facts.';
+
+  @override
+  String get publicUnknown =>
+      'No connection to the server. Open Food Facts does not know this barcode.';
+
+  @override
+  String get publicUnreachable =>
+      'Neither the server nor Open Food Facts can be reached. Check Wi-Fi, VPN or mobile data.';
 
   @override
   String get retakeDate => 'Take the best before date again';

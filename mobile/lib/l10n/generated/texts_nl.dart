@@ -1604,6 +1604,16 @@ class TextsNl extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title afgevinkt';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title weer open';
+  }
+
+  @override
   String get noDate => 'zonder houdbaarheid';
 
   @override
@@ -2068,6 +2078,26 @@ class TextsNl extends Texts {
   @override
   String get productOffline =>
       'Voer merk en naam in. Kent de server de barcode al, dan geldt het bestaande product.';
+
+  @override
+  String get productOfflineCheck =>
+      'Controleer dit. Kent de server de barcode al, dan geldt het bestaande product.';
+
+  @override
+  String get publicSearching =>
+      'Geen verbinding met de server. De app zoekt bij Open Food Facts…';
+
+  @override
+  String get publicFound =>
+      'Geen verbinding met de server. Het voorstel komt rechtstreeks van Open Food Facts.';
+
+  @override
+  String get publicUnknown =>
+      'Geen verbinding met de server. Open Food Facts kent deze barcode niet.';
+
+  @override
+  String get publicUnreachable =>
+      'De server en Open Food Facts zijn allebei niet bereikbaar. Controleer wifi, VPN of mobiele data.';
 
   @override
   String get retakeDate => 'Houdbaarheid opnieuw scannen';

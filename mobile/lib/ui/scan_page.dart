@@ -600,11 +600,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadLocations() async {
-    if (_locations == null && !_api.reachable) _setLocations(await OfflineCache.readLocations());
+    if (_locations == null && !_api.reachable) _setLocations((await OfflineCache.readLocations())?.$1);
     try {
       _setLocations(await _locationService.getLocations());
     } on FoodStockApiException catch (e) {
-      if (_locations == null) _setLocations(await OfflineCache.readLocations());
+      if (_locations == null) _setLocations((await OfflineCache.readLocations())?.$1);
       if (mounted && _locations == null) setState(() => _error = l10n.locationsNotLoaded(message: e.message));
     }
   }

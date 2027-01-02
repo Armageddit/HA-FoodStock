@@ -1602,6 +1602,16 @@ class TextsFr extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title : coché';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title : de nouveau à acheter';
+  }
+
+  @override
   String get noDate => 'sans date de péremption';
 
   @override
@@ -2076,6 +2086,26 @@ class TextsFr extends Texts {
   @override
   String get productOffline =>
       'Veuillez saisir la marque et le nom. Si le serveur connaît déjà le code-barres, le produit existant est utilisé.';
+
+  @override
+  String get productOfflineCheck =>
+      'À vérifier. Si le serveur connaît déjà le code-barres, le produit existant est utilisé.';
+
+  @override
+  String get publicSearching =>
+      'Pas de connexion au serveur. L’application cherche sur Open Food Facts…';
+
+  @override
+  String get publicFound =>
+      'Pas de connexion au serveur. La proposition vient directement d’Open Food Facts.';
+
+  @override
+  String get publicUnknown =>
+      'Pas de connexion au serveur. Open Food Facts ne connaît pas ce code-barres.';
+
+  @override
+  String get publicUnreachable =>
+      'Ni le serveur ni Open Food Facts ne sont joignables. Vérifiez le Wi-Fi, le VPN ou les données mobiles.';
 
   @override
   String get retakeDate => 'Reprendre la date de péremption';

@@ -1463,6 +1463,16 @@ class TextsJa extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$titleにチェック';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$titleのチェックを解除';
+  }
+
+  @override
   String get noDate => '賞味期限なし';
 
   @override
@@ -1913,6 +1923,23 @@ class TextsJa extends Texts {
   @override
   String get productOffline =>
       'ブランドと名前を入力してください。サーバーにこのバーコードがある場合は、登録済みの商品が使われます。';
+
+  @override
+  String get productOfflineCheck =>
+      '内容を確認してください。サーバーにこのバーコードがある場合は、登録済みの商品が使われます。';
+
+  @override
+  String get publicSearching => 'サーバーに接続できません。アプリがOpen Food Factsで検索中…';
+
+  @override
+  String get publicFound => 'サーバーに接続できません。Open Food Factsから直接取得した候補です。';
+
+  @override
+  String get publicUnknown => 'サーバーに接続できません。Open Food Factsにもこのバーコードはありません。';
+
+  @override
+  String get publicUnreachable =>
+      'サーバーにもOpen Food Factsにも接続できません。Wi-Fi、VPN、モバイルデータを確認してください。';
 
   @override
   String get retakeDate => '賞味期限を撮り直す';

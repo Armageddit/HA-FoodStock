@@ -4,6 +4,7 @@ import '../core/app_language.dart';
 import '../models/storage_location.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
+import '../services/offline_cache.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/dialogs.dart';
@@ -84,6 +85,7 @@ class _LocationsPageState extends State<LocationsPage> {
         body: TabLoader(
           active: true,
           load: _load,
+          offline: OfflineCache.readLocations,
           reloadOn: _changed,
           builder: (context, locations, _) => locations.isEmpty
               ? EmptyHint(l10n.noLocations)

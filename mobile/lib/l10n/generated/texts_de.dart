@@ -1624,6 +1624,16 @@ class TextsDe extends Texts {
   }
 
   @override
+  String markedTitle({required Object title}) {
+    return '$title abgehakt';
+  }
+
+  @override
+  String unmarkedTitle({required Object title}) {
+    return '$title wieder offen';
+  }
+
+  @override
   String get noDate => 'ohne MHD';
 
   @override
@@ -2088,6 +2098,26 @@ class TextsDe extends Texts {
   @override
   String get productOffline =>
       'Bitte Marke und Namen eingeben. Kennt der Server den Barcode schon, gilt das vorhandene Produkt.';
+
+  @override
+  String get productOfflineCheck =>
+      'Bitte prüfen. Kennt der Server den Barcode schon, gilt das vorhandene Produkt.';
+
+  @override
+  String get publicSearching =>
+      'Keine Verbindung zum Server. Die App sucht bei Open Food Facts …';
+
+  @override
+  String get publicFound =>
+      'Keine Verbindung zum Server. Der Vorschlag kommt direkt von Open Food Facts.';
+
+  @override
+  String get publicUnknown =>
+      'Keine Verbindung zum Server. Open Food Facts kennt diesen Barcode nicht.';
+
+  @override
+  String get publicUnreachable =>
+      'Weder der Server noch Open Food Facts ist erreichbar. WLAN, VPN oder mobile Daten prüfen.';
 
   @override
   String get retakeDate => 'MHD neu aufnehmen';

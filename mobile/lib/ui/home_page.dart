@@ -5,15 +5,16 @@ import '../core/app_language.dart';
 import '../core/app_theme.dart';
 import '../models/dashboard_metrics.dart';
 import '../models/recipe_needs.dart';
+import '../models/shopping_item.dart';
 import '../models/storage_location.dart';
 import '../services/api_config.dart';
 import '../services/dashboard_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/maintenance_service.dart';
 import '../services/maintenance_setting.dart';
+import '../services/offline_cache.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
-import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'expiring_list.dart';
 import 'locations_page.dart';
@@ -31,7 +32,15 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-typedef _Overview = (DashboardMetrics, List<StorageLocation>?, RecipeNeeds);
+/// Was auf „Start“ steht. Ohne Verbindung ist null, was das Handy nicht weiß, und das Feld fehlt.
+typedef _Overview = ({
+  int? units,
+  ({int expired, int urgent, int soon})? expiring,
+  int? shopping,
+  MaintenanceMetrics? maintenance,
+  List<StorageLocation>? locations,
+  RecipeNeeds? needs, // nur mit Verbindung, den Text für die KI schreibt der Server
+});
 
 class _HomePageState extends State<HomePage> {
   final _returned = ValueNotifier(0);
@@ -45,7 +54,47 @@ class _HomePageState extends State<HomePage> {
 
   Future<_Overview> _load() async {
     await MaintenanceSetting.load();
-    return (await DashboardService().loadMetrics(), await _loadLocations(), await RecipeNeeds.load());
+    final m = await DashboardService().loadMetrics(), e = m.expiring;
+    return (
+      units: m.inventoryUnits,
+      expiring: (expired: e.expired, urgent: e.urgent, soon: e.soon),
+      shopping: m.shoppingItems,
+      maintenance: m.maintenance,
+      locations: await _loadLocations(),
+      needs: await RecipeNeeds.load(),
+    );
+  }
+
+  /// Dieselben Zahlen aus dem, was auf dem Handy gemerkt ist, gerechnet wie beim Server und mit
+  /// dem, was noch wartet. Als Stand gilt der älteste Teil.
+  Future<(_Overview, DateTime)?> _offline() async {
+    await MaintenanceSetting.load();
+    final stock = await OfflineCache.readInventory(), list = await OfflineCache.readShopping();
+    final locations = await OfflineCache.readLocations();
+    final tasks = MaintenanceSetting.enabled.value ? await OfflineCache.readMaintenance() : null;
+    final times = [?stock?.$2, ?list?.$2, ?tasks?.$2, ?locations?.$2];
+    if (times.isEmpty) return null;
+    final outbox = Outbox(), marks = outbox.marks;
+    final packages = stock == null ? null : stockAfter(stock.$1, outbox.waiting);
+    int within(ExpiryRange range) => packages!.where(range.contains).length;
+    int due(int from, int to) => tasks!.$1.map((t) => t.dueDate).nonNulls.map(daysUntil).where((d) => d >= from && d <= to).length;
+    return (
+      (
+        units: packages?.fold(0, (sum, e) => sum + e.quantity),
+        expiring: packages == null
+            ? null
+            : (
+                expired: within(ExpiryRange.expired),
+                urgent: within(ExpiryRange.urgent),
+                soon: within(ExpiryRange.soon),
+              ),
+        shopping: list?.$1.where((i) => !ShoppingItem.isDone(marks[i.productId]?.listStatus ?? i.status)).length,
+        maintenance: tasks == null ? null : MaintenanceMetrics(due: due(-1 << 31, 0), soon: due(1, 7)),
+        locations: locations?.$1,
+        needs: null,
+      ),
+      times.reduce((a, b) => a.isBefore(b) ? a : b),
+    );
   }
 
   /// null, wenn nur sie nicht zu laden sind. Die anderen Felder bleiben dann nutzbar.
@@ -88,7 +137,7 @@ class _HomePageState extends State<HomePage> {
                 active: widget.active,
                 load: _load,
                 reloadOn: _reloadOn,
-                instead: _maintenanceOffline(),
+                offline: _offline,
                 builder: (context, data, _) => _fields(data),
               ),
             ),
@@ -96,37 +145,24 @@ class _HomePageState extends State<HomePage> {
         ),
       );
 
-  /// Die gemerkten Aufgaben sind sonst nach einem Start ohne Verbindung nicht zu erreichen.
-  Widget _maintenanceOffline() => ValueListenableBuilder(
-        valueListenable: MaintenanceSetting.enabled,
-        builder: (_, shown, _) => shown && ServerVersion.hasMaintenance
-            ? Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: TextButton.icon(
-                  onPressed: () => _open(const MaintenancePage()),
-                  icon: const Icon(Icons.build_outlined),
-                  label: Text(l10n.maintenance),
-                ),
-              )
-            : const SizedBox.shrink(),
-      );
-
   Widget _fields(_Overview data) {
-    final (m, locations, needs) = data;
-    final colors = StatusColors.of(context);
-    void expiring(ExpiryRange range) => _open(ExpiringListPage(range: range));
+    final (:units, :expiring, :shopping, :maintenance, :locations, :needs) = data;
+    final online = needs != null, colors = StatusColors.of(context);
+    void open(ExpiryRange range) => _open(ExpiringListPage(range: range));
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
-        _field(l10n.foodTotal, m.inventoryUnits, Icons.inventory_2, Colors.blue, widget.onStock),
-        _field(l10n.expired, m.expiring.expired, Icons.warning, colors.expired, () => expiring(ExpiryRange.expired)),
-        _field(l10n.urgentDays, m.expiring.urgent, Icons.access_time, colors.urgent,
-            () => expiring(ExpiryRange.urgent)),
-        _field(l10n.soonDays, m.expiring.soon, Icons.schedule, colors.soon, () => expiring(ExpiryRange.soon)),
-        _field(l10n.shoppingList, m.shoppingItems, Icons.shopping_cart, colors.good,
-            () => _open(const ShoppingListPage())),
-        if (m.maintenance case final tasks?)
+        if (units != null) _field(l10n.foodTotal, units, Icons.inventory_2, Colors.blue, widget.onStock),
+        if (expiring != null) ...[
+          _field(l10n.expired, expiring.expired, Icons.warning, colors.expired, () => open(ExpiryRange.expired)),
+          _field(l10n.urgentDays, expiring.urgent, Icons.access_time, colors.urgent, () => open(ExpiryRange.urgent)),
+          _field(l10n.soonDays, expiring.soon, Icons.schedule, colors.soon, () => open(ExpiryRange.soon)),
+        ],
+        if (shopping != null)
+          _field(l10n.shoppingList, shopping, Icons.shopping_cart, colors.good,
+              () => _open(const ShoppingListPage())),
+        if (maintenance case final tasks?)
           ValueListenableBuilder(
             valueListenable: MaintenanceSetting.enabled,
             builder: (_, shown, _) => shown
@@ -135,20 +171,22 @@ class _HomePageState extends State<HomePage> {
                     details: tasks.soon > 0 ? l10n.tasksSoon(n: tasks.soon) : '')
                 : const SizedBox.shrink(),
           ),
-        _field(l10n.storageLocations, locations?.length, Icons.location_on, Colors.blueGrey,
-            () => _open(const LocationsPage()),
-            details: locations?.map((l) => l.name).join(', ') ?? l10n.notLoaded),
-        Card(
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            leading: const Icon(Icons.restaurant_menu, size: 32),
-            title: Text(l10n.recipeIdeas),
-            subtitle: Text([l10n.copyStockForAi, if (needs.summary.isNotEmpty) needs.summary].join('\n'),
-                maxLines: 3, overflow: TextOverflow.ellipsis),
-            trailing: const Icon(Icons.copy),
-            onTap: _copyRecipePrompt,
+        if (online || locations != null)
+          _field(l10n.storageLocations, locations?.length, Icons.location_on, Colors.blueGrey,
+              () => _open(const LocationsPage()),
+              details: locations?.map((l) => l.name).join(', ') ?? l10n.notLoaded),
+        if (needs != null)
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: const Icon(Icons.restaurant_menu, size: 32),
+              title: Text(l10n.recipeIdeas),
+              subtitle: Text([l10n.copyStockForAi, if (needs.summary.isNotEmpty) needs.summary].join('\n'),
+                  maxLines: 3, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.copy),
+              onTap: _copyRecipePrompt,
+            ),
           ),
-        ),
       ],
     );
   }

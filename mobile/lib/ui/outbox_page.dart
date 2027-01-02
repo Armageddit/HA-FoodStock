@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../core/app_language.dart';
 import '../models/pending_booking.dart';
+import '../models/shopping_item.dart';
 import '../services/api_config.dart';
 import '../services/outbox.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
 import 'widgets/tab_loader.dart' show EmptyHint, formatDate;
 import 'widgets/waiting_bookings.dart';
 
-/// Buchungen, die der Server noch nicht hat.
+/// Buchungen und Haken, die der Server noch nicht hat.
 class OutboxPage extends StatefulWidget {
   const OutboxPage({super.key});
   @override
@@ -27,7 +28,7 @@ class _OutboxPageState extends State<OutboxPage> {
           l10n.discardEntry(entry: _title(b)),
           if (b.taken)
             l10n.discardTaken
-          else if (!b.rejected)
+          else if (!b.rejected && !b.isMark)
             l10n.discardMaybeSent,
         ].join(' ')),
         actions: [
@@ -39,11 +40,13 @@ class _OutboxPageState extends State<OutboxPage> {
     if (sure == true) await _outbox.discard(b);
   }
 
-  static String _title(PendingBooking b) => b.isOpening
-      ? l10n.openedTitle(title: b.title)
-      : b.addId != null
-          ? l10n.storeTitle(n: b.quantity, title: b.title)
-          : l10n.takeOutTitle(n: b.quantity, title: b.title);
+  static String _title(PendingBooking b) => switch (b) {
+        PendingBooking(:final listStatus?) =>
+          ShoppingItem.isDone(listStatus) ? l10n.markedTitle(title: b.title) : l10n.unmarkedTitle(title: b.title),
+        PendingBooking(isOpening: true) => l10n.openedTitle(title: b.title),
+        PendingBooking(addId: != null) => l10n.storeTitle(n: b.quantity, title: b.title),
+        _ => l10n.takeOutTitle(n: b.quantity, title: b.title),
+      };
 
   static String _details(PendingBooking b) => [
         if (b.inventoryId != null) l10n.fromPackage(package: b.packageText ?? l10n.packageNumber(n: b.inventoryId!)),
@@ -52,7 +55,7 @@ class _OutboxPageState extends State<OutboxPage> {
         if (b.addId != null && b.locationName != null) b.locationName!,
         if (b.alreadyTaken case final n? when n > 0) l10n.alreadyTaken(n: n),
         if (b.photo != null) l10n.withOwnPhoto else if (b.publicImage) l10n.withPublicPicture,
-        l10n.bookedAt(time: formatMoment(b.createdAt)),
+        if (b.isMark) ...[l10n.shoppingList, formatMoment(b.createdAt)] else l10n.bookedAt(time: formatMoment(b.createdAt)),
       ].join(', ');
 
   @override
@@ -120,7 +123,12 @@ class _OutboxPageState extends State<OutboxPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListTile(
-            leading: Icon(b.isOpening ? Icons.lunch_dining : (b.addId != null ? Icons.south : Icons.north)),
+            leading: Icon(switch (b) {
+              PendingBooking(isMark: true) => Icons.shopping_cart_outlined,
+              PendingBooking(isOpening: true) => Icons.lunch_dining,
+              PendingBooking(addId: != null) => Icons.south,
+              _ => Icons.north,
+            }),
             title: Text(_title(b)),
             subtitle: Text(_details(b)),
             trailing: sending
