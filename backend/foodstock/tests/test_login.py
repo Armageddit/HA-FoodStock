@@ -25,7 +25,7 @@ import jwt  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import main  # noqa: E402
-from app.database import SessionLocal  # noqa: E402
+from app.database import SessionLocal, engine  # noqa: E402
 from app.models import User  # noqa: E402
 
 PASSWORD = "only-for-tests"
@@ -205,6 +205,13 @@ class Login(unittest.TestCase):
         for _ in range(4): answers += [self.login("Twin", "wrong").status_code for _ in range(3)]; self.assertEqual(self.login("twin", "second-password").status_code, 200)
         self.assertEqual(Counter(answers), {401: 5, 429: 7})
 
+    def test_a_waiting_login_occupies_no_connection(self):
+        """Otherwise many logins at once would use up all connections and wait for each other."""
+        _, name = self.user(); used = []
+        def spy(original): return lambda *args, **fields: (used.append(engine.pool.checkedout()), original(*args, **fields))[1]
+        with patch("app.main.login_attempt", spy(main.login_attempt)), patch("app.main.Token", spy(main.Token)): self.assertEqual(self.login(name).status_code, 200)
+        self.assertEqual(used, [0, 0])
+
     def test_new_users_need_a_clearly_different_name(self):
         _, name = self.user()
         for other in (name, name.upper()):
@@ -219,6 +226,7 @@ class Login(unittest.TestCase):
             self.start(name, PASSWORD); self.start(name.strip(), PASSWORD, "true")
             self.assertEqual(len([u for u in self.http.get("/users").json() if u["username"].strip() == name.strip()]), 1, repr(name))
         for typed in ("österreich", "ÖSTERREICH", "ας"): self.assertEqual(self.login(typed).status_code, 200, typed)
+        self.assertEqual(self.login("Weiss").status_code, 401)  # Another name, not another spelling.
 
     def test_an_administrator_from_the_configuration_can_log_in_however_the_name_was_typed(self):
         self.start(" Konfig ", PASSWORD)

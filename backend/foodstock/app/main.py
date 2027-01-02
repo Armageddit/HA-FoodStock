@@ -274,7 +274,7 @@ def same_name(db: Session, name: str) -> list[User]:
 
     Compared here and not in the database, which treats umlauts differently depending on its settings. There are only a few users.
     """
-    return [user for user in db.scalars(select(User).order_by(User.id)) if user.username.strip().casefold() == name.strip().casefold()]
+    return [user for user in db.scalars(select(User).order_by(User.id)) if user.username.strip().lower() == name.strip().lower()]
 def find_user(db: Session, name: str) -> User | None:
     """If several users have almost the same name, it has to be spelled exactly."""
     users = same_name(db, name)
@@ -490,14 +490,16 @@ def recipe_prompt(_: CurrentUser, db: DB):
 @app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
     user = find_user(db, form.username)
-    who = (user.username if user else form.username.strip().casefold()[:80], request.client.host if request.client else "")
+    who = (user.username if user else form.username.strip().lower()[:80], request.client.host if request.client else "")
     db.rollback()  # Returns the connection, the next line may have to wait.
     with login_attempt(who):
         user = find_user(db, form.username)
         correct = verify_password(form.password, user.password_hash if user else NOBODY)
         if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
     expires = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRES_HOURS)
-    return Token(access_token=jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256"))
+    token = jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256")
+    db.rollback()  # As above, sending the answer may have to wait too.
+    return Token(access_token=token)
 @app.get("/auth/me", response_model=UserOut, tags=["auth"])
 def me(user: CurrentUser): return user
 @app.get("/users", response_model=list[UserOut], tags=["users"])
