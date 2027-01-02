@@ -1260,12 +1260,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   Widget _pictureField() {
     final enabled = !_busy && !_phoneCamera;
-    Widget option(_Picture picture, String label, IconData icon, {VoidCallback? action}) => ChoiceChip(
-          avatar: Icon(icon),
-          showCheckmark: false,
-          label: Text(label, softWrap: true, maxLines: 9), // Von sich aus bricht ein Chip nicht um.
-          selected: _picture == picture,
-          onSelected: enabled ? (_) => action == null ? setState(() => _chosenPicture = picture) : action() : null,
+    // Zeilen statt Chips: Die brechen bei großer Schrift um, ein Chip schneidet ab.
+    Widget option(_Picture picture, String label, IconData icon) => RadioListTile(
+          value: picture,
+          enabled: enabled,
+          title: Text(label),
+          secondary: Icon(icon),
+          contentPadding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
         );
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -1274,15 +1276,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 8,
-              children: [
-                if (_hasPublicPicture) option(_Picture.public, 'Bild von Open Food Facts', Icons.image_search),
-                _photo == null
-                    ? option(_Picture.photo, 'Foto aufnehmen', Icons.photo_camera_outlined, action: _takePicture)
-                    : option(_Picture.photo, 'Eigenes Foto', Icons.photo_outlined),
-                option(_Picture.none, 'Kein Bild', Icons.hide_image_outlined),
-              ],
+            RadioGroup(
+              groupValue: _picture,
+              onChanged: (picture) => picture == _Picture.photo && _photo == null
+                  ? _takePicture()
+                  : setState(() => _chosenPicture = picture),
+              child: Column(
+                children: [
+                  if (_hasPublicPicture) option(_Picture.public, 'Bild von Open Food Facts', Icons.image_search),
+                  _photo == null
+                      ? option(_Picture.photo, 'Foto aufnehmen', Icons.photo_camera_outlined)
+                      : option(_Picture.photo, 'Eigenes Foto', Icons.photo_outlined),
+                  option(_Picture.none, 'Kein Bild', Icons.hide_image_outlined),
+                ],
+              ),
             ),
             if (_picture == _Picture.photo)
               Wrap(

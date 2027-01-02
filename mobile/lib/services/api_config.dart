@@ -5,7 +5,12 @@ import 'app_config_storage.dart';
 /// Adresse des FoodStock-Backends. Wird dauerhaft gespeichert und beim
 /// App-Start über [load] wieder eingelesen.
 class ApiConfig {
-  static const defaultBaseUrl = 'http://192.168.66.10:8002';
+  /// So nennt sich die App auf Startseite und Anmeldung. Die Testversion wird mit eigenem
+  /// Namen und der Adresse des Test-Servers gebaut.
+  static const appName = String.fromEnvironment('FOODSTOCK_NAME', defaultValue: 'FoodStock');
+
+  /// Vorgabe beim ersten Start.
+  static const defaultBaseUrl = String.fromEnvironment('FOODSTOCK_URL', defaultValue: 'http://192.168.66.10:8002');
 
   static String _baseUrl = defaultBaseUrl;
   static String get baseUrl => _baseUrl;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/brand.dart';
 import '../models/product.dart';
 import '../services/auth_service.dart';
+import '../services/new_product_images.dart';
 import '../services/outbox.dart';
 import '../services/product_service.dart';
 import 'inventory_list.dart' show SearchField;
@@ -21,6 +22,8 @@ class ProductListPage extends StatefulWidget {
 
 class _ProductListPageState extends State<ProductListPage> {
   String _search = '';
+
+  final _changes = Listenable.merge([Outbox().changed, ImageQueue().changed]);
 
   /// Zählt hoch, wenn entfernte Produkte zurückgekommen sein können. Die Liste lädt dann neu.
   int _version = 0;
@@ -62,7 +65,7 @@ class _ProductListPageState extends State<ProductListPage> {
               key: ValueKey(_version),
               active: true,
               load: ProductService().getProducts,
-              reloadOn: Outbox().changed,
+              reloadOn: _changes,
               builder: (context, all, reload) {
                 final products = all
                     .where((p) => '${p.name} ${p.manufacturer ?? ''} ${p.barcode ?? ''}'.toLowerCase().contains(_search))

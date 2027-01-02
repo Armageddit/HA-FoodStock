@@ -5,6 +5,7 @@ import '../core/app_theme.dart';
 import '../models/dashboard_metrics.dart';
 import '../models/recipe_needs.dart';
 import '../models/storage_location.dart';
+import '../services/api_config.dart';
 import '../services/dashboard_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/maintenance_service.dart';
@@ -77,7 +78,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('FoodStock')),
+        appBar: AppBar(title: const Text(ApiConfig.appName)),
         body: Column(
           children: [
             const WaitingBookings(),

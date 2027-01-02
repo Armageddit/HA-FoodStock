@@ -598,8 +598,11 @@ void main() {
         await t.pump(const Duration(seconds: 12));
       }
 
+      Finder row(String label) =>
+          find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is RadioListTile));
       bool selected(WidgetTester t, String label) =>
-          t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).selected;
+          t.widget<RadioListTile>(row(label)).value ==
+          t.widget<RadioGroup>(find.byWidgetPredicate((w) => w is RadioGroup)).groupValue;
 
       testWidgets('das von Open Food Facts ist vorgewählt, der nächste Artikel wartet nicht darauf', (t) async {
         backend.publicImages[fresh] = jpeg(20);
@@ -640,6 +643,7 @@ void main() {
         await open(t);
         await scan(t);
         await t.enterText(find.widgetWithText(TextField, 'Produkt'), 'Duftreis');
+        await settle(t); // Das Feld rückt sich erst selbst ins Bild.
         await tap(t, 'Foto aufnehmen');
         expect(selected(t, 'Bild von Open Food Facts'), isTrue, reason: 'abgebrochen');
         await tap(t, 'Foto aufnehmen');
@@ -713,6 +717,26 @@ void main() {
         await close(t);
       });
 
+      for (final (width, font) in [(320.0, 1.3), (360.0, 1.5), (360.0, 1.8), (411.0, 2.0)]) {
+        testWidgets('die Auswahl ist ganz zu lesen, Breite $width, Schrift $font', (t) async {
+          t.view
+            ..physicalSize = Size(width, 700)
+            ..devicePixelRatio = 1;
+          t.platformDispatcher.textScaleFactorTestValue = font;
+          addTearDown(t.view.reset);
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          backend.publicImages[fresh] = jpeg(20);
+          await open(t);
+          await scan(t);
+          for (final label in ['Bild von Open Food Facts', 'Foto aufnehmen', 'Kein Bild']) {
+            final text = t.renderObject<RenderParagraph>(find.text(label));
+            final lines = text.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: label.length));
+            expect(lines.last.bottom, lessThanOrEqualTo(text.size.height + 1), reason: '„$label“ ist abgeschnitten');
+          }
+          await close(t);
+        });
+      }
+
       testWidgets('passt auch bei großer Schrift auf ein schmales Handy', (t) async {
         t.view
           ..physicalSize = const Size(320, 640)
@@ -778,6 +802,21 @@ void main() {
         await scan(t);
         await tap(t, '1 Stück einlagern');
         await tap(t, 'Bestand');
+        expect([find.text('Reis').evaluate().length, pictures(t)], [1, isEmpty]);
+        slow.complete();
+        await settle(t);
+        expect(pictures(t), hasLength(1));
+        await close(t);
+      });
+
+      testWidgets('eine schon offene Produktliste zeigt es, sobald es da ist', (t) async {
+        backend.publicImages[fresh] = jpeg(20);
+        final slow = backend.slowReads['/products/2'] = Completer();
+        await openApp(t);
+        await scan(t);
+        await tap(t, '1 Stück einlagern');
+        await tap(t, 'Optionen');
+        await tap(t, 'Produkte');
         expect([find.text('Reis').evaluate().length, pictures(t)], [1, isEmpty]);
         slow.complete();
         await settle(t);

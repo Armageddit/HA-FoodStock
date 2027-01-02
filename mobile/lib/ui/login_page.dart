@@ -141,7 +141,7 @@ class _LoginPageState extends State<LoginPage> {
                   children: [
                     Image.asset('assets/logo.png', height: 96, excludeFromSemantics: true),
                     const SizedBox(height: 12),
-                    Text('FoodStock', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
+                    Text(ApiConfig.appName, textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
                     Text('Version $appVersion', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
                     const SizedBox(height: 24),
                     if (_reconnect) ...[

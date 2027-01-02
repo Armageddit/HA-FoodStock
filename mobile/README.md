@@ -10,6 +10,14 @@ flutter test
 flutter build apk --release --split-per-abi
 ```
 
+Die Testversion läuft auf dem Handy neben der normalen App, mit eigenem Namen und Symbol. Ihre
+Bilder liegen in `android/app/src/testversion`.
+
+```bash
+flutter build apk --release --split-per-abi -P appIdSuffix=.test \
+  --dart-define="FOODSTOCK_NAME=FoodStock Test" --dart-define=FOODSTOCK_URL=http://<adresse>:8003
+```
+
 Die Versionsnummer steht an zwei Stellen und muss an beiden gleich sein:
 `pubspec.yaml` und `lib/core/app_version.dart`.
 
@@ -177,8 +185,8 @@ FOODSTOCK_TEST_URL=http://127.0.0.1:8055 FOODSTOCK_TEST_USER=... FOODSTOCK_TEST_
 Erkennung mit künstlich erzeugten Bildern und den ganzen Ablauf gegen das lokale Test-Backend. Für
 die Buchungen ohne Verbindung steht ein kleiner Zwischenserver im Test, der die Verbindung kappt oder
 Antworten verschluckt. Tests für neuere Server überspringen sich bei einem älteren.
-Mit `-P appIdSuffix=.test` entsteht eine eigene App namens „FoodStock Test“. Die installierte App und
-ihre Anmeldung bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
+Mit `-P appIdSuffix=.test` entsteht eine eigene App namens „FoodStock Test“ mit violettem Symbol. Die
+installierte App und ihre Anmeldung bleiben unberührt. Nicht `flutter test integration_test` ohne diesen Zusatz benutzen: Das
 deinstalliert am Ende die normale App.
 
 ```bash

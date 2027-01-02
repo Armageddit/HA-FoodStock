@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ab Android 8. Der Launcher schneidet die Form selbst aus. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_test_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_test_foreground" />
+</adaptive-icon>
