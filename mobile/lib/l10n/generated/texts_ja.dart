@@ -2528,6 +2528,21 @@ class TextsJa extends Texts {
   String get removePicture => '画像を削除';
 
   @override
+  String get cropPicture => '画像を切り抜く';
+
+  @override
+  String get crop => '切り抜く';
+
+  @override
+  String get cropHint => '商品だけが写るように、角や端をドラッグしてください。';
+
+  @override
+  String get wholePicture => '画像全体';
+
+  @override
+  String get cropFailed => '画像を切り抜けません。';
+
+  @override
   String get fetchPicture => 'Open Food Factsから画像を取得';
 
   @override

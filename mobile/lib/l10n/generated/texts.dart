@@ -4156,6 +4156,36 @@ abstract class Texts {
   /// **'Remove image'**
   String get removePicture;
 
+  /// No description provided for @cropPicture.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop image'**
+  String get cropPicture;
+
+  /// No description provided for @crop.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop'**
+  String get crop;
+
+  /// No description provided for @cropHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag the corners or edges until only the product is left.'**
+  String get cropHint;
+
+  /// No description provided for @wholePicture.
+  ///
+  /// In en, this message translates to:
+  /// **'Whole image'**
+  String get wholePicture;
+
+  /// No description provided for @cropFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The image could not be cropped.'**
+  String get cropFailed;
+
   /// No description provided for @fetchPicture.
   ///
   /// In en, this message translates to:

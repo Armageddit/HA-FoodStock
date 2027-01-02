@@ -2703,6 +2703,22 @@ class TextsNl extends Texts {
   String get removePicture => 'Afbeelding verwijderen';
 
   @override
+  String get cropPicture => 'Afbeelding bijsnijden';
+
+  @override
+  String get crop => 'Bijsnijden';
+
+  @override
+  String get cropHint =>
+      'Sleep de hoeken of randen tot alleen het product te zien is.';
+
+  @override
+  String get wholePicture => 'Hele afbeelding';
+
+  @override
+  String get cropFailed => 'De afbeelding kan niet worden bijgesneden.';
+
+  @override
   String get fetchPicture => 'Afbeelding ophalen bij Open Food Facts';
 
   @override

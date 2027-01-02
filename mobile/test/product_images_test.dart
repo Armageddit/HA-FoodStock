@@ -25,10 +25,11 @@ import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/public_images.dart';
 import 'package:foodstockmobile/services/scan_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
+import 'package:foodstockmobile/ui/crop_photo_page.dart';
 import 'package:foodstockmobile/ui/inventory_list.dart';
 import 'package:foodstockmobile/ui/product_list.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
-import 'package:foodstockmobile/ui/widgets/server_address.dart' show SmallSpinner;
+import 'package:foodstockmobile/ui/widgets/server_address.dart' show MessageBox, SmallSpinner;
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
 import 'package:foodstockmobile/ui/widgets/public_picture.dart';
 import 'package:foodstockmobile/ui/widgets/waiting_images.dart';
@@ -770,6 +771,51 @@ void main() {
       expect(pictures(t), isEmpty);
     });
 
+    /// Zieht den Rahmen auf die rechte Hälfte und schneidet zu.
+    Future<void> cropToRightHalf(WidgetTester t) async {
+      await tap(t, 'Zuschneiden');
+      final photo = t.getRect(find.descendant(of: find.byType(CropPhotoPage), matching: find.byType(RawImage)));
+      await t.dragFrom(photo.centerLeft, Offset(photo.width / 2, 0));
+      await t.pump();
+      await tap(t, 'Zuschneiden');
+      expect(find.byType(CropPhotoPage), findsNothing);
+    }
+
+    testWidgets('das Foto hinterher zuschneiden, auch wenn das Hochladen erst scheitert', (t) async {
+      photograph(t, photoFile);
+      await openProduct(t);
+      expect(find.text('Zuschneiden'), findsNothing, reason: 'noch kein Bild da');
+      await tap(t, 'Foto aufnehmen');
+      await cropToRightHalf(t);
+      int width() => img.decodeImage(backend.images[1]!)!.width;
+      expect(width(), closeTo(200, 2));
+      expect(find.text('Foto gespeichert.'), findsOneWidget);
+
+      // Zurück ohne Zuschneiden: Es bleibt, wie es war, und nichts geht an den Server.
+      final sent = backend.sent('POST', '/products/1/image').length;
+      await tap(t, 'Zuschneiden');
+      await t.pageBack();
+      await settle(t);
+      expect(backend.sent('POST', '/products/1/image'), hasLength(sent));
+
+      backend.answers['/products/1/image'] = (500, {'detail': 'Die Platte ist voll.'});
+      await cropToRightHalf(t);
+      expect(find.textContaining('Die Platte ist voll.'), findsOneWidget);
+      backend.answers.clear();
+      await tap(t, 'Foto noch einmal hochladen');
+      expect(width(), closeTo(100, 2));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('ohne Verbindung wird kein altes Bild zugeschnitten', (t) async {
+      backend.setImage(1, jpeg(120));
+      await openProduct(t);
+      backend.offline = true;
+      await tap(t, 'Zuschneiden');
+      expect(find.byType(CropPhotoPage), findsNothing);
+      expect(find.byType(MessageBox), findsOneWidget);
+    });
+
     testWidgets('scheitert das Hochladen, geht das Foto nicht verloren', (t) async {
       photograph(t, photoFile);
       await openProduct(t);
@@ -1001,6 +1047,20 @@ void main() {
         expect(changes(2), ['image']);
         expect(kept(), isEmpty);
         expect(hw.openNow, 1, reason: 'bereit für den nächsten Artikel');
+        await close(t);
+      });
+
+      testWidgets('das eigene Foto vor dem Einlagern zuschneiden', (t) async {
+        photograph(t, photoFile);
+        await open(t);
+        await scan(t);
+        expect(find.text('Zuschneiden'), findsNothing);
+        await tap(t, 'Foto aufnehmen');
+        await cropToRightHalf(t);
+        expect(pictures(t), [(200, 300)], reason: 'so steht es auch in der Vorschau');
+        await tap(t, '1 Stück einlagern');
+        expect(img.decodeImage(backend.images[2]!)!.width, closeTo(200, 2));
+        expect(kept(), isEmpty);
         await close(t);
       });
 

@@ -6,9 +6,12 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_language.dart';
 import '../../models/product.dart';
+import '../../services/api_config.dart';
 import '../../services/foodstock_api_client.dart';
+import '../../services/product_images.dart';
 import '../../services/product_service.dart';
 import '../../services/server_version.dart';
+import '../crop_photo_page.dart';
 import 'admin_only.dart';
 import 'dialogs.dart';
 import 'product_image.dart';
@@ -151,6 +154,22 @@ class _ProductImageSectionState extends State<ProductImageSection> {
   Future<void> _upload() async => _show(
       await _run(l10n.photoUploading, () => _products.uploadImage(_id, _photo!)), l10n.photoSaved);
 
+  /// Schneidet das Bild zu, das gerade da ist. Ein Foto, das noch nicht beim Server ist, geht vor.
+  Future<void> _crop() async {
+    final whole = _photo ??
+        await _run(l10n.pictureLoading, () async {
+          await ServerVersion.require();
+          final (bytes, current) = await ProductImages.load(ApiConfig.baseUrl, _id, _version!);
+          if (!current) throw FoodStockApiException(0, l10n.noConnection); // Sonst ersetzt ein altes das neue.
+          return bytes;
+        });
+    if (whole == null || !mounted) return;
+    final cut = await cropPhoto(context, whole);
+    if (cut == null || !mounted) return;
+    _photo = cut;
+    await _upload();
+  }
+
   Future<void> _remove() async {
     final sure = await confirm(context, l10n.removePictureQuestion, l10n.removePictureHint, l10n.remove);
     if (!sure || !mounted) return;
@@ -181,6 +200,7 @@ class _ProductImageSectionState extends State<ProductImageSection> {
             children: [
               if (_photo != null) button(l10n.uploadAgain, Icons.cloud_upload_outlined, _upload),
               button(l10n.takePhoto, Icons.photo_camera_outlined, _takePhoto),
+              if (_photo != null || _version != null) button(l10n.crop, Icons.crop, _crop),
               if (_version != null) button(l10n.removePicture, Icons.hide_image_outlined, _remove),
               if (widget.product.barcodes.isNotEmpty)
                 button(l10n.fetchPicture, Icons.image_search, _fetch),

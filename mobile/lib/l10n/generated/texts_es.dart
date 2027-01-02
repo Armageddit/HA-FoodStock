@@ -2704,6 +2704,22 @@ class TextsEs extends Texts {
   String get removePicture => 'Eliminar la imagen';
 
   @override
+  String get cropPicture => 'Recortar la imagen';
+
+  @override
+  String get crop => 'Recortar';
+
+  @override
+  String get cropHint =>
+      'Arrastre las esquinas o los bordes hasta que solo se vea el producto.';
+
+  @override
+  String get wholePicture => 'Imagen completa';
+
+  @override
+  String get cropFailed => 'No se puede recortar la imagen.';
+
+  @override
   String get fetchPicture => 'Obtener imagen de Open Food Facts';
 
   @override

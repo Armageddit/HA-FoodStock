@@ -22,6 +22,7 @@ import 'package:foodstockmobile/services/maintenance_setting.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
 import 'package:foodstockmobile/services/server_version.dart';
+import 'package:foodstockmobile/ui/crop_photo_page.dart';
 import 'package:foodstockmobile/ui/expiring_list.dart';
 import 'package:foodstockmobile/ui/history_page.dart';
 import 'package:foodstockmobile/ui/home_page.dart';
@@ -210,6 +211,7 @@ void main() {
     'Neue Aufgabe': () => const MaintenanceFormPage(),
     'Aufgabe': () => const MaintenanceTaskPage(1),
     'Zusammenführen': () => MergeProductsPage(target: product),
+    'Zuschneiden': () => CropPhotoPage(Uint8List(0)),
     'OCR-Testlabor': () => const OcrTestbenchPage(),
     'Produkte': () => const ProductListPage(),
     'Produkt': () => ProductPage(product: product),

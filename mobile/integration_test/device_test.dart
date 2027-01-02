@@ -34,6 +34,7 @@ import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
+import 'package:foodstockmobile/ui/crop_photo_page.dart';
 import 'package:foodstockmobile/ui/read_barcode_page.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
 import 'package:foodstockmobile/ui/shopping_list.dart';
@@ -1007,6 +1008,16 @@ void main() {
       if (own) {
         await tapOn(t, find.text('Foto aufnehmen'));
         await wait(t, () => sees('Eigenes Foto'), 'Vorschau', 20);
+        // Die linke Hälfte weg: Aus 1200 Punkten Breite werden 600.
+        await tapOn(t, find.text('Zuschneiden'));
+        final whole = find.descendant(of: find.byType(CropPhotoPage), matching: find.byType(RawImage));
+        await wait(t, () => whole.evaluate().isNotEmpty, 'Foto zum Zuschneiden', 20);
+        await t.pump(const Duration(milliseconds: 500));
+        final box = t.getRect(whole);
+        await t.dragFrom(box.centerLeft, Offset(box.width / 2, 0));
+        await t.pump(const Duration(milliseconds: 100));
+        await tapOn(t, find.descendant(of: find.byType(CropPhotoPage), matching: find.text('Zuschneiden')));
+        await wait(t, () => find.byType(CropPhotoPage).evaluate().isEmpty, 'zugeschnitten', 20);
       }
       await tapOn(t, find.byType(DropdownButton<int>)); // Ein neues Produkt hat noch keinen Lagerort.
       await t.pump(const Duration(milliseconds: 700));
@@ -1021,6 +1032,11 @@ void main() {
         product = (await ProductService().getProducts()).where((p) => p.name == name).singleOrNull;
       }
       expect(product?.imageVersion, isNotNull, reason: 'Bild zu $name');
+      if (own) {
+        final (bytes, _) = await ProductImages.load(ApiConfig.baseUrl, product!.id, product.imageVersion!);
+        final shown = await decodeImageFromList(bytes);
+        expect([shown.width, shown.height], [closeTo(600, 4), closeTo(900, 1)], reason: 'zugeschnitten');
+      }
       _log('$name eingelagert, Bild ist gesetzt');
     }
     await t.pumpWidget(const SizedBox());

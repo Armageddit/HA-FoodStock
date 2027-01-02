@@ -2721,6 +2721,22 @@ class TextsDe extends Texts {
   String get removePicture => 'Bild entfernen';
 
   @override
+  String get cropPicture => 'Bild zuschneiden';
+
+  @override
+  String get crop => 'Zuschneiden';
+
+  @override
+  String get cropHint =>
+      'Ecken oder Ränder ziehen, bis nur noch das Produkt zu sehen ist.';
+
+  @override
+  String get wholePicture => 'Ganzes Bild';
+
+  @override
+  String get cropFailed => 'Das Bild lässt sich nicht zuschneiden.';
+
+  @override
   String get fetchPicture => 'Bild aus Open Food Facts holen';
 
   @override
