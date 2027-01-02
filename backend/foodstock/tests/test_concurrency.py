@@ -24,9 +24,9 @@ os.environ.update(
 
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import NullPool, create_engine, text  # noqa: E402
+from sqlalchemy import NullPool, create_engine, inspect, text  # noqa: E402
 
-from app.database import SessionLocal, engine  # noqa: E402
+from app.database import SessionLocal, create_tables, engine  # noqa: E402
 from app.main import BARCODE_LOCK, DATA_DIR, app, book, products_out, saved  # noqa: E402
 from app.models import User  # noqa: E402
 
@@ -224,6 +224,20 @@ class AtTheSameTime(unittest.TestCase):
                     answer = self.workers.submit(self.send, *request).result(timeout=20)
                     self.assertEqual((answer.status_code, answer.json()), (503, {"detail": "Die Aufgabe wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen."}))
         self.assertEqual(self.http.post(f"{path}/done", json={}).status_code, 200); self.http.delete(path)
+
+    def test_a_new_table_does_not_wait_without_an_end(self):
+        """Another program changes a product and forgets to save, while the first start after an update creates product_barcodes."""
+        p = self.product()
+        with engine.begin() as db: db.execute(text("drop table product_barcodes"))
+        try:
+            with patch("app.database.START_LOCK_SECONDS", 1), self.other_connection() as db:
+                db.execute(text(f"update products set name = 'offen' where id = {p}"))
+                waiting = self.workers.submit(create_tables)
+                try: self.assertRaisesRegex(RuntimeError, "nichts geändert. Ein anderes Programm blockiert eine Tabelle.*pgAdmin", waiting.result, timeout=20)
+                except TimeoutError: self.stands_still()
+            self.assertFalse(inspect(engine).has_table("product_barcodes"))
+        finally: create_tables()
+        self.assertEqual(self.http.post(f"/products/{p}/barcodes", json={"barcode": str(next(self.numbers))}).status_code, 201)
 
     def test_a_waiting_request_never_stops_the_server(self):
         p = self.product(barcode=str(next(self.numbers)))

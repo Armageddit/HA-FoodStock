@@ -2055,6 +2055,7 @@ components:
           minLength: 1
           pattern: \S
           title: Barcode
+          description: Without a slash, line breaks and other control characters
         package_size:
           type: integer
           maximum: 1000.0

@@ -95,6 +95,12 @@ def storable(text: str) -> str:
     if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")
     return text
 Text = Annotated[str, AfterValidator(storable)]
+def addressable(barcode: str) -> str:
+    """Further barcodes are changed, removed and scanned as part of an address. There, a slash separates, and "." and ".." get lost."""
+    if not barcode.isprintable(): raise ValueError("enthält ein ungültiges Zeichen")
+    if "/" in barcode: raise ValueError("darf keinen Schrägstrich enthalten")
+    if barcode in (".", ".."): raise ValueError("ist ungültig")
+    return barcode
 def not_reserved(operation_id: UUID) -> UUID:
     """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
     if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
@@ -141,7 +147,7 @@ class ProductIn(BaseModel):
 class ProductUpdate(ProductIn): active: bool = None  # Can be left out, but not emptied with null.
 class BarcodeUpdate(BaseModel): package_size: int = Field(ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in the package with this barcode")
 class BarcodeIn(BaseModel):
-    barcode: Text = Field(min_length=1, max_length=32, pattern=r"\S")
+    barcode: Annotated[Text, AfterValidator(addressable)] = Field(min_length=1, max_length=32, pattern=r"\S", description="Without a slash, line breaks and other control characters")
     package_size: int = Field(default=1, ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in the package with this barcode")
 class MergeIn(BaseModel): source_id: int = Field(description="The product that is merged into this one and then deleted")
 class BarcodeOut(BaseModel): barcode: str; package_size: int
@@ -920,7 +926,7 @@ def add_barcode(product_id: int, data: BarcodeIn, response: Response, _: Current
             response.status_code = 200; return product_out(db, p)
         db.add(ProductBarcode(product_id=p.id, **data.model_dump()))
         with unique(db, "Barcode existiert bereits"): return saved(db, p)
-# ":path" also accepts a slash, which a barcode may contain.
+# ":path" also accepts a slash, which the main barcode of a merged product may contain.
 @app.patch("/products/{product_id}/barcodes/{barcode:path}", response_model=ProductOut, tags=["products"], responses=problems({404: "Unknown product, or it does not have this further barcode", **BUSY}))
 def update_barcode(product_id: int, barcode: Text, data: BarcodeUpdate, _: Admin, db: DB):
     with locked_barcode(db, product_id, barcode) as (p, entry): entry.package_size = data.package_size; return saved(db, p)

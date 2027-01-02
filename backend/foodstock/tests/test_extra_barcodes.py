@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from itertools import count
 from unittest.mock import AsyncMock, patch
+from urllib.parse import quote
 from uuid import uuid4
 
 _tmp = tempfile.TemporaryDirectory()
@@ -97,22 +98,23 @@ class Barcodes(Case):
         self.assertEqual(self.add(pid, main)["barcode"], None)
 
     def test_size_and_removal_are_for_administrators(self):
-        main, six = self.number(), "a/b " + self.number(); pid, other = self.product(barcode=main), self.product(); self.add(pid, six, 6); path = f"/products/{pid}/barcodes/{six.replace('/', '%2F')}"
+        main, six = self.number(), "a b?" + self.number(); pid, other = self.product(barcode=main), self.product(); self.add(pid, six, 6); path = f"/products/{pid}/barcodes/{quote(six)}"
         for method, body in (("PATCH", {"package_size": 8}), ("DELETE", None)):
             self.ask(method, path, body, 403, headers=self.member)
-            for wrong in (f"/products/{pid}/barcodes/{main}", f"/products/{other}/barcodes/{six}", f"/products/{pid}/barcodes/{self.number()}"): self.refused(404, "Diesen weiteren Barcode hat das Produkt nicht", method, wrong, body)
-            self.refused(404, "Produkt nicht gefunden", method, f"/products/999999/barcodes/{six}", body)
+            for wrong in (f"/products/{pid}/barcodes/{main}", f"/products/{other}/barcodes/{quote(six)}", f"/products/{pid}/barcodes/{self.number()}"): self.refused(404, "Diesen weiteren Barcode hat das Produkt nicht", method, wrong, body)
+            self.refused(404, "Produkt nicht gefunden", method, f"/products/999999/barcodes/{quote(six)}", body)
         self.assertEqual(self.ask("PATCH", path, {"package_size": 8})["extra_barcodes"], [{"barcode": six, "package_size": 8}])
         self.assertEqual(self.get(pid)["package_size"], 1)
         self.assertEqual(self.ask("DELETE", path)["extra_barcodes"], []); self.assertEqual(self.get(pid)["barcode"], main)
 
     def test_invalid_input(self):
         pid = self.product(); path = f"/products/{pid}/barcodes"
-        for body, message in (({}, "Barcode fehlt"), ({"barcode": ""}, "Barcode braucht mindestens 1 Zeichen"), ({"barcode": "  "}, "Barcode ist ungültig"), ({"barcode": "1" * 33}, "Barcode darf höchstens 32 Zeichen haben"), ({"barcode": "1\0"}, "Barcode enthält ein ungültiges Zeichen"),
+        for body, message in (({}, "Barcode fehlt"), ({"barcode": ""}, "Barcode braucht mindestens 1 Zeichen"), ({"barcode": "  "}, "Barcode ist ungültig"), ({"barcode": "1" * 33}, "Barcode darf höchstens 32 Zeichen haben"), *(({"barcode": barcode}, "Barcode enthält ein ungültiges Zeichen") for barcode in ("1\0", "1\n2", "\r1", "1\t", "01\x1d2", "1\u2028")), ({"barcode": "1/2"}, "Barcode darf keinen Schrägstrich enthalten"), ({"barcode": "."}, "Barcode ist ungültig"), ({"barcode": ".."}, "Barcode ist ungültig"),
                               ({"barcode": "1", "package_size": 0}, "Stück pro Packung muss mindestens 1 sein"), ({"barcode": "1", "package_size": 1001}, "Stück pro Packung darf höchstens 1000 sein")):
             with self.subTest(body): self.refused(422, message, "POST", path, body)
         self.refused(404, "Produkt nicht gefunden", "POST", "/products/999999/barcodes", {"barcode": self.number()})
         self.assertEqual(self.further(pid), [])
+        self.assertEqual(self.add(pid, "..1 ä")["extra_barcodes"][0]["barcode"], "..1 ä")
 
     def test_scanning(self):
         main, six = self.number(), self.number(); pid = self.product("Wasser 6 x 1,5 l", barcode=main); self.add(pid, six, 24)
@@ -207,6 +209,22 @@ class Merging(Case):
         self.ask("PATCH", f"/shopping-list/{pid}", {"status": "purchased"}); self.merge(pid, source)
         self.assertEqual((self.get(pid)["barcode"], self.further(pid), self.shopping(pid)), (None, [(six, 6)], (4, "purchased")))
         plain = self.product(); self.merge(pid, plain); self.assertEqual(self.further(pid), [(six, 6)])
+
+    def test_main_barcodes_from_before_keep_their_characters(self):
+        """They are not checked like further ones, neither on their own nor when they become one."""
+        pid, slash = self.product(), "a/b " + self.number()
+        for barcode in (slash, "1\n" + self.number(), ".", ".."): source = self.product(barcode=barcode); self.ask("PATCH", f"/products/{source}", {"name": "Alt", "barcode": barcode}); self.merge(pid, source)
+        self.assertEqual([barcode for barcode, _ in self.further(pid)][::2], [slash, "."]); self.assertEqual(len(self.further(pid)), 4)
+        path = f"/products/{pid}/barcodes/{quote(slash, safe='')}"; self.assertIn({"barcode": slash, "package_size": 8}, self.ask("PATCH", path, {"package_size": 8})["extra_barcodes"])
+        self.assertEqual(len(self.ask("DELETE", path)["extra_barcodes"]), 3)
+
+    def test_merging_changes_updated_at_also_without_an_image(self):
+        """Clients see by it that the product is not the same any more. A booking does not change it."""
+        pid, source, picture = self.product(), self.product(), self.product(); self.upload(pid, PNG, "image/png"); self.upload(picture, JPEG, "image/jpeg"); self.store(source, 2)
+        for other in (source, picture):
+            with SessionLocal() as db: db.get(Product, pid).updated_at = datetime(2020, 1, 1, tzinfo=timezone.utc); db.commit()
+            self.store(pid, 1); before = self.get(pid); self.assertTrue(before["updated_at"].startswith("2020"))
+            answer = self.merge(pid, other); self.assertEqual((answer["updated_at"][:4], answer["created_at"], answer["image_path"]), (str(datetime.now(timezone.utc).year), before["created_at"], before["image_path"])); self.assertEqual(answer, self.get(pid))
 
     def test_withdrawals_of_the_source_can_still_be_undone(self):
         pid, source = self.product(), self.product(); mine = self.store(pid, 4, 30); first, second = self.store(source, 2, 3), self.store(source, 5, 9); self.consume(source, 6); self.consume(pid, 1); self.merge(pid, source)

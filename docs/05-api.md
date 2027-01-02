@@ -304,6 +304,9 @@ Every user can add a barcode. `package_size` is 1 if left out.
 -   `200` with the product if the barcode already belongs to it, as main or further one. Nothing changes, not
     even the size
 -   `409` if it belongs to another product, which can also be a deactivated one. The text contains its name
+-   `422` if it contains a slash, a line break or another control character, or is only `.` or `..`. It could
+    neither be scanned nor removed later. Main barcodes are not checked for this, and keep such characters when
+    their product is merged into another one
 
 ```http
 PATCH /products/{product_id}/barcodes/{barcode}
@@ -328,7 +331,7 @@ Content-Type: application/json
 Since 1.0.7. Merges product 12 into the one in the address, and returns that one. This cannot be undone.
 
 -   Packages and transactions move with their quantities, dates and IDs. `stock` is the sum of both. Withdrawals
-    of the other product can still be undone.
+    of both products can still be undone, unless their missing stock is settled by merging, see below (`409`).
 -   All barcodes of the other product become further barcodes, each with its package size. If this product has no
     main barcode, it stays that way.
 -   Name, brand, stock targets, location and image of this product stay. Only if it has no image, it gets the one
@@ -340,7 +343,9 @@ If one product has missing stock and the other one has packages, the missing pie
 packages. They are subtracted from those that expire first, so that the packages on the list match `stock` as
 after every booking. Two kinds of transactions `corrected` explain it, together they are 0:
 `schon vor dem Zusammenführen entnommen` and `Fehlmenge beim Zusammenführen verrechnet`. If one of the products
-has a [`surplus`](#surplus-from-older-versions), nothing is subtracted and the surplus stays.
+has a [`surplus`](#surplus-from-older-versions), nothing is subtracted. The surplus stays, and grows by the
+missing stock of the other product as far as there are packages. Example: 5 listed and 2 missing, merged with a
+product of which 3 are missing, result in a `stock` of 0 and a `surplus` of 5. A correction resolves it.
 
 -   `404` if one of the products does not exist, for example because it was merged before
 -   `409` if this product is deactivated. The other one may be

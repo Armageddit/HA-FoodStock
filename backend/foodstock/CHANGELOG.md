@@ -16,7 +16,7 @@
 - Zusammenführen lässt sich nicht rückgängig machen. Name, Soll- und Idealbestand, Lagerort und Bild bleiben die des Produkts, das du behältst. Hat es kein Bild, bekommt es das vom anderen.
 - Ist eins der beiden Produkte im Minus und vom anderen noch etwas da, verrechnet FoodStock das miteinander. Abgezogen wird von den Packungen mit dem frühesten MHD, im Verlauf steht es als Korrektur.
 - Beim ersten Start legt FoodStock eine Tabelle für die weiteren Barcodes an. Produkte, Bestand und Verlauf bleiben unverändert.
-- Eine ältere App funktioniert weiter. Sie kennt aber nur die Packungsgröße des ersten Barcodes und schlägt beim Sechserpack deshalb die falsche Menge vor.
+- Eine App vor 0.5.0 funktioniert weiter, kennt aber nur die Packungsgröße der Einzelflasche: Beim Sechserpack schlägt sie die falsche Menge vor, und wer dort „Stück pro Packung“ ändert, ändert es bei der Einzelflasche.
 
 ## 1.0.6
 
