@@ -3,6 +3,7 @@
 ## 1.0.8-test2
 
 - In der Sprachauswahl steht vor jeder Sprache die passende Flagge.
+- Auf schmalen Bildschirmen ragt die Kopfzeile nicht mehr über den Rand.
 
 ## 1.0.8-test1
 
