@@ -16,6 +16,10 @@ abstract class CameraDriver {
   Future<bool> hasPermission();
   Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError});
   Future<void> close();
+
+  /// Viele Tablets haben keins. Es trotzdem einzuschalten meldet CameraX als Fehler der Kamera.
+  /// Steht nach [open] fest.
+  bool get hasLight;
   Future<void> setTorch(bool on);
   Future<void> setZoom(double factor);
 

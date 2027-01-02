@@ -106,12 +106,14 @@ class CameraPane extends StatelessWidget {
                   onPressed: () => camera.setZoom(switch (camera.zoom) { < 2 => 2, < 3 => 3, _ => 1 }),
                   child: Text('${camera.zoom.round()}×', style: const TextStyle(color: Colors.white)),
                 ),
-                const SizedBox(width: 8),
-                _RoundButton(
-                  tooltip: camera.torch ? l10n.lightOff : l10n.lightOn,
-                  onPressed: camera.toggleTorch,
-                  child: Icon(camera.torch ? Icons.flash_on : Icons.flash_off, color: Colors.white),
-                ),
+                if (driver.hasLight) ...[
+                  const SizedBox(width: 8),
+                  _RoundButton(
+                    tooltip: camera.torch ? l10n.lightOff : l10n.lightOn,
+                    onPressed: camera.toggleTorch,
+                    child: Icon(camera.torch ? Icons.flash_on : Icons.flash_off, color: Colors.white),
+                  ),
+                ],
               ],
             ),
           ),

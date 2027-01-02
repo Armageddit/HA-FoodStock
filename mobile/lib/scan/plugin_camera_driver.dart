@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -19,6 +20,9 @@ class PluginCameraDriver implements CameraDriver {
   double _minZoom = 1, _maxZoom = 1;
 
   @override
+  bool hasLight = true;
+
+  @override
   Future<bool> requestPermission() async => (await Permission.camera.request()).isGranted;
 
   @override
@@ -28,6 +32,7 @@ class PluginCameraDriver implements CameraDriver {
   Future<void> open({required void Function(CameraFrame) onFrame, required void Function(String) onError}) async {
     final cameras = await availableCameras();
     if (cameras.isEmpty) throw CameraException('noCamera', l10n.noCamera);
+    hasLight = await askLight();
     if (_closed) return;
     final camera = cameras.firstWhere(
       (c) => c.lensDirection == CameraLensDirection.back,
@@ -57,6 +62,17 @@ class PluginCameraDriver implements CameraDriver {
         rotation: camera.sensorOrientation,
       ));
     });
+  }
+
+  /// Die Gegenseite steht in `MainActivity.kt`. Im Zweifel true, dann bleibt der Knopf da.
+  @visibleForTesting
+  static Future<bool> askLight() async {
+    try {
+      return await const MethodChannel('foodstock/camera').invokeMethod<bool>('hasLight') ?? true;
+    } catch (e) {
+      debugPrint('Licht nicht bekannt: $e');
+      return true;
+    }
   }
 
   @override

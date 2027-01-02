@@ -456,13 +456,15 @@ void main() {
     expect(last!.nv21.length, last!.width * last!.height * 3 ~/ 2, reason: 'NV21 ohne Füllbytes');
     expect(frames, greaterThan(20));
 
-    camera.toggleTorch();
+    expect(camera.driver!.hasLight, await const MethodChannel('foodstock/camera').invokeMethod<bool>('hasLight'));
+    _log('Licht: ${camera.driver!.hasLight}');
+    if (camera.driver!.hasLight) camera.toggleTorch();
     for (final zoom in [1.0, 3.0, 2.0]) {
       camera.setZoom(zoom);
       await t.pump(const Duration(milliseconds: 300));
     }
     frames = 0;
-    camera.toggleTorch();
+    if (camera.torch) camera.toggleTorch();
     await wait(t, () => frames >= 3, 'Bilder nach Licht und Zoom');
     expect(camera.status, CameraStatus.running);
     camera.stop();

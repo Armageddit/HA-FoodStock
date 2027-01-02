@@ -21,6 +21,11 @@ Unterwegs ohne Verbindung nach Hause benutzbar. Am Server ändert sich nichts, e
   die Berechtigung dazu, den Zustand des Netzes zu sehen. Android fragt danach nicht.
 - **Foto zuschneiden:** nach der Aufnahme beim Einlagern und später auf der Produktseite.
 
+### Behoben
+
+- **Geräte ohne Blitz**, zum Beispiel viele Tablets: Der Knopf für das Licht ist dort nicht mehr zu sehen. Er startete
+  die Kamera jedes Mal neu.
+
 ### Gut zu wissen
 
 - Ein alter Haken kommt nie nach dem Einlagern desselben Produkts an. Hat ein anderes Handy es inzwischen eingelagert,

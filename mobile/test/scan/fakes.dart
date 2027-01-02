@@ -21,6 +21,7 @@ class FakeHardware {
   void Function()? afterRequest;
   FakeDriver? current;
   CameraFrame picture = blankFrame;
+  bool light = true;
 
   CameraDriver create() => current = FakeDriver(this);
   void frame([CameraFrame? frame]) => current!._onFrame?.call(frame ?? picture);
@@ -67,6 +68,8 @@ class FakeDriver implements CameraDriver {
     _open = false;
   }
 
+  @override
+  bool get hasLight => hardware.light;
   @override
   Future<void> setTorch(bool on) async => torch = on;
   @override
