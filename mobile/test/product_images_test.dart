@@ -231,6 +231,7 @@ void main() {
         ..setAccessToken('geheim')
         ..httpClient = MockClient((r) async {
           sent.add(r);
+          expect(r.followRedirects, isFalse, reason: 'sonst folgt das Handy ungeprüft');
           return answer(r);
         });
     }
