@@ -1632,7 +1632,7 @@ class TextsDe extends Texts {
   }
 
   @override
-  String alreadyTaken({required Object n}) {
+  String alreadyTaken({required num n}) {
     return '$n davon schon entnommen';
   }
 
@@ -2744,7 +2744,7 @@ class TextsDe extends Texts {
       'Tippe auf der Startseite auf die wartenden Buchungen, um sie zu klären.';
 
   @override
-  String refusedCount({required Object n}) {
+  String refusedCount({required num n}) {
     return '$n abgelehnt, bitte ansehen';
   }
 

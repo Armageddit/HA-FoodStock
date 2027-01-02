@@ -79,7 +79,7 @@ void main() {
         await restart();
         expect(l10n.localeName, expected, reason: '$languages');
       }
-    }, skip: AppLanguage.all.length < 8);
+    });
 
     testWidgets('mit Land und Schrift zählt nur die Sprache', (t) async {
       t.platformDispatcher.localesTestValue = [

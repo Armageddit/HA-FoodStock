@@ -1635,7 +1635,7 @@ class TextsEn extends Texts {
   }
 
   @override
-  String alreadyTaken({required Object n}) {
+  String alreadyTaken({required num n}) {
     return '$n of them already taken out';
   }
 
@@ -2756,7 +2756,7 @@ class TextsEn extends Texts {
       'Tap the waiting entries on the home page to sort this out.';
 
   @override
-  String refusedCount({required Object n}) {
+  String refusedCount({required num n}) {
     return '$n refused, please have a look';
   }
 

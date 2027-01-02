@@ -125,6 +125,9 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ];
 
+  /// Drei Knöpfe nebeneinander: Ein langes Wort wird lieber kleiner, als mitten drin umzubrechen.
+  Widget _fitted(String text) => FittedBox(fit: BoxFit.scaleDown, child: Text(text));
+
   @override
   Widget build(BuildContext context) =>
       ValueListenableBuilder(valueListenable: AuthService.user, builder: (context, user, _) => _page(context, user));
@@ -153,8 +156,9 @@ class _SettingsPageState extends State<SettingsPage> {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.restaurant_menu),
               title: Text(l10n.recipeSuggestions),
-              subtitle: Text(_needs.isEmpty ? l10n.recipeNeedsEmpty : _needs,
-                  maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: _needs.isEmpty
+                  ? Text(l10n.recipeNeedsEmpty)
+                  : Text(_needs, maxLines: 2, overflow: TextOverflow.ellipsis),
               trailing: const Icon(Icons.chevron_right),
               onTap: () async {
                 await _push(const RecipeNeedsPage());
@@ -199,11 +203,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 showSelectedIcon: false,
                 segments: [
                   ButtonSegment(
-                      value: ThemeMode.system, label: Text(l10n.themeSystem), icon: const Icon(Icons.brightness_auto)),
+                      value: ThemeMode.system, label: _fitted(l10n.themeSystem), icon: const Icon(Icons.brightness_auto)),
                   ButtonSegment(
-                      value: ThemeMode.light, label: Text(l10n.themeLight), icon: const Icon(Icons.light_mode)),
+                      value: ThemeMode.light, label: _fitted(l10n.themeLight), icon: const Icon(Icons.light_mode)),
                   ButtonSegment(
-                      value: ThemeMode.dark, label: Text(l10n.themeDark), icon: const Icon(Icons.dark_mode)),
+                      value: ThemeMode.dark, label: _fitted(l10n.themeDark), icon: const Icon(Icons.dark_mode)),
                 ],
                 selected: {mode},
                 onSelectionChanged: (s) => AppTheme.save(s.first),

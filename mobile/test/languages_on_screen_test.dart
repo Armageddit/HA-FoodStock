@@ -160,7 +160,7 @@ void main() {
           if (e.renderObject case final RenderParagraph p
               when e.widget is RichText && p.attached && p.hasSize && p.size.width > 0 && _hasLetters(p))
             if (font < 2
-                ? p.didExceedMaxLines || p.getMinIntrinsicWidth(double.infinity) > p.size.width + 0.5
+                ? p.didExceedMaxLines || _splitsWord(p)
                 : p.didExceedMaxLines && e.findAncestorWidgetOfExactType<InputDecorator>() == null)
               p.text.toPlainText(),
       ];
@@ -352,3 +352,14 @@ void main() {
 }
 
 bool _hasLetters(RenderParagraph p) => RegExp(r'\p{L}', unicode: true).hasMatch(p.text.toPlainText());
+
+/// Ob ein Wort auf zwei Zeilen steht oder aus seinem Feld ragt. An einem weichen Trennzeichen darf
+/// es umbrechen, das rechnet Flutter bei der Mindestbreite nicht mit.
+bool _splitsWord(RenderParagraph p) {
+  final width = p.size.width + 0.5;
+  if (p.getMinIntrinsicWidth(double.infinity) <= width) return false;
+  return RegExp(r'\p{L}+', unicode: true).allMatches(p.text.toPlainText()).any((word) {
+    final boxes = p.getBoxesForSelection(TextSelection(baseOffset: word.start, extentOffset: word.end));
+    return boxes.any((box) => box.right > width || (box.top - boxes.first.top).abs() > 2);
+  });
+}

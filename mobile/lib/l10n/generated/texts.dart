@@ -7,6 +7,12 @@ import 'package:intl/intl.dart' as intl;
 
 import 'texts_de.dart';
 import 'texts_en.dart';
+import 'texts_es.dart';
+import 'texts_fr.dart';
+import 'texts_it.dart';
+import 'texts_ja.dart';
+import 'texts_ko.dart';
+import 'texts_nl.dart';
 
 // ignore_for_file: type=lint
 
@@ -95,6 +101,12 @@ abstract class Texts {
   static const List<Locale> supportedLocales = <Locale>[
     Locale('de'),
     Locale('en'),
+    Locale('es'),
+    Locale('fr'),
+    Locale('it'),
+    Locale('ja'),
+    Locale('ko'),
+    Locale('nl'),
   ];
 
   /// No description provided for @languageName.
@@ -2350,7 +2362,7 @@ abstract class Texts {
   ///
   /// In en, this message translates to:
   /// **'{n} of them already taken out'**
-  String alreadyTaken({required Object n});
+  String alreadyTaken({required num n});
 
   /// No description provided for @withOwnPhoto.
   ///
@@ -4196,7 +4208,7 @@ abstract class Texts {
   ///
   /// In en, this message translates to:
   /// **'{n} refused, please have a look'**
-  String refusedCount({required Object n});
+  String refusedCount({required num n});
 
   /// No description provided for @tapToView.
   ///
@@ -4262,8 +4274,16 @@ class _TextsDelegate extends LocalizationsDelegate<Texts> {
   }
 
   @override
-  bool isSupported(Locale locale) =>
-      <String>['de', 'en'].contains(locale.languageCode);
+  bool isSupported(Locale locale) => <String>[
+    'de',
+    'en',
+    'es',
+    'fr',
+    'it',
+    'ja',
+    'ko',
+    'nl',
+  ].contains(locale.languageCode);
 
   @override
   bool shouldReload(_TextsDelegate old) => false;
@@ -4276,6 +4296,18 @@ Texts lookupTexts(Locale locale) {
       return TextsDe();
     case 'en':
       return TextsEn();
+    case 'es':
+      return TextsEs();
+    case 'fr':
+      return TextsFr();
+    case 'it':
+      return TextsIt();
+    case 'ja':
+      return TextsJa();
+    case 'ko':
+      return TextsKo();
+    case 'nl':
+      return TextsNl();
   }
 
   throw FlutterError(
