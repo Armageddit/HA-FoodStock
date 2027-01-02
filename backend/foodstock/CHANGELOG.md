@@ -8,6 +8,7 @@
 - **Wartung in Home Assistant:** Fälliges steht in der Tagesmeldung und in zwei eigenen Sensoren. Sie erscheinen erst, wenn es eine Aufgabe gibt.
 - **Wartung in der Weboberfläche:** Dort lassen sich Aufgaben ansehen und abhaken. Angelegt werden sie in der App.
 - **Stück pro Packung beim Einlagern:** Die Zahl lässt sich direkt beim Einlagern angeben und wird für das nächste Mal gemerkt. Steht sie bei Open Food Facts oder im Namen, wird sie vorgeschlagen, zum Beispiel bei „10 Stück“ oder „6 x 1,5 l“.
+- **Beschriftete Felder:** In der Konfiguration des Add-ons hat jedes Feld einen deutschen Namen und eine Erklärung.
 
 ### Gut zu wissen
 
