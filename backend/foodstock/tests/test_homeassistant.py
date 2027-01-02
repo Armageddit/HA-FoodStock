@@ -421,7 +421,8 @@ class Configuration(unittest.TestCase):
         self.assertEqual(set(config["options"]), set(config["schema"]))
         new = {"expiring_days": "7", "notification_enabled": "true", "notification_time": "08:00", "notification_service": ""}
         self.assertEqual({key: json.dumps(config["options"][key]).strip('"') for key in new}, new)
-        self.assertEqual(set(labels), set(new))
+        self.assertEqual(list(labels), list(config["schema"]), "Jedes Feld braucht eine Beschriftung")
+        self.assertTrue(all(label["name"] and label["description"] for label in labels.values()))
         for key in new: self.assertIn(f"export {key.upper()}=\"$(bashio::config '{key}')\"", script)
         self.assertEqual(self.settings(**{key.upper(): value for key, value in new.items()}), Settings())
         for key, good, bad in [("notification_time", ["08:00", "8:00", "23:59"], ["24:00", "8", "08:00 Uhr"]), ("notification_service", ["", "notify.mobile_app_handy"], ["mobile_app_handy", "notify.", "notify.a/b"])]:

@@ -1,7 +1,7 @@
 # Only on the branch "test": a second add-on beside the normal one, with its own name, port and database.
 # This branch is never merged into main.
 name: FoodStock Test
-version: "1.0.6-test2"
+version: "1.0.6-test3"
 slug: foodstock_test
 description: Testversion von FoodStock mit eigener Datenbank
 url: "https://github.com/Armageddit/HA-FoodStock"

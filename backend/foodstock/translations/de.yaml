@@ -1,4 +1,31 @@
 configuration:
+  database_host:
+    name: "Datenbank: Adresse"
+    description: "Unter diesem Namen ist die Datenbank erreichbar, zum Beispiel das TimescaleDB-Add-on."
+  database_port:
+    name: "Datenbank: Port"
+    description: "Normalerweise 5432."
+  database_name:
+    name: "Datenbank: Name"
+    description: "Name der Datenbank, in der FoodStock alles speichert."
+  database_user:
+    name: "Datenbank: Benutzer"
+    description: "Benutzer der Datenbank. Nicht der für die Anmeldung in FoodStock."
+  database_password:
+    name: "Datenbank: Passwort"
+    description: "Passwort der Datenbank. Nicht das für die Anmeldung in FoodStock."
+  jwt_secret:
+    name: "Geheimer Schlüssel"
+    description: "Geheimer Schlüssel: mindestens 32 zufällige Zeichen. Er sichert die Anmeldungen, eintippen muss ihn niemand. Nach einer Änderung müssen sich alle neu anmelden."
+  initial_admin_username:
+    name: "Administrator: Benutzername"
+    description: "Benutzername für die Anmeldung in FoodStock. Gibt es ihn noch nicht, wird er beim Start als Administrator angelegt. Passwort vergessen? Hier einen neuen Namen und darunter ein neues Passwort eintragen, dann neu starten."
+  initial_admin_password:
+    name: "Administrator: Passwort"
+    description: "Passwort für die Anmeldung in FoodStock, mindestens 12 Zeichen. Es gilt nur, wenn der Benutzer neu angelegt wird. Nach der ersten Anmeldung hier wieder löschen."
+  jwt_expires_hours:
+    name: "Angemeldet bleiben: Stunden"
+    description: "So lange gilt eine Anmeldung. 168 Stunden sind 7 Tage."
   expiring_days:
     name: "Bald ablaufend: Anzahl Tage"
     description: "So viele Tage vorher gilt ein Artikel als bald ablaufend und eine Wartung als bald fällig. Gilt für die Sensoren und die Tagesmeldung."
