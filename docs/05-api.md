@@ -65,6 +65,9 @@ After five wrong passwords for the same user name from the same address within a
 `429` until the oldest of them is a minute old. `Retry-After` contains the seconds to wait. A successful
 login resets the counter. Other users and other addresses are not affected.
 
+Capital letters and surrounding spaces in the user name do not matter. Only if two users have almost the same name,
+it has to be spelled exactly.
+
 A new password ends all sessions of that user: every request with an older token returns `401`. This
 also applies to administrators who change their own password. Tokens issued before version 1.0.4 stay
 valid until they expire or the password is changed.
@@ -108,9 +111,15 @@ Returns inventory metrics.
     "soon": 3,
     "upcoming": 8
   },
-  "shopping_items": 5
+  "shopping_items": 5,
+  "maintenance": {
+    "due": 1,
+    "soon": 2
+  }
 }
 ```
+
+`maintenance` exists since 1.0.6: tasks due today or earlier, and tasks due within the next 7 days.
 
 ## System Endpoints
 
@@ -238,7 +247,8 @@ A barcode must be unique when provided. An empty barcode counts as none.
 readable. `default_storage_location_id` must be the ID of an existing storage location.
 
 `package_size` is the number of pieces in one package, 1 to 1000 and 1 by default (since 1.0.5). Clients
-use it to suggest a quantity. `quantity` in all other requests still counts pieces.
+use it to suggest a quantity. `quantity` in all other requests still counts pieces. It can also be set
+while storing a package, see [Add inventory](#add-inventory).
 
 ### Update product
 
@@ -379,10 +389,18 @@ The response may contain:
     "name": "...",
     "manufacturer": "...",
     "category": "...",
-    "remote_image_url": "..."
+    "remote_image_url": "...",
+    "package_size": 10
   }
 }
 ```
+
+`package_size` (since 1.0.6) is read from the quantity or the name at Open Food Facts, for example
+`10 Stück` or `6 x 1,5 l`, and `null` if there is no clear number above 1. It is a guess: a pack of chewing
+gum also has "15 Stück". A client must ask before using it.
+
+For a known product, `package_size_hint` contains the same kind of guess from its own name, as long as its
+`package_size` is 1.
 
 ### Refresh data of a known product
 
@@ -414,11 +432,15 @@ The request can contain:
 -   Optional expiration date
 -   Optional storage location
 -   Optional `settle_missing`, `false` if left out
+-   Optional `package_size`, 1 to 1000 (since 1.0.6)
 -   Optional `client_operation_id`
 
 The backend creates an inventory entry.
 
 If no storage location is supplied, the product's default storage location is used when available.
+
+`package_size` is remembered for the product and suggested next time. It changes no quantity: ten eggs are
+always sent as `"quantity": 10`. Every user can set it here, although only administrators can change a product.
 
 A successful response contains the created inventory ID and current product stock.
 
@@ -710,6 +732,66 @@ with the reason `Auslagerung rückgängig gemacht`.
 - If the stock was corrected after the withdrawal, undoing it adds the quantity once more.
 - If more was taken afterwards although nothing was listed any more, it is subtracted from the
   packages that are back.
+
+## Maintenance
+
+Recurring or single jobs in the household, for example changing a water filter (since 1.0.6). Every user can
+see them and enter that they are done. Creating, changing and removing them needs an administrator.
+
+```json
+{
+  "id": 3,
+  "name": "Wasserfilter wechseln",
+  "note": null,
+  "interval_count": 4,
+  "interval_unit": "week",
+  "due_date": "2027-01-29",
+  "last_done_on": "2027-01-01",
+  "last_done_by": "arma",
+  "active": true
+}
+```
+
+`interval_unit` is `day`, `week`, `month` or `year`. Without an interval, both fields are `null`: the task is a
+single job. Its `due_date` is `null` once it is done.
+
+| Request | Effect |
+|---|---|
+| `GET /maintenance` | All tasks that are not removed, earliest date first |
+| `POST /maintenance` | New task: `name`, `due_date`, optional `note`, `interval_count` and `interval_unit` |
+| `PATCH /maintenance/{task_id}` | Changes only the values sent. A new interval does not move the due date. `"active": true` brings back a removed task |
+| `DELETE /maintenance/{task_id}` | Hides the task, its history is kept |
+
+### Enter that a task is done
+
+```http
+POST /maintenance/{task_id}/done
+```
+
+The body is a JSON object, at least `{}`. Both fields are optional: `done_on`, today if left out, and
+`client_operation_id`. With the same identifier, the task is entered only once, as with inventory operations.
+
+```json
+{"status": "done", "completion_id": 7, "task": {"id": 3, "due_date": "2027-01-29", "…": "…"}}
+```
+
+The next date is counted from the day on which the task was done, not from the day on which it was due. At
+the end of a month it stays in the month: one month after January 31 is February 28.
+
+- `422`: `done_on` is in the future.
+- `409`: the single job is done already, or `done_on` is not after the latest entry. Nothing is entered.
+
+### History and undo
+
+```http
+GET /maintenance/{task_id}/history
+POST /maintenance/{task_id}/history/{completion_id}/undo
+```
+
+The history names day and user of each entry, latest first. Only the latest entry can be undone, by the user who
+made it or by an administrator. `can_undo` tells whether this applies to the current user. The earlier due date
+returns, unless it was changed by hand in the meantime. The entry stays in the history with `"undone": true`.
+Undoing it again changes nothing and returns `already_applied`.
 
 ## Recipe Prompt
 

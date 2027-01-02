@@ -25,7 +25,7 @@ import jwt  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import main  # noqa: E402
-from app.database import SessionLocal  # noqa: E402
+from app.database import SessionLocal, engine  # noqa: E402
 from app.models import User  # noqa: E402
 
 PASSWORD = "only-for-tests"
@@ -175,6 +175,85 @@ class Login(unittest.TestCase):
         self.assertEqual(self.http.patch(f"/users/{user_id}", json={"role": "admin"}, headers=mine).json()["role"], "admin")
         self.assertEqual(self.http.get("/users", headers=mine).status_code, 200)
         self.assertEqual(self.change(user_id, role="user").json()["role"], "user")  # Another administrator may do it.
+
+    def start(self, name, password, reset="false"):
+        """Start the add-on again with this administrator in its configuration."""
+        with patch.dict(os.environ, INITIAL_ADMIN_USERNAME=name, INITIAL_ADMIN_PASSWORD=password, RESET_ADMIN_PASSWORD=reset), patch("app.main.homeassistant.start"): main.startup()
+
+    def names(self, name): return [u["username"] for u in self.http.get("/users").json() if u["username"].strip().lower() == name.lower()]
+
+    def test_capital_letters_and_spaces_around_the_name_do_not_matter(self):
+        _, name = self.user()
+        for typed in (name, name.capitalize(), name.upper(), f"{name} ", f" {name}"): self.assertEqual(self.login(typed).status_code, 200, typed)
+        for typed in (name[:-1], f"{name}x", f"{name[:3]} {name[3:]}", "%", "_" * len(name), ""): self.assertNotEqual(self.login(typed).status_code, 200, typed)
+        # Another spelling is not another chance to guess the password.
+        for typed in (name, name.upper(), f"{name} ", name.capitalize(), f" {name}"): self.assertEqual(self.login(typed, "wrong").status_code, 401)
+        self.assertEqual(self.login(name.title()).status_code, 429)
+
+    def stored(self, *users):
+        """Users that older versions could have stored."""
+        with SessionLocal() as db:
+            for name, password in users: db.add(User(username=name, password_hash=main.hash_password(password)))
+            db.commit()
+
+    def test_names_that_differ_only_in_capital_letters_stay_different_users(self):
+        self.stored(("Twin", "first-password"), ("twin", "second-password"))
+        self.assertEqual([self.login(*who).status_code for who in (("Twin", "first-password"), ("twin", "second-password"), ("twin ", "second-password"), ("Twin", "second-password"), ("TWIN", "first-password"))], [200, 200, 200, 401, 401])
+        main._failures.clear()
+        # The own login does not give more chances to guess the password of the other one.
+        answers = []
+        for _ in range(4): answers += [self.login("Twin", "wrong").status_code for _ in range(3)]; self.assertEqual(self.login("twin", "second-password").status_code, 200)
+        self.assertEqual(Counter(answers), {401: 5, 429: 7})
+
+    def test_a_waiting_login_occupies_no_connection(self):
+        """Otherwise many logins at once would use up all connections and wait for each other."""
+        _, name = self.user(); used = []
+        def spy(original): return lambda *args, **fields: (used.append(engine.pool.checkedout()), original(*args, **fields))[1]
+        with patch("app.main.login_attempt", spy(main.login_attempt)), patch("app.main.Token", spy(main.Token)): self.assertEqual(self.login(name).status_code, 200)
+        self.assertEqual(used, [0, 0])
+
+    def test_new_users_need_a_clearly_different_name(self):
+        _, name = self.user()
+        for other in (name, name.upper()):
+            answer = self.http.post("/users", json={"username": other, "password": PASSWORD})
+            self.assertEqual((answer.status_code, answer.json()["detail"]), (409, "Benutzername existiert bereits"))
+
+    def test_umlauts_and_unusual_spaces_work_with_every_database(self):
+        names = ("Österreich", "İpek", "ΑΣ", "Weiß", "Tab\t", "Fest\u00a0")
+        self.stored(*((name, PASSWORD) for name in names))
+        for name in names:
+            for typed in (name, name.strip(), f" {name.strip()} "): self.assertEqual(self.login(typed).status_code, 200, repr(typed))
+            self.start(name, PASSWORD); self.start(name.strip(), PASSWORD, "true")
+            self.assertEqual(len([u for u in self.http.get("/users").json() if u["username"].strip() == name.strip()]), 1, repr(name))
+        for typed in ("österreich", "ÖSTERREICH", "ας"): self.assertEqual(self.login(typed).status_code, 200, typed)
+        self.assertEqual(self.login("Weiss").status_code, 401)  # Another name, not another spelling.
+
+    def test_an_administrator_from_the_configuration_can_log_in_however_the_name_was_typed(self):
+        self.start(" Konfig ", PASSWORD)
+        self.assertEqual(self.names("konfig"), ["Konfig"])
+        for typed in ("Konfig", "konfig", "konfig "): self.assertEqual(self.login(typed).status_code, 200, typed)
+        self.start("konfig", PASSWORD)
+        self.assertEqual(self.names("konfig"), ["Konfig"])
+        # Until 1.0.5 the spaces were stored too.
+        self.stored(("Alt ", PASSWORD))
+        for typed in ("Alt ", "Alt", "alt"): self.assertEqual(self.login(typed).status_code, 200, typed)
+
+    def test_the_password_in_the_configuration_replaces_the_old_one_only_if_asked(self):
+        user_id, name = self.user()
+        session = self.token(name)
+        for reset in ("false", "null", ""): self.start(name, "forgotten-password", reset)
+        self.assertEqual((self.login(name).status_code, self.login(name, "forgotten-password").status_code), (200, 401))
+        self.start(name, "", "true")  # Nothing to set.
+        self.start(name, PASSWORD, "true")  # Already the password, nobody has to log in again.
+        self.assertEqual(self.status(session), 200)
+        self.change(user_id, active=False)
+        self.start(name.upper(), "forgotten-password", "true")
+        self.assertEqual((self.status(session), self.login(name).status_code), (401, 401))
+        token = self.token(name, "forgotten-password")
+        self.assertEqual(self.http.get("/users", headers={"Authorization": f"Bearer {token}"}).status_code, 200)
+        self.assertEqual(self.names(name), [name])
+        with self.assertRaisesRegex(RuntimeError, "mindestens 12 Zeichen"): self.start(name, "too-short", "true")
+        self.assertEqual(self.login(name, "forgotten-password").status_code, 200)
 
 
 if __name__ == "__main__":

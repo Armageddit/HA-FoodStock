@@ -70,6 +70,15 @@ class Waiting(unittest.TestCase):
         self.assertIsNone(raised.exception.__context__)  # The server prints the whole chain.
 
 
+class NewTables(unittest.TestCase):
+    def test_a_missing_right_is_explained(self):
+        class Problem(Exception): sqlstate = "42501"
+        for problem, kind, message in ((Problem("geheimnutzer"), RuntimeError, "in der Datenbank foodstock keine Tabellen anlegen.*pgAdmin.*Owner"), (Exception("disk full"), DBAPIError, "disk full")):
+            engine = Mock(url=make_url("postgresql+psycopg://geheimnutzer:geheimwort@db/foodstock"))
+            with self.subTest(message), patch.object(database, "engine", engine), patch.object(database.Base.metadata, "create_all", side_effect=DBAPIError("CREATE TABLE", {}, problem)), self.assertRaisesRegex(kind, message) as raised: database.create_tables()
+            self.assertNotIn("geheim", str(raised.exception))
+
+
 class NewColumns(unittest.TestCase):
     def add(self, sqlstate):
         class Problem(Exception): pass

@@ -32,7 +32,7 @@ from app import homeassistant  # noqa: E402
 from app.database import Base  # noqa: E402
 from app.homeassistant import HomeAssistant, Settings  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Inventory, InventoryStatus, Product, ShoppingListItem, ShoppingStatus  # noqa: E402
+from app.models import Inventory, InventoryStatus, MaintenanceTask, Product, ShoppingListItem, ShoppingStatus  # noqa: E402
 
 TOKEN = "supervisor-token-for-tests"
 ADDON = Path(__file__).parent.parent
@@ -106,6 +106,9 @@ class HomeAssistantTest(unittest.TestCase):
             product = Product(name=name, manufacturer=brand, unit=unit); db.add(product); db.flush()
             db.add(Inventory(product_id=product.id, quantity=quantity, expiration_date=expiration, status=status, added_by=1)); db.commit()
 
+    def task(self, name, days, active=True):
+        with self.sessions() as db: db.add(MaintenanceTask(name=name, due_date=None if days is None else self.clock().date() + timedelta(days=days), active=active, created_by=1)); db.commit()
+
     def shopping(self, name, status=ShoppingStatus.ON_LIST, quantity=1):
         with self.sessions() as db:
             product = Product(name=name); db.add(product); db.flush()
@@ -156,11 +159,35 @@ class Sensors(HomeAssistantTest):
         self.ha.states.clear(); connection.update()
         self.assertEqual(len(self.ha.states), 4)
 
+    def test_maintenance_has_its_own_sensors_once_there_is_a_task(self):
+        connection = self.connect(); connection.update(); self.assertEqual(len(self.ha.states), 4)
+        for name, days in (("Wasserfilter\nwechseln", -2), ("Feuerlöscher prüfen", 0), ("Rauchmelder", 1), ("Heizung", 7), ("Später", 8), ("Einmalig, erledigt", None)): self.task(name, days)
+        self.task("Entfernt", -5, active=False); connection.update()
+        due, soon = (self.ha.states[f"sensor.foodstock_wartung_{name}"] for name in ("faellig", "bald"))
+        self.assertEqual(due, {"state": "2", "attributes": {"friendly_name": "FoodStock Wartung fällig", "icon": "mdi:wrench-clock", "unit_of_measurement": "Aufgaben", "weitere": 0,
+            "aufgaben": [{"name": "Wasserfilter wechseln", "termin": "03.01.2027", "tage": -2}, {"name": "Feuerlöscher prüfen", "termin": "05.01.2027", "tage": 0}]}})
+        self.assertEqual((soon["state"], [t["name"] for t in soon["attributes"]["aufgaben"]]), ("2", ["Rauchmelder", "Heizung"]))
+        self.assertEqual(self.ha.count("abgelaufen"), "0")
+        with self.sessions() as db: db.query(MaintenanceTask).update({"active": False}); db.commit()
+        connection.update(); self.assertEqual((self.ha.count("wartung_faellig"), self.ha.count("wartung_bald")), ("0", "0"))
+
+    def test_a_second_version_has_its_own_sensors_and_message(self):
+        self.stock("Joghurt", days=-1); self.task("Filter", -1); self.clock.value = datetime(2027, 1, 5, 8, 0)
+        self.connect(name="FoodStock Test").update()
+        self.assertEqual(sorted(self.ha.states), [f"sensor.foodstock_test_{name}" for name in ("abgelaufen", "bald_ablaufend", "bestand", "einkaufsliste", "wartung_bald", "wartung_faellig")])
+        self.assertEqual({s["attributes"]["friendly_name"].startswith("FoodStock Test ") for s in self.ha.states.values()}, {True})
+        (_, body), = self.ha.calls
+        self.assertEqual((body["notification_id"], body["title"]), ("foodstock_test_ablauf", "FoodStock Test: 1 abgelaufen, 1 Wartung fällig"))
+
     def test_attributes_stay_below_the_recorder_limit(self):
         for number in range(60): self.stock(f"{number:02} " + "ü" * 200, days=1, quantity=1000, unit="ß" * 50)
         self.connect().update()
         state = self.ha.states["sensor.foodstock_bald_ablaufend"]
         self.assertEqual((state["state"], len(state["attributes"]["produkte"]), state["attributes"]["weitere"]), ("60", 50, 10))
+        self.assertLess(len(json.dumps(state["attributes"], ensure_ascii=False, separators=(",", ":")).encode()), 16384)
+        for number in range(60): self.task(f"{number:02} " + "ü" * 117, -1000)
+        self.connect().update(); state = self.ha.states["sensor.foodstock_wartung_faellig"]
+        self.assertEqual((state["state"], len(state["attributes"]["aufgaben"]), state["attributes"]["weitere"]), ("60", 50, 10))
         self.assertLess(len(json.dumps(state["attributes"], ensure_ascii=False, separators=(",", ":")).encode()), 16384)
 
     def test_title_matches_the_web_interface(self):
@@ -209,6 +236,17 @@ class DailyMessage(HomeAssistantTest):
         self.assertEqual(self.ha.calls, [(PERSISTENT, {
             "notification_id": "foodstock_ablauf", "title": "FoodStock: 1 abgelaufen, 3 laufen bald ab",
             "message": "Abgelaufen:\n- Joghurt, 4 Stück, MHD 04.01.2027\n\nLäuft bald ab:\n- Messmer Cold Tea, 1 Stück, MHD 05.01.2027 (heute)\n- Käse, 1 Stück, MHD 06.01.2027 (morgen)\n- Wurst, 1 Stück, MHD 10.01.2027"})])
+
+    def test_maintenance_in_the_message(self):
+        for name, days in (("Filter *neu*", -2), ("Feuerlöscher", 0), ("Rauchmelder", 1), ("Heizung", 7), ("Später", 8)): self.task(name, days)
+        self.at(8, 0); self.connect().update()
+        self.assertEqual(self.ha.calls, [(PERSISTENT, {
+            "notification_id": "foodstock_ablauf", "title": "FoodStock: 2 Wartungen fällig, 2 Wartungen bald fällig",
+            "message": "Wartung fällig:\n- Filter \\*neu\\*, seit 03.01.2027\n- Feuerlöscher, am 05.01.2027 (heute)\n\nWartung bald fällig:\n- Rauchmelder, am 06.01.2027 (morgen)\n- Heizung, am 12.01.2027"})])
+
+    def test_food_and_maintenance_share_one_message(self):
+        self.stock("Joghurt", days=-1); self.task("Filter", 3); self.at(8, 0); self.connect(notification_service="notify.mobile_app_handy").update()
+        self.assertEqual(self.ha.calls, [(PHONE, {"title": "FoodStock: 1 abgelaufen, 1 Wartung bald fällig", "message": "Abgelaufen:\n- Joghurt, 1 Stück, MHD 04.01.2027\n\nWartung bald fällig:\n- Filter, am 08.01.2027"})])
 
     def test_long_lists_are_shortened(self):
         for number in range(13): self.stock(f"Dose {number:02}", days=2)
@@ -360,10 +398,12 @@ class Configuration(unittest.TestCase):
     def test_options_are_read(self):
         self.assertEqual(self.settings(EXPIRING_DAYS="3", NOTIFICATION_ENABLED="false", NOTIFICATION_TIME="18:30", NOTIFICATION_SERVICE="notify.mobile_app_handy"), Settings(3, False, time(18, 30), "notify.mobile_app_handy"))
         self.assertEqual(self.settings(NOTIFICATION_TIME="7:05").notification_time, time(7, 5))
+        self.assertEqual((self.settings(FOODSTOCK_NAME="FoodStock Test").name, self.settings(FOODSTOCK_NAME="FoodStock Test").prefix, self.settings().prefix), ("FoodStock Test", "foodstock_test", "foodstock"))
 
     def test_missing_or_unusable_options_fall_back_to_the_defaults(self):
         self.assertEqual(self.settings(), Settings())
         self.assertEqual(self.settings(EXPIRING_DAYS="null", NOTIFICATION_ENABLED="null", NOTIFICATION_TIME="null", NOTIFICATION_SERVICE="null"), Settings())
+        for name in ("", "null/../x", "1", "x" * 41, "Name ", "Zwei  Leerzeichen", "Näme"): self.assertEqual(self.settings(FOODSTOCK_NAME=name), Settings())
         self.assertEqual(self.settings(EXPIRING_DAYS="-1", NOTIFICATION_TIME="25:00", NOTIFICATION_SERVICE="notify.x/../../config"), Settings())
 
     def test_addon_files_fit_together(self):
@@ -375,8 +415,9 @@ class Configuration(unittest.TestCase):
         self.assertEqual(set(config["options"]), set(config["schema"]))
         new = {"expiring_days": "7", "notification_enabled": "true", "notification_time": "08:00", "notification_service": ""}
         self.assertEqual({key: json.dumps(config["options"][key]).strip('"') for key in new}, new)
-        self.assertEqual(set(labels), set(new))
-        for key in new: self.assertIn(f"export {key.upper()}=\"$(bashio::config '{key}')\"", script)
+        self.assertEqual(list(labels), list(config["schema"]), "Jedes Feld braucht eine Beschriftung")
+        self.assertTrue(all(label["name"] and label["description"] for label in labels.values()))
+        for key in (*new, "initial_admin_username", "initial_admin_password", "reset_admin_password"): self.assertIn(f"export {key.upper()}=\"$(bashio::config '{key}')\"", script)
         self.assertEqual(self.settings(**{key.upper(): value for key, value in new.items()}), Settings())
         for key, good, bad in [("notification_time", ["08:00", "8:00", "23:59"], ["24:00", "8", "08:00 Uhr"]), ("notification_service", ["", "notify.mobile_app_handy"], ["mobile_app_handy", "notify.", "notify.a/b"])]:
             pattern = re.fullmatch(r"match\((.*)\)", config["schema"][key])[1]
@@ -403,10 +444,12 @@ class RunningBackend(unittest.TestCase):
 
     def test_booking_reaches_home_assistant(self):
         ha = FakeHomeAssistant(); client = self.start(ha, SUPERVISOR_TOKEN=TOKEN)
-        self.assertTrue(ha.wait_for(lambda: len(ha.states) == 4))
+        self.assertTrue(ha.wait_for(lambda: len(ha.states) >= 4))  # Other tests may have left maintenance tasks.
         product = self.book(client, "Frischer Fisch")
         for sensor in ("bald_ablaufend", "einkaufsliste", "bestand"):
             self.assertTrue(ha.wait_for(lambda: "Frischer Fisch" in [p["name"] for p in ha.products(sensor)]), sensor)
+        self.assertEqual(client.post("/maintenance", json={"name": "Filter", "due_date": date.today().isoformat()}).status_code, 201)
+        self.assertTrue(ha.wait_for(lambda: "Filter" in [t["name"] for t in ha.states.get("sensor.foodstock_wartung_faellig", {"attributes": {"aufgaben": []}})["attributes"]["aufgaben"]]))
         self.assertEqual(client.post(f"/products/{product}/consume", json={}).status_code, 200)
         self.assertTrue(ha.wait_for(lambda: "Frischer Fisch" not in [p["name"] for p in ha.products("bestand")]))
 
@@ -422,7 +465,7 @@ class RunningBackend(unittest.TestCase):
         self.assertFalse(answer.is_set())
         self.assertEqual(ha.states, {})
         answer.set()
-        self.assertTrue(ha.wait_for(lambda: "Ananas" in [p["name"] for p in (ha.products("bestand") if len(ha.states) == 4 else [])]))
+        self.assertTrue(ha.wait_for(lambda: "Ananas" in [p["name"] for p in (ha.products("bestand") if len(ha.states) >= 4 else [])]))
 
     def test_without_token_nothing_is_sent(self):
         ha = FakeHomeAssistant(); client = self.start(ha, SUPERVISOR_TOKEN="")

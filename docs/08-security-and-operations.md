@@ -65,7 +65,7 @@ The add-on refuses to start with this placeholder or with a secret shorter than 
 
 The add-on sets `homeassistant_api: true`. According to the Home Assistant documentation, it thereby acts as an administrator of Home Assistant.
 
-FoodStock only uses this access to set its four sensors and to send the daily message. `SUPERVISOR_TOKEN` must be treated like an administrator password: it is never stored, logged or returned by the API.
+FoodStock only uses this access to set its sensors and to send the daily message. `SUPERVISOR_TOKEN` must be treated like an administrator password: it is never stored, logged or returned by the API.
 
 ## Product Image Uploads
 

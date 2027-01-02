@@ -23,6 +23,8 @@ In Benutzer und Passwort der Datenbank sind alle Sonderzeichen erlaubt. Einzige 
 
 Erzeuge den `jwt_secret` zum Beispiel auf dem Windows-Entwicklungsrechner mit `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Der Start wird absichtlich abgebrochen, solange der Secret-Wert kürzer als 32 Zeichen ist. Nach dem ersten erfolgreichen Start ist der Bootstrap-Administrator in der Datenbank angelegt. Setze anschließend `initial_admin_password` wieder auf einen leeren Wert und starte das Add-on neu; dies verhindert, dass dieses Passwort weiter in der Add-on-Konfiguration liegt.
 
+Passwort vergessen: Trage `initial_admin_username` und ein neues `initial_admin_password` ein, schalte `reset_admin_password` ein und starte neu. Der Benutzer bekommt dieses Passwort, ist wieder aktiv und Administrator. Schalte `reset_admin_password` danach aus, sonst gilt nach jedem Neustart wieder das Passwort aus der Konfiguration.
+
 Version 1.0.2 verwendet für neue Passwörter den sicheren, in Python enthaltenen `scrypt`-Algorithmus. Dadurch besteht keine Abhängigkeit von `passlib`/`bcrypt`, die mit dem aktuellen Python-3.14-Image nicht kompatibel sind. Da der bisherige Add-on-Start beim ersten Administrator fehlgeschlagen ist, wurden dabei noch keine alten Benutzerpasswörter angelegt.
 
 ## Start und Überwachung
@@ -33,7 +35,7 @@ Ist beim Add-on der Schalter **Watchdog** eingeschaltet, startet Home Assistant 
 
 ## Anzeige in Home Assistant
 
-Das Add-on legt vier Sensoren an und hält sie aktuell: wenige Sekunden nach jeder Buchung und zusätzlich jede Minute. Nach einem Neustart von Home Assistant sind sie deshalb spätestens nach gut einer Minute wieder da.
+Das Add-on legt vier Sensoren an, mit Wartungsaufgaben sechs, und hält sie aktuell: wenige Sekunden nach jeder Buchung und zusätzlich jede Minute. Nach einem Neustart von Home Assistant sind sie deshalb spätestens nach gut einer Minute wieder da.
 
 | Sensor | Wert |
 |---|---|
@@ -41,14 +43,20 @@ Das Add-on legt vier Sensoren an und hält sie aktuell: wenige Sekunden nach jed
 | `sensor.foodstock_bald_ablaufend` | Einträge, deren MHD heute oder in den nächsten Tagen erreicht wird (`expiring_days`) |
 | `sensor.foodstock_einkaufsliste` | Artikel, die noch zu kaufen sind |
 | `sensor.foodstock_bestand` | Summe aller eingelagerten Mengen |
+| `sensor.foodstock_wartung_faellig` | Wartungsaufgaben, deren Termin heute oder vorbei ist |
+| `sensor.foodstock_wartung_bald` | Wartungsaufgaben, deren Termin in den nächsten Tagen kommt (`expiring_days`) |
 
-Die Produkte stehen im Attribut `produkte`, höchstens 50 je Sensor, mit `name`, `menge` und `einheit`, bei den ersten beiden auch mit `mhd` und `tage` (Tage bis zum MHD). `weitere` nennt die Anzahl der nicht aufgeführten.
+Die beiden Sensoren für die Wartung erscheinen erst, wenn in der App die erste Aufgabe angelegt ist.
 
-Einmal am Tag kommt eine Meldung, wenn etwas abgelaufen ist oder bald abläuft. Läuft das Add-on zur eingestellten Zeit nicht, kommt sie nach dem Start, aber nie zweimal am selben Tag. Das gilt auch, wenn die Uhrzeit oder der Dienst geändert wird.
+Für eine zweite Installation daneben setzt die Umgebungsvariable `FOODSTOCK_NAME` einen anderen Namen. Mit `FoodStock Test` heißen die Sensoren `sensor.foodstock_test_…`.
+
+Die Produkte stehen im Attribut `produkte`, höchstens 50 je Sensor, mit `name`, `menge` und `einheit`, bei den ersten beiden auch mit `mhd` und `tage` (Tage bis zum MHD). Bei der Wartung heißt das Attribut `aufgaben` und enthält `name`, `termin` und `tage`. `weitere` nennt die Anzahl der nicht aufgeführten.
+
+Einmal am Tag kommt eine Meldung, wenn etwas abgelaufen ist, bald abläuft oder eine Wartung ansteht. Läuft das Add-on zur eingestellten Zeit nicht, kommt sie nach dem Start, aber nie zweimal am selben Tag. Das gilt auch, wenn die Uhrzeit oder der Dienst geändert wird.
 
 | Option | Vorgabe | Bedeutung |
 |---|---|---|
-| `expiring_days` | `7` | So viele Tage vor dem MHD gilt ein Artikel als bald ablaufend |
+| `expiring_days` | `7` | So viele Tage vorher gilt ein Artikel als bald ablaufend und eine Wartung als bald fällig |
 | `notification_enabled` | `true` | Tagesmeldung ein oder aus |
 | `notification_time` | `"08:00"` | Uhrzeit in der Zeitzone von Home Assistant |
 | `notification_service` | leer | Leer: Benachrichtigung in Home Assistant. Fürs Handy der Dienst der Home-Assistant-App, zum Beispiel `notify.mobile_app_handy` |
@@ -78,7 +86,7 @@ Die Sensoren haben keine eindeutige ID und lassen sich deshalb nicht in der Ober
 Getestet ist die Anbindung nur mit einem nachgebauten Home Assistant. So lässt sie sich nach dem Update prüfen:
 
 1. Im Protokoll des Add-ons steht `Home Assistant: verbunden, Sensoren sind aktuell` und die Uhrzeit hinter `jetzt ist es` stimmt.
-2. In den Entwicklerwerkzeugen unter **Zustände** nach `foodstock` suchen: Es erscheinen vier Sensoren, die Zahlen passen zur App.
+2. In den Entwicklerwerkzeugen unter **Zustände** nach `foodstock` suchen: Es erscheinen vier Sensoren, mit Wartungsaufgaben sechs. Die Zahlen passen zur App.
 3. Einen Artikel einlagern: Der Bestand steigt nach wenigen Sekunden.
 4. Home Assistant neu starten: Nach gut einer Minute sind die Sensoren wieder da.
 5. Ist etwas abgelaufen oder läuft bald ab, kommt die erste Meldung gleich nach dem Update, vor 8 Uhr erst um 8 Uhr. Nach einem Neustart des Add-ons kommt am selben Tag keine zweite, am nächsten Tag zur eingestellten Uhrzeit wieder eine.
@@ -101,7 +109,7 @@ Produktbilder werden mit `POST /products/{id}/image` als JPEG, PNG oder WebP hoc
 
 Nach `POST /auth/token` (Formfelder `username`, `password`) muss jede App-Anfrage den Header `Authorization: Bearer <access_token>` tragen. Die interaktive vollständige OpenAPI-Dokumentation steht unter `/docs` bereit.
 
-Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users` und `GET /transactions` (Admin).
+Wichtige Endpunkte: `GET/POST/PATCH /products`, `DELETE /products/{id}` (Deaktivierung), `GET /scan/{barcode}`, `POST /inventory`, `POST /products/{id}/consume`, `POST /products/{id}/correct`, `GET/PATCH /shopping-list`, `GET /expiring`, `GET/POST/PATCH /storage-locations`, `GET/POST/PATCH /users`, `GET /transactions` (Admin) und `GET/POST/PATCH/DELETE /maintenance`.
 
 Für offline gespeicherte schreibende Vorgänge sendet die App eine eigene UUID als `client_operation_id`. Derselbe Vorgang kann damit sicher wiederholt werden, ohne den Bestand zweimal zu verändern. Verbrauch und Korrekturen sind serverseitige Transaktionen; der Server wählt beim Verbrauch die aktive Einheit mit dem frühesten MHD und erzeugt bei Bedarf eine `missing`-Einheit, wodurch negative Bestände korrekt dargestellt werden. Bei Korrekturen nach unten nennt der Administrator die Packungen, die es nicht mehr gibt; der Server wählt nie selbst aus. Ist der Bestand beim Einlagern im Minus, entscheidet der Nutzer: Entweder waren die fehlenden Stücke aus der neuen Packung (`settle_missing`), dann zählt sie entsprechend weniger, oder die Packung zählt voll und die Fehlmenge wird ausgebucht. Beides steht im Verlauf als Korrektur.
 

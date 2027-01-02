@@ -32,16 +32,17 @@ from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app import homeassistant
-from app.database import Base, SessionLocal, add_new_columns, engine, wait_until_ready
-from app.models import (Inventory, InventoryStatus, Product, ShoppingListItem,
+from app.database import Base, SessionLocal, add_new_columns, create_tables, engine, wait_until_ready
+from app.models import (Inventory, InventoryStatus, MaintenanceEntry, MaintenanceTask, Product, ShoppingListItem,
                         ShoppingStatus, StorageLocation, Transaction, User, UserRole)
+from app.rules import MAX_PACKAGE_SIZE, next_due, pieces
 
-API_VERSION = "1.0.5"
+API_VERSION = "1.0.6"
 DATA_DIR = Path(os.getenv("FOODSTOCK_DATA_DIR", "/data/foodstock"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 DEFAULT_JWT_SECRET = "CHANGE-ME-use-a-random-secret-with-at-least-32-characters"
@@ -67,9 +68,10 @@ FIELD_NAMES = {
     "username": "Benutzername", "password": "Passwort", "role": "Rolle", "active": "Aktiv", "name": "Name", "barcode": "Barcode", "manufacturer": "Marke", "category": "Kategorie", "unit": "Einheit",
     "minimum_stock": "Sollbestand", "ideal_stock": "Idealbestand", "package_size": "Stück pro Packung", "default_storage_location_id": "Lagerort", "storage_location_id": "Lagerort", "parent_id": "Übergeordneter Lagerort",
     "product_id": "Produkt", "inventory_id": "Packung", "packages": "Packungsauswahl", "quantity": "Menge", "quantity_delta": "Menge", "expiration_date": "MHD", "reason": "Grund", "client_operation_id": "Vorgangsnummer", "status": "Status", "status_filter": "Status", "days": "Tage", "limit": "Anzahl", "body": "Anfrage",
+    "note": "Hinweis", "interval_count": "Abstand", "interval_unit": "Zeitraum", "due_date": "Nächster Termin", "done_on": "Datum", "task_id": "Aufgabe", "completion_id": "Eintrag",
 }
 PROBLEMS = {
-    "missing": "fehlt", "string_too_short": "braucht mindestens {min_length} Zeichen", "string_too_long": "darf höchstens {max_length} Zeichen haben",
+    "missing": "fehlt", "string_too_short": "braucht mindestens {min_length} Zeichen", "string_too_long": "darf höchstens {max_length} Zeichen haben", "too_long": "darf höchstens {max_length} Zeichen haben",
     "greater_than_equal": "muss mindestens {ge} sein", "less_than_equal": "darf höchstens {le} sein", "value_error": "{error}",
 }
 @app.exception_handler(RequestValidationError)
@@ -84,10 +86,13 @@ async def unstorable_input(_: Request, error: DataError):
     logging.getLogger("uvicorn.error").warning("Eingabe abgelehnt: %s", type(error.orig).__name__)
     return JSONResponse({"detail": "Die Eingabe enthält ein Zeichen oder eine Zahl, die sich nicht speichern lässt"}, 422)
 
-def without_nul(text: str) -> str:
-    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")  # PostgreSQL cannot store it.
+def storable(text: str) -> str:
+    """PostgreSQL stores neither the character NUL nor one half of a pair of characters, which JSON can contain."""
+    try: text.encode()
+    except UnicodeEncodeError: text = "\0"
+    if "\0" in text: raise ValueError("enthält ein ungültiges Zeichen")
     return text
-Text = Annotated[str, AfterValidator(without_nul)]
+Text = Annotated[str, AfterValidator(storable)]
 def not_reserved(operation_id: UUID) -> UUID:
     """Numbers from undo_id() are predictable. A client that used one could make a withdrawal look undone."""
     if operation_id.version == 5: raise ValueError("darf keine UUID der Version 5 sein")
@@ -124,7 +129,7 @@ class ProductIn(BaseModel):
     default_storage_location_id: int | None = None
     minimum_stock: int = Field(default=0, ge=0, le=MAX_STOCK_TARGET)
     ideal_stock: int | None = Field(default=None, ge=0, le=MAX_STOCK_TARGET)
-    package_size: int = Field(default=1, ge=1, le=1000, description="Pieces in one package, 10 for a carton of eggs. Clients suggest it as the quantity to store, all quantities stay in pieces")
+    package_size: int = Field(default=1, ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in one package, 10 for a carton of eggs. Clients suggest it as the quantity to store, all quantities stay in pieces")
 
     @field_validator("barcode")
     @classmethod
@@ -145,6 +150,7 @@ class InventoryIn(BaseModel):
     expiration_date: date | None = None; storage_location_id: int | None = None
     save_expiration_image: bool = False; client_operation_id: OperationId | None = None
     settle_missing: bool = Field(default=False, description="What is missing was taken from this new package. Has no effect if nothing is missing or other packages are listed")
+    package_size: int | None = Field(default=None, ge=1, le=MAX_PACKAGE_SIZE, description="Pieces in one package, remembered for the product. Changes no quantity, `quantity` is always in pieces")
 class ConsumeIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=1000); reason: Text | None = Field(default="verbraucht", max_length=1000)
     inventory_id: int | None = None; client_operation_id: OperationId | None = None
@@ -176,21 +182,48 @@ class TransactionOut(BaseModel):
     reason: str | None; client_operation_id: UUID | None; created_at: datetime
 class TransactionRow(BaseModel): Transaction: TransactionOut; name: str = Field(description="Product name"); username: str; expiration_date: date | None = Field(description="Expiration date of the package that was changed"); undone: bool | None = Field(description="Whether this withdrawal was undone. Null for everything that is not a withdrawal and cannot be undone")
 class ExpiringCounts(BaseModel): expired: int; urgent: int; soon: int; upcoming: int
-class DashboardOut(BaseModel): inventory_units: int; expiring: ExpiringCounts; shopping_items: int
+class MaintenanceCounts(BaseModel): due: int = Field(description="Due today or earlier"); soon: int = Field(description="Due within the next 7 days")
+class DashboardOut(BaseModel): inventory_units: int; expiring: ExpiringCounts; shopping_items: int; maintenance: MaintenanceCounts
 class PromptOut(BaseModel): prompt: str
 class DeactivatedOut(BaseModel): status: Literal["deactivated"]; id: int
-class Suggestion(BaseModel): barcode: str; name: str | None; manufacturer: str | None; category: str | None; remote_image_url: str | None
+class Suggestion(BaseModel): barcode: str; name: str | None; manufacturer: str | None; category: str | None; remote_image_url: str | None; package_size: int | None = Field(default=None, description="Pieces in one package as Open Food Facts states them, a guess to be confirmed by the user")
 class ExternalOut(BaseModel): found: bool; source: Literal["openfoodfacts"] | None; suggestion: Suggestion | None
 class ScanOut(BaseModel):
     """A known product comes with `product`, an unknown one with `suggestion`, which is null if Open Food Facts does not know it either."""
     found: bool; source: Literal["local", "openfoodfacts"] | None; product: ProductOut = None; suggestion: Suggestion | None = None
+    package_size_hint: int | None = Field(default=None, description="Pieces in one package according to the name of a known product. Only while its `package_size` is 1")
+IntervalUnit = Literal["day", "week", "month", "year"]
+class TaskIn(BaseModel):
+    """Without an interval, it is a single job."""
+    name: Text = Field(min_length=1, max_length=120, pattern=r"\S"); note: Text | None = Field(default=None, max_length=1000)
+    interval_count: int | None = Field(default=None, ge=1, le=999); interval_unit: IntervalUnit | None = None
+    due_date: date
+class TaskUpdate(BaseModel):
+    # Name, due date and active can be left out, but not emptied with null.
+    name: Text = Field(default=None, min_length=1, max_length=120, pattern=r"\S"); note: Text | None = Field(default=None, max_length=1000)
+    interval_count: int | None = Field(default=None, ge=1, le=999); interval_unit: IntervalUnit | None = None
+    due_date: date = None; active: bool = None
+class TaskOut(BaseModel):
+    id: int; name: str; note: str | None; interval_count: int | None; interval_unit: IntervalUnit | None
+    due_date: date | None = Field(description="Null once a single job is done")
+    last_done_on: date | None; last_done_by: str | None; active: bool
+class DoneIn(BaseModel):
+    done_on: date | None = Field(default=None, description="Today if left out"); client_operation_id: UUID | None = None
+class DoneOut(BaseModel):
+    """`already_applied` means that the same `client_operation_id` was entered before, or the entry was undone before. Nothing has changed now."""
+    status: Literal["done", "undone", "already_applied"]; completion_id: int; task: TaskOut
+class CompletionOut(BaseModel):
+    id: int; done_on: date; username: str; recorded_at: datetime; undone: bool
+    can_undo: bool = Field(description="Whether the current user can undo this entry: only the latest one, and only the own one unless administrator")
 class Problem(BaseModel): detail: str = Field(description="German text that can be shown to the user")
 
 def problems(texts: dict[int, str]) -> dict:
     """Describe the errors of an endpoint for the API documentation. See openapi() for 401, 403 and 422."""
     return {status: {"model": Problem, "description": text} for status, text in texts.items()}
 NO_PRODUCT = {404: "Unknown product"}
+NO_TASK = {404: "Unknown or removed task"}
 BUSY = {503: "Another change of this product takes too long, the request can be repeated"}
+TASK_BUSY = {503: "Another change of this task takes too long, the request can be repeated"}
 
 
 def hash_password(password: str) -> str:
@@ -235,6 +268,20 @@ def token_matches(user: User, mark: str | None) -> bool:
     """
     if mark is None: return len("".join(user.password_hash.split("$")[4:5])) == len(urlsafe_b64encode(bytes(16)))
     return compare_digest(str(mark).encode("utf-8"), password_mark(user).encode("utf-8"))
+
+def same_name(db: Session, name: str) -> list[User]:
+    """All users whose name differs at most in capital letters and surrounding spaces, phone keyboards like to add them.
+
+    Compared here and not in the database, which treats umlauts differently depending on its settings. There are only a few users.
+    """
+    return [user for user in db.scalars(select(User).order_by(User.id)) if user.username.strip().lower() == name.strip().lower()]
+def find_user(db: Session, name: str) -> User | None:
+    """If several users have almost the same name, it has to be spelled exactly."""
+    users = same_name(db, name)
+    for spelling in (name, name.strip()):
+        for user in users:
+            if user.username == spelling: return user
+    return users[0] if len(users) == 1 else None
 
 _failures: dict[tuple[str, str], list[float]] = {}
 _checking: set[tuple[str, str]] = set()
@@ -284,9 +331,11 @@ def ensure_product(db: Session, product_id: int) -> Product:
     product = db.get(Product, product_id)
     if not product: raise HTTPException(404, "Produkt nicht gefunden")
     return product
+LOCKABLE = {Product: ("Produkt nicht gefunden", "Das Produkt"), MaintenanceTask: ("Aufgabe nicht gefunden", "Die Aufgabe")}
 @contextmanager
-def locked(db: Session, product_id: int):
+def locked(db: Session, row_id: int, kind: type[Base] = Product):
     """Surrounds every change to a product, its stock or its shopping list. They happen one after the other per product.
+    The same goes for a maintenance task and its history.
 
     Everything read inside includes what earlier requests have saved. SQLite has no row locks.
     The lock ends with the block, also after an error or without a change: the session is closed much
@@ -294,12 +343,12 @@ def locked(db: Session, product_id: int):
     """
     try:
         if db.get_bind().dialect.name == "postgresql": db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_SECONDS}s'"))
-        product = db.get(Product, product_id, with_for_update=True, populate_existing=True)
-        if not product: raise HTTPException(404, "Produkt nicht gefunden")
-        yield product
+        row = db.get(kind, row_id, with_for_update=True, populate_existing=True)
+        if not row: raise HTTPException(404, LOCKABLE[kind][0])
+        yield row
     except OperationalError as error:
         if getattr(error.orig, "sqlstate", None) != "55P03": raise  # lock_not_available
-        raise HTTPException(503, "Das Produkt wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.")
+        raise HTTPException(503, f"{LOCKABLE[kind][1]} wird gerade an anderer Stelle geändert. Bitte gleich noch einmal versuchen.")
     finally: db.rollback()  # Nothing is left to undo after a commit.
 @contextmanager
 def unique(db: Session, message: str):
@@ -390,14 +439,21 @@ def startup():
         raise RuntimeError("JWT_SECRET muss ein eigener geheimer Wert mit mindestens 32 Zeichen sein.")
     for folder in (DATA_DIR / "products", DATA_DIR / "expiration-images", DATA_DIR / "backups", DATA_DIR / "exports"): folder.mkdir(parents=True, exist_ok=True)
     wait_until_ready()
-    Base.metadata.create_all(engine); add_new_columns()
-    username, password = os.getenv("INITIAL_ADMIN_USERNAME"), os.getenv("INITIAL_ADMIN_PASSWORD")
+    create_tables(); add_new_columns()
+    username, password = os.getenv("INITIAL_ADMIN_USERNAME", "").strip(), os.getenv("INITIAL_ADMIN_PASSWORD")
+    reset = os.getenv("RESET_ADMIN_PASSWORD") == "true"
     with SessionLocal() as db:
         has_users = db.scalar(select(User.id).limit(1)) is not None
         if not has_users and (not username or len(password or "") < 12):
             raise RuntimeError("Für den ersten Start sind initial_admin_username und ein mindestens 12-stelliges initial_admin_password erforderlich.")
-        if username and password and not db.scalar(select(User).where(User.username == username)):
-            db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN)); db.commit()
+        if username and password:
+            user = find_user(db, username)
+            if not user: db.add(User(username=username, password_hash=hash_password(password), role=UserRole.ADMIN))
+            elif reset:
+                if len(password) < 12: raise RuntimeError("Das Passwort des Administrators in der Konfiguration braucht mindestens 12 Zeichen.")
+                if not verify_password(password, user.password_hash): user.password_hash = hash_password(password)  # Only then, it ends all sessions.
+                user.role, user.active = UserRole.ADMIN, True
+            db.commit()
         repair_shopping_list(db)
     homeassistant.start(SessionLocal, DATA_DIR)
 
@@ -423,28 +479,34 @@ def database_configured():
 def dashboard(_: CurrentUser, db: DB):
     active_count = int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity), 0)).where(Inventory.status == InventoryStatus.ACTIVE)) or 0)
     expiring_rows = list(db.scalars(select(Inventory).where(Inventory.status == InventoryStatus.ACTIVE, Inventory.expiration_date.is_not(None), Inventory.expiration_date <= date.today() + timedelta(days=14))))
+    tasks_until = lambda days: int(db.scalar(select(func.count()).select_from(MaintenanceTask).where(MaintenanceTask.active, MaintenanceTask.due_date <= date.today() + timedelta(days=days))) or 0)
+    due = tasks_until(0)
     shopping_count = int(db.scalar(select(func.count()).select_from(ShoppingListItem).where(ShoppingListItem.status.in_((ShoppingStatus.NEEDED, ShoppingStatus.ON_LIST)))) or 0)
-    return {"inventory_units": active_count, "expiring": {"expired": sum(i.expiration_date < date.today() for i in expiring_rows), "urgent": sum(date.today() <= i.expiration_date <= date.today() + timedelta(days=3) for i in expiring_rows), "soon": sum(date.today() + timedelta(days=4) <= i.expiration_date <= date.today() + timedelta(days=7) for i in expiring_rows), "upcoming": sum(date.today() + timedelta(days=8) <= i.expiration_date <= date.today() + timedelta(days=14) for i in expiring_rows)}, "shopping_items": shopping_count}
+    return {"inventory_units": active_count, "expiring": {"expired": sum(i.expiration_date < date.today() for i in expiring_rows), "urgent": sum(date.today() <= i.expiration_date <= date.today() + timedelta(days=3) for i in expiring_rows), "soon": sum(date.today() + timedelta(days=4) <= i.expiration_date <= date.today() + timedelta(days=7) for i in expiring_rows), "upcoming": sum(date.today() + timedelta(days=8) <= i.expiration_date <= date.today() + timedelta(days=14) for i in expiring_rows)}, "shopping_items": shopping_count, "maintenance": {"due": due, "soon": tasks_until(7) - due}}
 @app.get("/ai/prompt", response_model=PromptOut, tags=["recipes"])
 def recipe_prompt(_: CurrentUser, db: DB):
     return {"prompt": ai_prompt(db)}
 
 @app.post("/auth/token", response_model=Token, tags=["auth"], responses=problems({401: "Wrong user name or password", 429: "Too many attempts, `Retry-After` contains the seconds to wait"}))
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DB):
-    who = (form.username[:80], request.client.host if request.client else "")
+    user = find_user(db, form.username)
+    who = (user.username if user else form.username.strip().lower()[:80], request.client.host if request.client else "")
+    db.rollback()  # Returns the connection, the next line may have to wait.
     with login_attempt(who):
-        user = db.scalar(select(User).where(User.username == form.username))
+        user = find_user(db, form.username)
         correct = verify_password(form.password, user.password_hash if user else NOBODY)
         if not user or not user.active or not correct: raise HTTPException(401, "Benutzername oder Passwort ungültig", headers={"WWW-Authenticate": "Bearer"})
     expires = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRES_HOURS)
-    return Token(access_token=jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256"))
+    token = jwt.encode({"sub": str(user.id), "role": user.role.value, "pwd": password_mark(user), "exp": expires}, JWT_SECRET, algorithm="HS256")
+    db.rollback()  # As above, sending the answer may have to wait too.
+    return Token(access_token=token)
 @app.get("/auth/me", response_model=UserOut, tags=["auth"])
 def me(user: CurrentUser): return user
 @app.get("/users", response_model=list[UserOut], tags=["users"])
 def users(_: Admin, db: DB): return list(db.scalars(select(User).order_by(User.username)))
 @app.post("/users", response_model=UserOut, status_code=201, tags=["users"], responses=problems({409: "User name already exists"}))
 def create_user(data: UserCreate, _: Admin, db: DB):
-    if db.scalar(select(User).where(User.username == data.username)): raise HTTPException(409, "Benutzername existiert bereits")
+    if same_name(db, data.username): raise HTTPException(409, "Benutzername existiert bereits")
     user = User(username=data.username, password_hash=hash_password(data.password), role=data.role); db.add(user)
     with unique(db, "Benutzername existiert bereits"): db.commit()
     db.refresh(user); return user
@@ -607,13 +669,13 @@ async def open_food_facts(barcode: str) -> dict | None:
     Raises httpx.HTTPError or ValueError if the service cannot be reached or answers nonsense.
     """
     async with httpx.AsyncClient(timeout=5) as client:
-        response = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{quote(barcode, safe='')}.json", params={"fields": "product_name,brands,categories,image_url"})
+        response = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{quote(barcode, safe='')}.json", params={"fields": "product_name,brands,categories,image_url,quantity"})
     data = response.json()
     if not isinstance(data, dict): raise ValueError("Unexpected answer")
     item = data.get("product") if data.get("status") == 1 else None
     if not item: return None
     if not isinstance(item, dict): raise ValueError("Unexpected answer")
-    return {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url")}
+    return {"barcode": barcode, "name": item.get("product_name"), "manufacturer": item.get("brands"), "category": item.get("categories"), "remote_image_url": item.get("image_url"), "package_size": pieces(*(text for key in ("quantity", "product_name") if isinstance(text := item.get(key), str)))}
 
 @app.get("/scan/{barcode}", tags=["products"], responses={200: {"model": ScanOut}})
 async def scan(barcode: Text, _: CurrentUser, db: DB):
@@ -622,7 +684,7 @@ async def scan(barcode: Text, _: CurrentUser, db: DB):
         p = db.scalar(select(Product).where(Product.barcode == barcode)); found = product_out(db, p) if p else None
         db.rollback(); return found
     local = await run_in_threadpool(own_product)
-    if local: return {"found": True, "source": "local", "product": local}
+    if local: return {"found": True, "source": "local", "product": local, "package_size_hint": pieces(local.name) if local.package_size == 1 else None}
     try: suggestion = await open_food_facts(barcode)
     except (httpx.HTTPError, ValueError): suggestion = None
     return {"found": False, "source": "openfoodfacts" if suggestion else None, "suggestion": suggestion}
@@ -723,8 +785,11 @@ def add_inventory(data: InventoryIn, user: CurrentUser, db: DB):
     If only missing stock is open, more was taken than was booked. With `settle_missing` it was taken from the
     new packages, which are reduced by it. Otherwise it came from packages that were never booked: the new
     entry holds the whole quantity and the missing stock is written off.
+
+    Every user can set `package_size` here, because it is only the suggestion for next time.
     """
     def add(p: Product) -> dict:
+        if data.package_size is not None: p.package_size = data.package_size
         ensure_location(db, data.storage_location_id); location_id = data.storage_location_id or p.default_storage_location_id
         listed, missing = amounts(db, p.id)
         # Next to packages, missing stock comes from before 1.0.4. Only a correction can tell what is really there.
@@ -840,6 +905,76 @@ def undo_withdrawal(transaction_id: int, user: Admin, db: DB):
             record(db, p, user, "corrected", settle_missing(db, p, used), "Fehlmenge mit der zurückgelegten Packung verrechnet", None)
         return {"status": "undone"}
     return book(db, chosen.product_id, user, undo_id(taken[0][0]), put_back)
+
+def task_rows(db: Session, *conditions) -> list[dict]:
+    """Tasks with their latest entry that was not undone, earliest date first."""
+    latest = select(func.max(MaintenanceEntry.id)).where(MaintenanceEntry.undone_at.is_(None)).group_by(MaintenanceEntry.task_id)
+    rows = db.execute(select(MaintenanceTask, MaintenanceEntry.done_on, User.username).outerjoin(MaintenanceEntry, and_(MaintenanceEntry.task_id == MaintenanceTask.id, MaintenanceEntry.id.in_(latest))).outerjoin(User, MaintenanceEntry.user_id == User.id).where(*conditions).order_by(MaintenanceTask.due_date.is_(None), MaintenanceTask.due_date, MaintenanceTask.name, MaintenanceTask.id)).all()
+    return [{**{name: getattr(t, name) for name in ("id", "name", "note", "interval_count", "interval_unit", "due_date", "active")}, "last_done_on": done_on, "last_done_by": username} for t, done_on, username in rows]
+def task_out(db: Session, task_id: int) -> dict: return task_rows(db, MaintenanceTask.id == task_id)[0]
+def check_task(task: MaintenanceTask):
+    if (task.interval_count is None) != (task.interval_unit is None): raise HTTPException(422, "Abstand und Zeitraum gehören zusammen: entweder beide angeben oder keins von beiden")
+    if task.interval_count and not task.due_date: raise HTTPException(422, "Nächster Termin fehlt")
+@contextmanager
+def locked_task(db: Session, task_id: int):
+    with locked(db, task_id, MaintenanceTask) as task:
+        if not task.active: raise HTTPException(404, "Aufgabe nicht gefunden")
+        yield task
+def latest_entry(db: Session, task_id: int) -> MaintenanceEntry | None:
+    return db.scalar(select(MaintenanceEntry).where(MaintenanceEntry.task_id == task_id, MaintenanceEntry.undone_at.is_(None)).order_by(MaintenanceEntry.id.desc()).limit(1))
+
+@app.get("/maintenance", response_model=list[TaskOut], tags=["maintenance"])
+def maintenance_tasks(_: CurrentUser, db: DB): return task_rows(db, MaintenanceTask.active)
+@app.post("/maintenance", response_model=TaskOut, status_code=201, tags=["maintenance"])
+def create_task(data: TaskIn, user: Admin, db: DB):
+    task = MaintenanceTask(**data.model_dump(), created_by=user.id); check_task(task)
+    db.add(task); db.commit(); return task_out(db, task.id)
+@app.patch("/maintenance/{task_id}", response_model=TaskOut, tags=["maintenance"], responses=problems({404: "Unknown task", **TASK_BUSY}))
+def update_task(task_id: int, data: TaskUpdate, _: Admin, db: DB):
+    """Only the values sent are changed. `active: true` brings a removed task back. A new interval does not move the due date."""
+    with locked(db, task_id, MaintenanceTask) as task:
+        for key, value in data.model_dump(exclude_unset=True).items(): setattr(task, key, value)
+        check_task(task); db.commit(); return task_out(db, task_id)
+@app.delete("/maintenance/{task_id}", response_model=DeactivatedOut, tags=["maintenance"], responses=problems({404: "Unknown task", **TASK_BUSY}))
+def deactivate_task(task_id: int, _: Admin, db: DB):
+    """Hide a task. Its history is kept, `PATCH` with `active: true` brings it back."""
+    with locked(db, task_id, MaintenanceTask) as task: task.active = False; db.commit()
+    return {"status": "deactivated", "id": task_id}
+@app.post("/maintenance/{task_id}/done", response_model=DoneOut, tags=["maintenance"], responses=problems({**NO_TASK, 409: "A single job that is done already, or `done_on` is not after the latest entry. Nothing is entered", **TASK_BUSY}))
+def complete_task(task_id: int, data: DoneIn, user: CurrentUser, db: DB):
+    """Enter that a job was done. The next date is counted from `done_on`, not from the day on which it was due."""
+    with locked_task(db, task_id) as task:
+        known = data.client_operation_id and db.scalar(select(MaintenanceEntry).where(MaintenanceEntry.task_id == task_id, MaintenanceEntry.client_operation_id == data.client_operation_id))
+        if known: return {"status": "already_applied", "completion_id": known.id, "task": task_out(db, task_id)}
+        done_on, last = data.done_on or date.today(), latest_entry(db, task_id)
+        if done_on > date.today(): raise HTTPException(422, "Datum darf nicht in der Zukunft liegen")
+        if not task.due_date: raise HTTPException(409, "Diese Aufgabe ist schon erledigt")
+        if last and done_on <= last.done_on: raise HTTPException(409, f"Die Aufgabe ist schon am {last.done_on.strftime('%d.%m.%Y')} als erledigt eingetragen")
+        due = next_due(done_on, task.interval_count, task.interval_unit) if task.interval_count else None
+        entry = MaintenanceEntry(task_id=task_id, user_id=user.id, done_on=done_on, due_before=task.due_date, due_after=due, client_operation_id=data.client_operation_id)
+        task.due_date = due; db.add(entry)
+        with unique(db, "Diese Vorgangsnummer gehört zu einer anderen Aufgabe"): db.commit()
+        return {"status": "done", "completion_id": entry.id, "task": task_out(db, task_id)}
+@app.get("/maintenance/{task_id}/history", response_model=list[CompletionOut], tags=["maintenance"], responses=problems(NO_TASK))
+def task_history(task_id: int, user: CurrentUser, db: DB, limit: int = Query(default=100, ge=1, le=500)):
+    """When a job was done and by whom, latest entry first."""
+    task = db.get(MaintenanceTask, task_id)
+    if not task or not task.active: raise HTTPException(404, "Aufgabe nicht gefunden")
+    last = latest_entry(db, task_id)
+    rows = db.execute(select(MaintenanceEntry, User.username).join(User, MaintenanceEntry.user_id == User.id).where(MaintenanceEntry.task_id == task_id).order_by(MaintenanceEntry.id.desc()).limit(limit)).all()
+    return [{"id": e.id, "done_on": e.done_on, "username": username, "recorded_at": e.created_at, "undone": e.undone_at is not None, "can_undo": e is last and (e.user_id == user.id or user.role == UserRole.ADMIN)} for e, username in rows]
+@app.post("/maintenance/{task_id}/history/{completion_id}/undo", response_model=DoneOut, tags=["maintenance"], responses=problems({403: "The entry of someone else, only administrators can undo it", 404: "Unknown or removed task, or unknown entry", 409: "Not the latest entry", **TASK_BUSY}))
+def undo_task(task_id: int, completion_id: int, user: CurrentUser, db: DB):
+    """Take back an entry made by mistake. The earlier due date returns, unless the date was changed by hand in the meantime. The history keeps the entry."""
+    with locked_task(db, task_id) as task:
+        entry = db.get(MaintenanceEntry, completion_id)
+        if not entry or entry.task_id != task_id: raise HTTPException(404, "Eintrag nicht gefunden")
+        if entry.user_id != user.id and user.role != UserRole.ADMIN: raise HTTPException(403, "Einträge von anderen kann nur ein Administrator zurücknehmen")
+        if entry.undone_at: return {"status": "already_applied", "completion_id": entry.id, "task": task_out(db, task_id)}
+        if entry is not latest_entry(db, task_id): raise HTTPException(409, "Nur der letzte Eintrag lässt sich zurücknehmen")
+        if task.due_date == entry.due_after: task.due_date = entry.due_before
+        entry.undone_by, entry.undone_at = user.id, datetime.now(timezone.utc); db.commit()
+        return {"status": "undone", "completion_id": entry.id, "task": task_out(db, task_id)}
 
 def openapi() -> dict:
     """FastAPI's description of the API, completed by the answers it cannot know: missing login, missing rights, invalid input."""
