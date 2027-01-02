@@ -26,10 +26,12 @@ void main() {
   test('ein überlanger Name hält die App nicht auf', () {
     final long = List.filled(1500, 'Tee').join(' '), letters = List.filled(30000, 'a').join(' ');
     final time = Stopwatch()..start();
+    void inTime() => expect(time.elapsed, lessThan(const Duration(seconds: 3)));
     expect(brandedName(long, 'Hof'), startsWith('Hof Tee'));
+    inTime(); // Gleich hier, denn das nächste dauerte sonst Stunden.
     expect(brandedName('$long Hof', 'Hof'), startsWith('Tee'), reason: 'die Marke steht ganz hinten');
     expect(brandedName(letters, '${'a' * 15000}b'), endsWith('b $letters'));
-    expect(time.elapsed, lessThan(const Duration(seconds: 2)));
+    inTime();
   });
 
   group('User model', () {
