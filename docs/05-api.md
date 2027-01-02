@@ -241,7 +241,8 @@ Authorization: Bearer <token>
 
 Product creation is available to authenticated users.
 
-A barcode must be unique when provided. An empty barcode counts as none.
+A barcode must be unique when provided, also among the [further barcodes](#further-barcodes) of all products.
+An empty barcode counts as none.
 
 `minimum_stock` and `ideal_stock` can be at most 100000. Larger values stored by older versions stay
 readable. `default_storage_location_id` must be the ID of an existing storage location.
@@ -259,7 +260,7 @@ Authorization: Bearer <admin-token>
 
 Product modification requires administrator privileges.
 
-Returns `409` if another product already uses the barcode. Changed values for `minimum_stock` and
+Returns `409` if the barcode is already in use, also as a further barcode of this product. Changed values for `minimum_stock` and
 `ideal_stock` update the shopping list immediately.
 
 ### Deactivate product
@@ -278,6 +279,81 @@ active = false
 ```
 
 and returns a deactivation result.
+
+### Further barcodes
+
+Since 1.0.7. A single bottle and a six-pack have different barcodes, but are the same product. Stock is always
+counted in pieces, and each barcode has its own `package_size`. `barcode` and `package_size` of the product
+belong together and stay the main ones. Every product contains the others in the order in which they were added:
+
+```json
+"extra_barcodes": [{"barcode": "4001234567897", "package_size": 6}]
+```
+
+```http
+POST /products/{product_id}/barcodes
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"barcode": "4001234567897", "package_size": 6}
+```
+
+Every user can add a barcode. `package_size` is 1 if left out.
+
+-   `201` with the product
+-   `200` with the product if the barcode already belongs to it, as main or further one. Nothing changes, not
+    even the size
+-   `409` if it belongs to another product, which can also be a deactivated one. The text contains its name
+-   `422` if it contains a slash, a line break or another control character, or is only `.` or `..`. It could
+    neither be scanned nor removed later. Main barcodes are not checked for this, and keep such characters when
+    their product is merged into another one
+
+```http
+PATCH /products/{product_id}/barcodes/{barcode}
+DELETE /products/{product_id}/barcodes/{barcode}
+Authorization: Bearer <admin-token>
+```
+
+`PATCH` expects `{"package_size": 6}`. Both return the product, and `404` if it does not have this further
+barcode. To make a further barcode the main one, delete it here first and then set it with
+`PATCH /products/{product_id}`.
+
+### Merge products
+
+```http
+POST /products/{product_id}/merge
+Authorization: Bearer <admin-token>
+Content-Type: application/json
+
+{"source_id": 12}
+```
+
+Since 1.0.7. Merges product 12 into the one in the address, and returns that one. This cannot be undone.
+
+-   Packages and transactions move with their quantities, dates and IDs. `stock` is the sum of both. Withdrawals
+    of both products can still be undone, unless their missing stock is settled by merging, see below (`409`).
+-   All barcodes of the other product become further barcodes, each with its package size. If this product has no
+    main barcode, it stays that way.
+-   Name, brand, stock targets, location and image of this product stay. Only if it has no image, it gets the one
+    of the other product.
+-   The other product is deleted with its image and its entry on the shopping list. The history gets a transaction
+    `merged` with the quantity 0 and the reason `Zusammengeführt mit „Name“`.
+
+If one product has missing stock and the other one has packages, the missing pieces were taken from these
+packages. They are subtracted from those that expire first, so that the packages on the list match `stock` as
+after every booking. Two kinds of transactions `corrected` explain it, together they are 0:
+`schon vor dem Zusammenführen entnommen` and `Fehlmenge beim Zusammenführen verrechnet`. If one of the products
+has a [`surplus`](#surplus-from-older-versions), nothing is subtracted. The surplus stays, and grows by the
+missing stock of the other product as far as there are packages. Example: 5 listed and 2 missing, merged with a
+product of which 3 are missing, result in a `stock` of 0 and a `surplus` of 5. A correction resolves it.
+
+-   `404` if one of the products does not exist, for example because it was merged before
+-   `409` if this product is deactivated. The other one may be
+-   `422` if both are the same
+
+Everything is saved together or not at all. A booking for the other product at the same time is either moved
+along, or refused with `404`. If a booking from before is sent again with its `client_operation_id`, the answer
+is `already_applied` with the stock of this product, even though the address still contains the old ID.
 
 ### Upload product image
 
@@ -329,8 +405,8 @@ POST /products/{product_id}/image/external
 Authorization: Bearer <admin-token>
 ```
 
-Looks up the product's barcode at Open Food Facts, stores the image found there and returns the
-product. All other product data stays unchanged. The request has no body and can take up to 20 seconds.
+Looks up the product's barcode at Open Food Facts, or else its first further one, stores the image found
+there and returns the product. All other product data stays unchanged. The request has no body and can take up to 20 seconds.
 
 The image is only loaded via HTTPS from `openfoodfacts.org` and its subdomains, also after redirects.
 The rules for uploads regarding size and format apply here too.
@@ -358,7 +434,7 @@ GET /scan/{barcode}
 Authorization: Bearer <token>
 ```
 
-The backend first checks the local product database.
+The backend first checks the local product database, including further barcodes.
 
 If no local product exists, it queries Open Food Facts.
 
@@ -399,8 +475,12 @@ The response may contain:
 `10 Stück` or `6 x 1,5 l`, and `null` if there is no clear number above 1. It is a guess: a pack of chewing
 gum also has "15 Stück". A client must ask before using it.
 
-For a known product, `package_size_hint` contains the same kind of guess from its own name, as long as its
-`package_size` is 1.
+For a known product, `package_size` next to `product` (since 1.0.7) is the number of pieces in the package with
+exactly the scanned barcode. `product.package_size` always belongs to the main barcode. For an unknown product it
+is `null`.
+
+`package_size_hint` contains the same kind of guess as above from the name of a known product, as long as its
+`package_size` is 1. It is `null` if a further barcode was scanned.
 
 ### Refresh data of a known product
 
@@ -410,7 +490,8 @@ Authorization: Bearer <token>
 ```
 
 Looks up the product's barcode at Open Food Facts and returns `found`, `source` and `suggestion`
-in the format shown above. The local product is never changed. A client must show the difference
+in the format shown above. Without a main barcode, the first further one is used. `suggestion.barcode` tells
+which one it was, and `suggestion.package_size` belongs to the package with this barcode. The local product is never changed. A client must show the difference
 and send accepted values with `PATCH /products/{product_id}`.
 
 Returns `422` if the product has no barcode and `502` if Open Food Facts cannot be reached.
@@ -433,6 +514,7 @@ The request can contain:
 -   Optional storage location
 -   Optional `settle_missing`, `false` if left out
 -   Optional `package_size`, 1 to 1000 (since 1.0.6)
+-   Optional `barcode`, the one that was scanned (since 1.0.7)
 -   Optional `client_operation_id`
 
 The backend creates an inventory entry.
@@ -441,6 +523,8 @@ If no storage location is supplied, the product's default storage location is us
 
 `package_size` is remembered for the product and suggested next time. It changes no quantity: ten eggs are
 always sent as `"quantity": 10`. Every user can set it here, although only administrators can change a product.
+With `barcode`, it is remembered for this barcode instead. If the barcode does not belong to the product any
+more, the packages are stored as usual and no size changes.
 
 A successful response contains the created inventory ID and current product stock.
 
@@ -643,7 +727,8 @@ Typical response:
 }
 ```
 
-This also applies if the same operation arrives several times at once.
+This also applies if the same operation arrives several times at once, or if its product was merged into another
+one in the meantime.
 
 This mechanism is intended to support safe retries and the planned offline-first mobile application.
 
@@ -702,6 +787,9 @@ The current result limit range is:
 The transaction response contains the transaction data together with associated product and user information.
 `expiration_date` is the date of the package that was changed. It is `null` for packages without a date
 and for missing stock.
+
+The event `merged` (since 1.0.7) has the quantity 0, see [Merge products](#merge-products). Clients should show
+events they do not know.
 
 `undone` tells whether a withdrawal (`consumed`) was undone. It is `null` for all other transactions, which
 cannot be undone.

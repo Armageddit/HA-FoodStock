@@ -71,10 +71,11 @@ class Waiting(unittest.TestCase):
 
 
 class NewTables(unittest.TestCase):
-    def test_a_missing_right_is_explained(self):
+    def test_problems_are_explained(self):
         class Problem(Exception): sqlstate = "42501"
-        for problem, kind, message in ((Problem("geheimnutzer"), RuntimeError, "in der Datenbank foodstock keine Tabellen anlegen.*pgAdmin.*Owner"), (Exception("disk full"), DBAPIError, "disk full")):
-            engine = Mock(url=make_url("postgresql+psycopg://geheimnutzer:geheimwort@db/foodstock"))
+        class Blocked(Exception): sqlstate = "55P03"
+        for problem, kind, message in ((Blocked("geheimnutzer"), RuntimeError, "nichts geändert. Ein anderes Programm blockiert eine Tabelle.*pgAdmin"), (Problem("geheimnutzer"), RuntimeError, "in der Datenbank foodstock keine Tabellen anlegen.*pgAdmin.*Owner"), (Exception("disk full"), DBAPIError, "disk full")):
+            engine = MagicMock(url=make_url("postgresql+psycopg://geheimnutzer:geheimwort@db/foodstock")); engine.begin.return_value.__exit__.return_value = False
             with self.subTest(message), patch.object(database, "engine", engine), patch.object(database.Base.metadata, "create_all", side_effect=DBAPIError("CREATE TABLE", {}, problem)), self.assertRaisesRegex(kind, message) as raised: database.create_tables()
             self.assertNotIn("geheim", str(raised.exception))
 

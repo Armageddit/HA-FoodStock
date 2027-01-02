@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.7-test1
+
+Zum Ausprobieren: alles, was unter 1.0.7 steht. Dazu gehört die App „FoodStock Test“ 0.5.0.
+
+## 1.0.7
+
+### Neu
+
+- **Mehrere Barcodes pro Produkt:** Einzelflasche und Sechserpack gehören jetzt zum selben Produkt. Jeder Barcode merkt sich, wie viel in seiner Packung ist: Beim Einlagern steht bei der Flasche 1 da und beim Sechserpack 6. Der Bestand zählt weiter in Stück. Ab App 0.5.0.
+- **Produkte zusammenführen:** Sind Flasche und Sechserpack schon als zwei Produkte angelegt, macht ein Administrator daraus eins. Bestand, MHD, Verlauf und Barcodes bleiben erhalten, das andere Produkt verschwindet. Im Verlauf steht dann „Zusammengeführt mit …“. Ab App 0.5.0.
+
+### Verbessert
+
+- Die Produktliste lädt schneller, vor allem bei vielen Produkten.
+
+### Gut zu wissen
+
+- Zusammenführen lässt sich nicht rückgängig machen. Name, Soll- und Idealbestand, Lagerort und Bild bleiben die des Produkts, das du behältst. Hat es kein Bild, bekommt es das vom anderen.
+- Ist eins der beiden Produkte im Minus und vom anderen noch etwas da, verrechnet FoodStock das miteinander. Abgezogen wird von den Packungen mit dem frühesten MHD, im Verlauf steht es als Korrektur.
+- Beim ersten Start legt FoodStock eine Tabelle für die weiteren Barcodes an. Produkte, Bestand und Verlauf bleiben unverändert.
+- Eine App vor 0.5.0 funktioniert weiter, kennt aber nur die Packungsgröße der Einzelflasche: Beim Sechserpack schlägt sie die falsche Menge vor, und wer dort „Stück pro Packung“ ändert, ändert es bei der Einzelflasche.
+
 ## 1.0.6-test6
 
 - Kleine Verbesserungen an der Anmeldung: „ß“ und „ss“ im Benutzernamen werden unterschieden, und sehr viele Anmeldungen gleichzeitig bremsen sich nicht mehr aus.

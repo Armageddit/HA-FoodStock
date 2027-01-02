@@ -2,7 +2,7 @@ import logging
 import os
 from time import monotonic, sleep
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import Connection, create_engine, inspect, text
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -11,6 +11,7 @@ if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL ist nicht gesetzt.")
 WAIT_SECONDS = 120  # After a restart of the whole machine, PostgreSQL can need longer than this add-on.
 RETRY_SECONDS = 3
+START_LOCK_SECONDS = 30
 os.environ.setdefault("PGCONNECT_TIMEOUT", "10")  # psycopg would wait 130 seconds for a silent server.
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=5, max_overflow=2)
@@ -50,13 +51,24 @@ def wait_until_ready():
         sleep(RETRY_SECONDS)
 
 
+def limit_waiting(db: Connection):
+    """Without a limit, a forgotten transaction in another program would block the start without any message."""
+    if db.dialect.name == "postgresql": db.execute(text(f"SET LOCAL lock_timeout = '{START_LOCK_SECONDS}s'"))
+
+
 def create_tables():
-    """Create the tables that are missing. In a new database, the user often lacks the right to do so."""
-    try: Base.metadata.create_all(engine)
+    """Create the tables that are missing. In a new database, the user often lacks the right to do so.
+
+    A new table that refers to an existing one has to wait until nobody is changing that one.
+    """
+    try:
+        with engine.begin() as db: limit_waiting(db); Base.metadata.create_all(db)
+        return
     except DBAPIError as error:
-        if getattr(error.orig, "sqlstate", None) != "42501": raise
-        problem = f"Der Benutzer aus database_user darf in der Datenbank {engine.url.database} keine Tabellen anlegen. Ihm müssen die Datenbank und alle Tabellen darin gehören. Bitte ihn in pgAdmin unter Properties als Owner eintragen und das Add-on neu starten."
-    else: return
+        match getattr(error.orig, "sqlstate", None):
+            case "55P03": problem = "Das Update der Datenbank ist nicht möglich, es wurde nichts geändert. Ein anderes Programm blockiert eine Tabelle. Bitte Programme wie pgAdmin schließen und das Add-on neu starten."
+            case "42501": problem = f"Der Benutzer aus database_user darf in der Datenbank {engine.url.database} keine Tabellen anlegen. Ihm müssen die Datenbank und alle Tabellen darin gehören. Bitte ihn in pgAdmin unter Properties als Owner eintragen und das Add-on neu starten."
+            case _: raise
     raise RuntimeError(problem)
 
 
@@ -68,9 +80,7 @@ def add_new_columns():
     try:
         with engine.begin() as db:
             if "package_size" in {column["name"] for column in inspect(db).get_columns("products")}: return
-            # Without a limit, a forgotten transaction in another program would block the start without any message.
-            if db.dialect.name == "postgresql": db.execute(text("SET LOCAL lock_timeout = '30s'"))
-            db.execute(text("ALTER TABLE products ADD COLUMN package_size INTEGER NOT NULL DEFAULT 1"))
+            limit_waiting(db); db.execute(text("ALTER TABLE products ADD COLUMN package_size INTEGER NOT NULL DEFAULT 1"))
         log.info("Datenbank: Spalte package_size in products ergänzt"); return
     except DBAPIError as error:
         match getattr(error.orig, "sqlstate", None):
