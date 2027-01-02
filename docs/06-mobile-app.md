@@ -180,6 +180,22 @@ The app works without a connection for storing and consuming items. There is no 
 
 The bottom bar has four targets: start, scan, stock and options. The start page shows the counts, and each of them opens its list. Expiring items, the shopping list and the storage locations are reached only from there. The list of all products, including those without stock, is opened from the options.
 
+## Languages
+
+From 0.6.0 the app speaks German, English, Spanish, French, Italian, Japanese, Korean and Dutch. The language is chosen
+in the options or on the login page, where each one is listed with its flag and its own name. It applies at once. Without
+a choice the app follows the phone, and uses English if the phone is set to any other language.
+
+-   The app sends its language as `Accept-Language` with every request to the backend, also for images and for waiting
+    entries. Backends before 1.0.8 ignore it and answer in German.
+-   Dates are written as usual in each language, in English with the name of the month (`2 Jan 2027`).
+-   The default unit `Stück` is translated on the screen only. It is stored and sent unchanged.
+-   Names, reasons and units that somebody typed in are never translated. Fixed reasons of the backend are stored in
+    German and translated on the screen.
+-   Reading best before dates does not depend on the language of the app.
+
+No native speaker has checked the translations yet.
+
 ## Recipe Suggestions
 
 The backend writes the prompt with the current stock. The app appends the diet, the allergens and the free text chosen in the options. These choices stay on the phone and are never sent to the backend.

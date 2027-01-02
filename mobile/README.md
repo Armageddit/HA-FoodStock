@@ -32,6 +32,30 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 | `lib/services/` | Zugriffe auf das Backend |
 | `lib/models/` | Datenformate des Backends (`*.g.dart` erzeugt `dart run build_runner build`) |
 | `lib/ui/` | Seiten, gemeinsame Bausteine in `lib/ui/widgets/` |
+| `lib/l10n/` | Texte, eine Datei je Sprache. `generated/` erzeugt Flutter beim Bauen daraus |
+
+### Sprachen
+
+Alle sichtbaren Texte stehen in `lib/l10n/app_<Kürzel>.arb`, auch die aus Diensten und die für TalkBack. Im Code heißen
+sie `l10n.<name>`, ohne `BuildContext`, damit auch Dienste ohne Oberfläche sie benutzen können (`AppLanguage`).
+
+- Nach einer Änderung an den Textdateien: `flutter gen-l10n`. Bauen und Testen erledigen das sonst selbst.
+- Eine neue Sprache braucht nur ihre Textdatei, mit `languageName` und `languageFlag`. Die Wortliste steht ab Server
+  1.0.8 in `docs/07-localization.md`, App und Weboberfläche benutzen dieselben Wörter.
+- Fehlt ein Text, gilt der englische. `test/texts_test.dart` meldet fehlende Texte, falsche Platzhalter und deutsche
+  Texte im Code, `test/languages_on_screen_test.dart` abgeschnittene Texte auf jeder Seite.
+- In der Einzahl steht die Zahl immer als Platzhalter (`one{{n} jour}`), denn im Französischen gilt sie auch für 0.
+- Der Name des Produkts kommt als `{app}` aus `ApiConfig.productName`. Den Namen unter dem Symbol auf dem Handy setzt
+  `android/app/build.gradle.kts`.
+- Nach dem Umschalten baut sich alles neu auf (`_languageChanged` in `main.dart`). Wer einen Text aufhebt, hebt
+  besser auf, wie er gebildet wird, so wie `SessionCheck.message`. Fertig gespeicherte Texte wechseln nicht mit.
+- Deutsch bleibt, was der Server oder das Handy so speichert: die Einheit `Stück` (`defaultUnit`), feste Gründe im
+  Verlauf und die Auswahl bei den Rezeptvorschlägen. Übersetzt wird erst bei der Anzeige.
+- Jede Anfrage an den Server nennt die Sprache (`Accept-Language`). Fehler unterscheidet die App am Statuscode oder
+  am `code` der Antwort, nie am Text. Server vor 1.0.8 schicken keinen `code` und antworten deutsch.
+- Die Erkennung des MHD in `lib/scan/` hängt nicht von der Sprache der App ab.
+- Ein Datum wird immer mit `formatDate` angezeigt. Ausgewählt wird es auf Englisch nur im Kalender
+  (`dateEntryMode`), denn getippt wäre `01/02/2027` nicht eindeutig.
 
 ### Regeln für die Kamera
 
