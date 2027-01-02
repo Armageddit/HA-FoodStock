@@ -10,14 +10,13 @@ String? firstEntry(String? list) {
 String brandedName(String name, String? brand) {
   final first = firstEntry(brand);
   if (first == null) return name;
-  final wanted = _words(first).join();
-  final words = _words(name);
-  for (var i = 0; i < words.length; i++) {
-    for (var j = i + 1; j <= words.length; j++) {
-      if (words.sublist(i, j).join() == wanted) return name;
-    }
-  }
-  return '$first $name';
+  final wanted = _words(first).join(), words = _words(name), all = words.join();
+  // Die Stellen zwischen den Wörtern. Jede Wortfolge einzeln zusammenzusetzen dauert bei einem
+  // sehr langen Namen viele Sekunden, und so lange steht die App.
+  var at = 0;
+  final edges = {at, for (final word in words) at += word.length};
+  final named = wanted.isNotEmpty && edges.any((i) => edges.contains(i + wanted.length) && all.startsWith(wanted, i));
+  return named ? name : '$first $name';
 }
 
 List<String> _words(String text) =>

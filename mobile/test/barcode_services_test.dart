@@ -61,6 +61,13 @@ void main() {
   Map<String, dynamic> lastBody(String path) =>
       jsonDecode(backend.sent('POST', path).last.body) as Map<String, dynamic>;
 
+  test('beim Kürzen bleibt kein halbes Emoji übrig, das lehnt der Server ab', () async {
+    for (final (i, (name, sent)) in [('${'a' * 254}\u{1F36F}', 'a' * 254), ('${'a' * 253}\u{1F36F}b', '${'a' * 253}\u{1F36F}')].indexed) {
+      await ProductService().createProduct(barcode: '1234567$i', name: name);
+      expect(lastBody('/products')['name'], sent);
+    }
+  });
+
   test('die Modelle behalten alle Barcodes, ein älterer Server nennt keine', () async {
     final product = await ProductService().getProduct(1);
     for (final HasSizes p in [

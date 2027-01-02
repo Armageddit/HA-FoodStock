@@ -1,5 +1,14 @@
 import 'product_barcode.dart';
 
+/// Ein Text von Open Food Facts, so wie ihn auch das Backend annimmt. Dort kann jeder etwas
+/// eintragen: Nach [max] Zeichen ist Schluss, und Zeilenumbrüche, Steuerzeichen und halbe Emojis
+/// werden zu einem Leerzeichen. null, wenn es kein Text ist.
+String? publicText(Object? value, {int max = 255}) => value is! String
+    ? null
+    : (value.length > max ? value.substring(0, max) : value)
+        .replaceAll(RegExp(r'[\s\p{Cc}\p{Cs}]+', unicode: true), ' ')
+        .trim();
+
 class ScanResult {
   final bool found;
   final String? source; // "local" | "openfoodfacts" | null
@@ -28,9 +37,11 @@ class ScanResult {
     product: json['product'] != null
         ? ProductSuggestion.fromJson(json['product'] as Map<String, dynamic>)
         : null,
-    suggestion: json['suggestion'] != null
-        ? ProductSuggestion.fromJson(json['suggestion'] as Map<String, dynamic>)
-        : null,
+    suggestion: switch (json['suggestion']) {
+      final Map<String, dynamic> found => ProductSuggestion.fromJson(
+          {...found, for (final key in const ['name', 'manufacturer', 'category']) key: publicText(found[key])}),
+      _ => null,
+    },
     packageSizeHint: json['package_size_hint'] as int?,
     packageSize: json['package_size'] as int?,
   );

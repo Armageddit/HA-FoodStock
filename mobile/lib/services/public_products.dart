@@ -60,12 +60,9 @@ abstract final class PublicProducts {
     if (data is! Map || data['status'] is! int) throw const FormatException('Keine Antwort von Open Food Facts');
     final item = data['product'];
     if (data['status'] != 1 || item is! Map) return null;
-    // Dort kann jeder etwas eintragen.
-    String? text(String key) => switch (item[key]) {
-          final String value => value.replaceAll(RegExp(r'\s+'), ' ').trim(),
-          _ => null,
-        };
-    final name = text('product_name'), brand = text('brands'), image = Uri.tryParse(text('image_url') ?? '');
+    String? text(String key) => publicText(item[key]);
+    final name = text('product_name'), brand = text('brands');
+    final image = Uri.tryParse(publicText(item['image_url'], max: 2000) ?? '');
     if ((name ?? '').isEmpty && (brand ?? '').isEmpty) return null;
     return ProductSuggestion(
       barcode: barcode,
@@ -83,7 +80,9 @@ abstract final class PublicProducts {
     // Nicht über `FoodStockApiClient.send`, dort kämen Anmeldung und Sprache dazu.
     final request = http.Request('GET', url)
       ..followRedirects = false
-      ..headers['User-Agent'] = '${ApiConfig.productName}/${appVersion.split('+').first}';
+      ..headers['User-Agent'] = '${ApiConfig.productName}/${appVersion.split('+').first}'
+      // Ungepackt, sonst kann aus einer kleinen Antwort eine riesige werden.
+      ..headers['Accept-Encoding'] = 'identity';
     final response = await FoodStockApiClient().httpClient.send(request).timeout(left());
     // Einen unbekannten Barcode beantwortet Open Food Facts mit 404. Eine Weiterleitung führt
     // woandershin, ihr folgt die App nicht.

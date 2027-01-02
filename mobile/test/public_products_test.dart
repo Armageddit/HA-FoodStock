@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 
 // ignore: depend_on_referenced_packages
@@ -12,10 +13,21 @@ import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
 import 'package:foodstockmobile/services/public_products.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
+
+/// Schickt alles an einen Anschluss auf diesem Rechner, über eine echte Verbindung.
+class _ToPort extends http.BaseClient {
+  _ToPort(this.port);
+  final int port;
+  final _inner = IOClient(HttpClient());
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest r) => _inner.send(
+      http.Request(r.method, r.url.replace(scheme: 'http', host: '127.0.0.1', port: port))..headers.addAll(r.headers));
+}
 
 /// Die App fragt Open Food Facts selbst. In Tests antwortet immer eine Attrappe.
 void main() {
@@ -50,8 +62,40 @@ void main() {
     final r = backend.requests.single;
     expect((r.method, r.url.scheme, r.url.host, r.url.path), ('GET', 'https', 'world.openfoodfacts.org', '/api/v2/product/$tea.json'));
     expect(r.url.queryParameters, {'fields': 'product_name,brands,categories,image_url,quantity'});
-    expect(r.headers, {'User-Agent': 'FoodStock/${appVersion.split('+').first}'});
+    expect(r.headers, {'User-Agent': 'FoodStock/${appVersion.split('+').first}', 'Accept-Encoding': 'identity'});
     expect((r.body, r.followRedirects), ('', false));
+  });
+
+  test('so kommt die Anfrage auch an: nichts Gepacktes, keine weiteren Angaben', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0), headers = <String, List<String>>{};
+    addTearDown(() => server.close(force: true));
+    server.listen((r) {
+      r.headers.forEach((name, values) => headers[name] = values);
+      r.response
+        ..write(jsonEncode({'status': 1, 'product': {'product_name': 'Tee'}}))
+        ..close();
+    });
+    FoodStockApiClient()
+      ..httpClient = _ToPort(server.port)
+      ..setAccessToken('geheim');
+    expect((await PublicProducts.find(tea))!.name, 'Tee');
+    headers.removeWhere((name, _) => name == 'host' || name == 'content-length');
+    expect(headers, {
+      'user-agent': ['FoodStock/${appVersion.split('+').first}'],
+      'accept-encoding': ['identity'],
+    });
+  });
+
+  test('zu lange und kaputte Texte werden gekürzt und gesäubert', () async {
+    const image = 'https://images.openfoodfacts.org/images/products/';
+    backend.world[tea] = {
+      'product_name': 'Gr\u0000ün \u0007 ${'Tee ' * 20000}', 'brands': '${'N' * 254}\u{1F36F}', //
+      'categories': ', ' * 500, 'image_url': '$image${'1' * 4000}.jpg', 'quantity': '12 Stück',
+    };
+    final found = (await PublicProducts.find(tea))!;
+    expect(found.name, allOf(startsWith('Gr ün Tee Tee'), hasLength(lessThanOrEqualTo(255))));
+    expect((found.manufacturer, found.packageSize), ('N' * 254, 12));
+    expect(found.remoteImageUrl, hasLength(2000));
   });
 
   test('kennt es den Barcode nicht, ist das keine fehlende Verbindung', () async {

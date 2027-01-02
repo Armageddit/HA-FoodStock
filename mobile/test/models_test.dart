@@ -23,6 +23,15 @@ void main() {
     }
   });
 
+  test('ein überlanger Name hält die App nicht auf', () {
+    final long = List.filled(1500, 'Tee').join(' '), letters = List.filled(30000, 'a').join(' ');
+    final time = Stopwatch()..start();
+    expect(brandedName(long, 'Hof'), startsWith('Hof Tee'));
+    expect(brandedName('$long Hof', 'Hof'), startsWith('Tee'), reason: 'die Marke steht ganz hinten');
+    expect(brandedName(letters, '${'a' * 15000}b'), endsWith('b $letters'));
+    expect(time.elapsed, lessThan(const Duration(seconds: 2)));
+  });
+
   group('User model', () {
     test('fromJson with full data', () {
       final json = {
@@ -86,6 +95,15 @@ void main() {
   });
 
   group('ScanResult', () {
+    test('ein Vorschlag von Open Food Facts ist so kurz und sauber, wie ihn der Server annimmt', () {
+      final found = ScanResult.fromJson({
+        'found': false,
+        'suggestion': {'name': 'Tee\u0000\n ${'sehr ' * 20000}', 'manufacturer': '${'H' * 254}\u{1F36F}', 'category': 7},
+      }).suggestion!;
+      expect(found.name, allOf(startsWith('Tee sehr sehr'), hasLength(lessThanOrEqualTo(255))));
+      expect((found.manufacturer, found.category), ('H' * 254, null));
+    });
+
     test('local product found', () {
       final result = ScanResult(
         found: true,

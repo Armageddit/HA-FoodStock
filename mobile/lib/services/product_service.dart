@@ -191,6 +191,8 @@ class ProductService {
   static String? _limit(String? value, int max) {
     final text = value?.trim();
     if (text == null || text.isEmpty) return null;
-    return text.length <= max ? text : text.substring(0, max);
+    if (text.length <= max) return text;
+    // Ein Emoji zählt doppelt. Ein halbes am Ende lehnt das Backend ab.
+    return text.substring(0, max).replaceFirst(RegExp(r'\p{Cs}$', unicode: true), '').trim();
   }
 }
