@@ -1,6 +1,7 @@
 # FoodStock Mobile
 
-Android-App (Flutter) für FoodStock. Sie spricht ausschließlich die REST-API des Backends an.
+Android-App (Flutter) für FoodStock. Sie spricht die REST-API des Backends an, und nur wenn es nicht
+erreichbar ist, für neue Produkte auch Open Food Facts.
 
 ```bash
 cd mobile
@@ -126,11 +127,41 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
   fragt die App deshalb vor der Anmeldung nach.
 - „Korrigieren“ und „Produkt entfernen“ senden zuerst, was für das Produkt wartet, und bleiben
   gesperrt, solange das nicht gelingt. Sonst würde es nach der Korrektur ein zweites Mal zählen.
-- `OfflineCache` merkt sich Produkte, Lagerorte und Bestand des eingestellten Servers. Angezeigt
-  wird dieser Stand immer mit Uhrzeit, wartende Buchungen sind eingerechnet (`stockAfter`).
+- `OfflineCache` merkt sich Produkte, Lagerorte, Bestand und Einkaufsliste des eingestellten Servers.
+  Angezeigt wird dieser Stand immer mit Uhrzeit, wartende Buchungen sind eingerechnet (`stockAfter`), auch
+  in der Ablaufliste und auf „Start“. Was nur der Server weiß, fehlt dort ohne Verbindung.
 - Beides liegt in `shared_preferences`. `SharedPreferences.getInstance` muss bleiben: Dort kehrt
   `setString` unter Android erst nach dem Schreiben der Datei zurück, bei `SharedPreferencesAsync`
   nicht.
+
+### Einkaufsliste abhaken
+
+Ein Haken geht über dieselbe Warteschlange (`Outbox.mark`), deshalb stimmt die Reihenfolge mit den
+Buchungen desselben Artikels. Er ist ein `PendingBooking` mit `listStatus` und ändert keinen Bestand.
+
+- Je Produkt wartet nur der letzte Stand. Ein neuer Haken ersetzt den alten und stellt sich hinten an.
+- Ein alter Haken darf nie nach dem Einlagern desselben Produkts ankommen, sonst gälte er für den nächsten
+  Einkauf. Hängt er fest, wartet das Einlagern dahinter, auch wenn erst der Server den Barcode zuordnet.
+- Hat ein anderes Handy inzwischen eingelagert, sieht die App das vor dem Senden an `added_at` der
+  Packungen (ab 1.0.5) und lässt den Haken weg. Weil die Uhren nicht gleich gehen müssen, zählt das erst
+  zwei Minuten nach dem Abhaken. Was das Handy selbst davor eingelagert hat, ist ausgenommen (`storedAt`).
+- 404 heißt, es steht nicht mehr auf der Liste: still weglassen. Die App fragt dafür die Liste noch
+  einmal ab, denn 404 antwortet auch ein fremder Server.
+- Haken haben keine Kennung, denn zweimal abhaken ändert nichts. Sie gehören auch keinem Benutzer.
+
+### Neue Produkte ohne den Server
+
+`PublicProducts` fragt Open Food Facts nur beim Einlagern und nur, wenn der Server nicht antwortet und das
+Handy den Barcode nicht kennt. War der Server zuletzt weg, bekommt er vorher zwei Sekunden Zeit. Antwortet er
+später doch noch, gilt seine Antwort.
+
+- Die Anfrage enthält nur den Barcode und als Kennung Name und Version der App. Sie geht nie über
+  `FoodStockApiClient.send`, dort kämen Anmeldung und Sprache dazu.
+- Nur https, nur `world.openfoodfacts.org`, keine Weiterleitung, 8 Sekunden, höchstens 256 KB, nur Barcodes
+  mit richtiger Prüfziffer. Alles, was nicht wie eine Antwort von dort aussieht, zählt als nicht erreichbar.
+- `piecesIn` liest die Packungsgröße mit denselben Regeln wie `pieces` im Backend. Die Beispiele in den
+  Tests sind auf beiden Seiten dieselben.
+- In Tests antwortet immer eine Attrappe.
 
 ### Wechsel der Serveradresse
 
@@ -224,8 +255,14 @@ davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Fel
   eigenen Ordner. Neu gefragt wird erst, wenn sich `updated_at` des Produkts ändert, und mit ETag.
 - `ProductImage` lädt nur, was zu sehen ist, und dekodiert auf die gezeigte Größe. Bilder nie mit
   `Image.network` oder in voller Größe anzeigen.
+- `ImagePreload` lädt nach dem Auffrischen fehlende und veraltete Bilder vorab, eins nach dem anderen und nur,
+  wenn gerade kein sichtbares lädt. Vor jedem Bild fragt die App Android, ob das Netz ein Datenlimit hat
+  (`Network`, `MainActivity.kt`). Dann und im Zweifel lädt sie nur, was zu sehen ist. Ein VPN kann sein Netz auch zu Hause als
+  begrenzt melden, das hängt von der VPN-App ab.
+- Vorab füllt sie den Platz nur zu vier Fünfteln, sonst verdrängte ein Bild das nächste im Kreis. Zuerst kommt,
+  was Bestand hat oder auf der Einkaufsliste steht, und nur dafür verschwinden andere.
 - Das Bild von Open Food Facts ist vor der Wahl zu sehen, beim Anlegen und auf der Produktseite (`PublicPicture`).
-  Nur diese Vorschau lädt das Handy selbst (`PublicImages`): ohne die Anmeldung des eigenen Servers, nur über https
+  Diese Vorschau lädt das Handy selbst (`PublicImages`): ohne die Anmeldung des eigenen Servers, nur über https
   und nur von openfoodfacts.org, auch nach einer Weiterleitung. Klappt sie nicht, bleibt die Wahl möglich.
 - Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
   Die Kamera der App bleibt dabei aus.

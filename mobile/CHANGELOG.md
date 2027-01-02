@@ -3,6 +3,30 @@
 Der Changelog des Servers steht in `backend/foodstock/CHANGELOG.md`. Frühere Versionen der App sind hier nicht
 aufgeführt.
 
+## 0.7.0
+
+Unterwegs ohne Verbindung nach Hause benutzbar. Am Server ändert sich nichts, es reicht 1.0.3.
+
+### Neu
+
+- **Einkaufsliste ohne Verbindung:** Die zuletzt geladene Liste steht da, mit ihrem Stand. Abhaken geht auch dann, bleibt
+  nach einem Neustart erhalten und wird gesendet, sobald der Server wieder da ist. Bis dahin steht „wartet noch“ dabei.
+- **Ablaufliste und „Start“ ohne Verbindung:** gerechnet aus dem gemerkten Bestand, mit dem heutigen Datum und ohne das,
+  was schon ausgelagert ist und noch wartet. Auch die Lagerorte lassen sich ansehen.
+- **Neue Produkte unterwegs:** Ist der Server nicht erreichbar und der Barcode auf dem Handy unbekannt, fragt die App beim
+  Einlagern selbst bei Open Food Facts. Dort kommt nur der Barcode an, dazu Name und Version der App. Gebucht wird wie
+  sonst über die Warteschlange. Gibt es das Produkt auf dem Server inzwischen, gelten dessen Name und Angaben.
+- **Produktbilder vorab:** In einem Netz ohne Datenlimit lädt die App fehlende Bilder nach und nach im Hintergrund, zuerst
+  von dem, was da ist oder auf der Einkaufsliste steht. Über mobile Daten lädt sie nur, was zu sehen ist. Dafür kommt
+  die Berechtigung dazu, den Zustand des Netzes zu sehen. Android fragt danach nicht.
+
+### Gut zu wissen
+
+- Ein alter Haken kommt nie nach dem Einlagern desselben Produkts an. Hat ein anderes Handy es inzwischen eingelagert,
+  gilt er nicht mehr. Das erkennt die App nur bei einem Server ab 1.0.5.
+- Rezeptideen brauchen weiter eine Verbindung, den Text dafür schreibt der Server.
+- Nach dem Update fehlt die Einkaufsliste ohne Verbindung, bis die App einmal beim Server war.
+
 ## 0.6.0
 
 ### Neu

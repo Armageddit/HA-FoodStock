@@ -4,7 +4,7 @@
 
 FoodStock-Mobile is the Android client for household inventory management.
 
-The mobile application must use the FoodStock Backend as its source of truth.
+The mobile application must use the FoodStock Backend as its source of truth. Only while the backend is out of reach, it also asks Open Food Facts itself about products that are new.
 
 ## Responsibilities
 
@@ -51,6 +51,14 @@ GET /scan/{barcode}
             v
         create product
 ```
+
+If the server does not answer and the phone does not know the barcode, the app asks Open Food Facts itself while
+storing. It sends only the barcode, with its own name and version as the user agent: nothing about the user, the
+server, the login or the language. The request goes via https to `world.openfoodfacts.org` only, follows no redirect,
+and has a time and a size limit. Only barcodes with a correct check digit are sent. An answer that does not look like
+Open Food Facts, such as the login page of a hotel Wi-Fi, counts as no connection. The result is a suggestion like the
+one from the server. If the server answers after all, its answer replaces the suggestion, and if the product exists
+there when the booking arrives, its own name and details are kept.
 
 A single barcode in the camera image counts at once. If there are several, the camera marks all of them. The user
 taps one or keeps it in the middle for one second, while its mark fills up. If none is in the middle for two seconds,
@@ -168,10 +176,13 @@ Dot matrix prints on cans and cartons are hard to read for ML Kit. The scanner t
 
 ## Offline Operation
 
-The app works without a connection for storing and consuming items. There is no `/sync` API:
+The app works without a connection for storing and consuming items, for the shopping list and for the list of expiring items. There is no `/sync` API:
 
 -   Bookings wait on the phone and are sent later with their original `client_operation_id`, for each product in their original order. A lost answer therefore never books twice.
--   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
+-   The last known products, stock, locations and shopping list stay readable. The app shows how old they are and includes waiting bookings.
+-   The expiring items and the counts on the start page are calculated from the last known stock with the current date. Counts that only the server knows are left out. The recipe prompt needs a connection.
+-   Ticking an item on the shopping list waits in the same queue as the bookings, so it never arrives after a later intake of the same product. Only the last state per product is kept. If another phone stored the product in the meantime, the tick is dropped. The app recognizes this by `added_at` of `GET /inventory` (FoodStock 1.0.5). It is also dropped if the product is no longer on the list.
+-   On an unmetered network, product images are loaded in advance, one after the other and behind visible ones. Images of products in stock or on the shopping list come first. The limit stays at 50 MB. On mobile data, only visible images are loaded.
 -   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
 -   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
 -   Administration, such as users, stock corrections, barcodes, merging products and changing a product image, needs a connection, and so do maintenance tasks.

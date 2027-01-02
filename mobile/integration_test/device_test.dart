@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodstockmobile/main.dart';
 import 'package:foodstockmobile/models/maintenance_task.dart';
@@ -21,16 +22,21 @@ import 'package:foodstockmobile/scan/scan_engine.dart';
 import 'package:foodstockmobile/services/api_config.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/foodstock_api_client.dart';
+import 'package:foodstockmobile/services/image_preload.dart';
 import 'package:foodstockmobile/services/inventory_service.dart';
 import 'package:foodstockmobile/services/maintenance_service.dart';
 import 'package:foodstockmobile/services/maintenance_setting.dart';
+import 'package:foodstockmobile/services/network.dart';
 import 'package:foodstockmobile/services/offline_cache.dart';
+import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/services/product_images.dart';
 import 'package:foodstockmobile/services/product_service.dart';
 import 'package:foodstockmobile/services/server_version.dart';
 import 'package:foodstockmobile/services/storage_location_service.dart';
 import 'package:foodstockmobile/services/transaction_service.dart';
 import 'package:foodstockmobile/ui/read_barcode_page.dart';
 import 'package:foodstockmobile/ui/scan_page.dart';
+import 'package:foodstockmobile/ui/shopping_list.dart';
 import 'package:foodstockmobile/ui/widgets/package_question.dart';
 import 'package:foodstockmobile/ui/widgets/product_barcodes.dart';
 import 'package:foodstockmobile/ui/widgets/product_image.dart';
@@ -39,6 +45,7 @@ import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'synthetic_frames.dart';
@@ -90,6 +97,9 @@ class _Relay {
   final ServerSocket _door;
   final _open = <Socket>{};
   _Link _link = _Link.up;
+
+  /// Was sich beim Server ändern sollte, in der Reihenfolge der Ankunft: „PATCH /shopping-list/5“.
+  final changes = <String>[];
   _Relay._(this._door) {
     _door.listen(_accept);
   }
@@ -129,9 +139,35 @@ class _Relay {
       }
     }
 
-    app.listen(backend.add, onError: end, onDone: end);
+    app.listen((data) {
+      final request = RegExp(r'^(POST|PATCH) (\S+)').firstMatch(latin1.decode(data.take(200).toList()));
+      if (request != null) changes.add(request[0]!);
+      backend.add(data);
+    }, onError: end, onDone: end);
     // Die Anfrage ist angekommen, die Antwort geht verloren.
     backend.listen((data) => _link == _Link.losesAnswers ? end() : app.add(data), onError: end, onDone: end);
+  }
+}
+
+/// Steht für Open Food Facts. Alles andere geht weiter wie sonst, echte Anfragen dorthin gibt es nicht.
+class _FakeWorld extends http.BaseClient {
+  final http.Client inner;
+
+  /// Name zum Barcode.
+  final Map<String, String> names;
+  final asked = <Uri>[];
+  _FakeWorld(this.inner, this.names);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!request.url.host.endsWith('openfoodfacts.org')) return inner.send(request);
+    asked.add(request.url);
+    final name = names[request.url.pathSegments.last.split('.').first];
+    final answer = {
+      'status': name == null ? 0 : 1,
+      if (name != null) 'product': {'product_name': name, 'brands': 'Nordwind', 'quantity': '6 x 20 g'},
+    };
+    return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(answer))), name == null ? 404 : 200);
   }
 }
 
@@ -1082,6 +1118,175 @@ void main() {
     _SceneDriver.frames = 0;
     await openTab(t, 'Scannen');
     await wait(t, () => _SceneDriver.frames >= 3, 'danach wieder Bilder auf der Scan-Seite');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  /// Die Zahl im Feld [label] auf „Start“.
+  int count(WidgetTester t, String label) => [
+        for (final e in find.descendant(of: find.widgetWithText(ListTile, label), matching: find.byType(Text)).evaluate())
+          ?int.tryParse((e.widget as Text).data ?? ''),
+      ].single;
+
+  /// Beendet die App und öffnet sie ohne Verbindung wieder. Im Speicher bleibt nichts.
+  Future<void> restartOffline(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+    SharedPreferences.resetStatic();
+    Outbox.restart();
+    await t.pumpWidget(const FoodStockApp());
+    await wait(t, () => sees('Ohne Verbindung weiter'), 'Start ohne Verbindung', 30);
+    await tapOn(t, find.text('Ohne Verbindung weiter'));
+    await wait(t, () => seesPart('Keine Verbindung. Stand von'), 'gemerkter Stand auf „Start“', 30);
+  }
+
+  testWidgets('14 Ohne Verbindung: „Start“, Ablauf und Einkaufsliste, abhaken, neu starten, senden', (t) async {
+    final relay = await _Relay.start();
+    addTearDown(relay.close);
+    await startApp(t, relay.url);
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, code = _ean(run, 7), name = 'Einkauf $run';
+    final now = DateTime.now(), yesterday = DateTime(now.year, now.month, now.day - 1);
+    final place = await StorageLocationService().create('Korb $run');
+    final id = (await ProductService().createProduct(barcode: code, name: name, defaultStorageLocationId: place.id)).id;
+    // Mindestbestand 5: So bleibt es auch nach dem Einlagern von einem Stück auf der Liste.
+    await ProductService().updateProduct(id, name: name, manufacturer: '', category: '', barcode: code, //
+        unit: 'Stück', defaultStorageLocationId: place.id, minimumStock: 5, idealStock: null);
+    await InventoryService().add(productId: id, quantity: 1, expirationDate: yesterday, operationId: const Uuid().v4());
+    await openTab(t, 'Optionen');
+    await openTab(t, 'Start');
+    const labels = ['Lebensmittel gesamt', 'Abgelaufen', 'Dringend (bis 3 Tage)', 'Bald (4 bis 7 Tage)', 'Einkaufsliste'];
+    await t.pump(const Duration(seconds: 2));
+    final online = {for (final l in labels) l: count(t, l)};
+    await OfflineCache.refresh();
+
+    /// Der Stand beim Server, an App und Zwischenserver vorbei. null, wenn es nicht auf der Liste steht.
+    Future<String?> onServer() async {
+      final answer = await http.get(Uri.parse('$_url/shopping-list'),
+          headers: {'Authorization': 'Bearer ${FoodStockApiClient().accessToken}'});
+      expect(answer.statusCode, 200);
+      return (jsonDecode(answer.body) as List).where((e) => e['product_id'] == id).singleOrNull?['status'] as String?;
+    }
+
+    expect(await onServer(), isNot(anyOf(isNull, 'purchased')));
+    relay.link = _Link.down;
+    await restartOffline(t);
+    expect({for (final l in labels) l: count(t, l)}, online, reason: 'dieselben Zahlen wie mit Verbindung');
+    await tapOn(t, find.text('Abgelaufen'));
+    await wait(t, () => sees(name), 'Ablaufliste ohne Verbindung', 30);
+    await t.tap(find.byType(BackButton));
+    await t.pump(const Duration(seconds: 1));
+
+    Finder line() => find.widgetWithText(CheckboxListTile, name);
+    bool? ticked() => t.widget<CheckboxListTile>(line()).value;
+    Future<void> openList() async {
+      await tapOn(t, find.text('Einkaufsliste'));
+      await wait(t, () => seesPart('Keine Verbindung. Stand von'), 'Einkaufsliste ohne Verbindung', 30);
+      await t.scrollUntilVisible(line(), 200,
+          scrollable: find.descendant(of: find.byType(ShoppingListPage), matching: find.byType(Scrollable)).first);
+    }
+
+    await openList();
+    await tapOn(t, line());
+    await wait(t, () => seesPart('wartet noch'), 'Haken wartet');
+    expect(ticked(), isTrue);
+    await restartOffline(t);
+    expect(count(t, 'Einkaufsliste'), online['Einkaufsliste']! - 1);
+    await openList();
+    expect(ticked(), isTrue, reason: 'der Haken übersteht einen Neustart');
+    _log('Ohne Verbindung abgehakt, auch nach einem Neustart zu sehen');
+    await t.tap(find.byType(BackButton));
+    await t.pump(const Duration(seconds: 1));
+
+    await openTab(t, 'Scannen');
+    await typeEan(t, code, mode: 'Einlagern');
+    await wait(t, () => sees('Ohne MHD'), 'MHD-Schritt', 30);
+    await tapOn(t, find.text('Ohne MHD'));
+    await wait(t, () => seesPart('aktuell 1 im Bestand'), 'bekannt', 30);
+    await tapOn(t, find.text('1 Stück einlagern'));
+    await wait(t, () => sees('2 Buchungen warten'), 'Einlagern wartet', 30);
+    await tapOn(t, find.text('2 Buchungen warten'));
+    await wait(t, () => sees('$name abgehakt') && sees('Jetzt senden'), 'Liste der wartenden Buchungen', 30);
+    relay.changes.clear();
+    relay.link = _Link.up;
+    await tapOn(t, find.text('Jetzt senden'));
+    await wait(t, () => sees('Alles gesendet, nichts wartet mehr.'), 'gesendet', 30);
+    expect(relay.changes, ['PATCH /shopping-list/$id', 'POST /inventory'], reason: 'der Haken vor dem Einlagern');
+    expect(await onServer(), 'purchased');
+    _log('Haken und Einlagern in der richtigen Reihenfolge gesendet');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('15 Neues Produkt ohne den Server: Die App fragt selbst, hier eine Attrappe', (t) async {
+    final relay = await _Relay.start();
+    addTearDown(relay.close);
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000, code = _ean(run, 8), other = _ean(run, 9);
+    final api = FoodStockApiClient(), real = api.httpClient, world = _FakeWorld(real, {code: 'Riegel $run'});
+    api.httpClient = world;
+    addTearDown(() => api.httpClient = real);
+    await startApp(t, relay.url);
+    await ServerVersion.refresh();
+    await StorageLocationService().create('Regal $run');
+    await OfflineCache.refresh();
+    relay.link = _Link.down;
+    await openTab(t, 'Scannen');
+    await typeEan(t, other, mode: 'Einlagern');
+    await wait(t, () => sees('Ohne MHD'), 'MHD-Schritt', 30);
+    await tapOn(t, find.text('Ohne MHD'));
+    await wait(t, () => seesPart('Open Food Facts kennt diesen Barcode nicht.'), 'dort unbekannt', 30);
+    await typeEan(t, code, mode: 'Einlagern');
+    await wait(t, () => sees('Ohne MHD'), 'MHD-Schritt', 30);
+    await tapOn(t, find.text('Ohne MHD'));
+    await wait(t, () => seesPart('Der Vorschlag kommt direkt von Open Food Facts.'), 'Vorschlag', 30);
+    expect(t.widget<TextField>(find.widgetWithText(TextField, 'Produkt')).controller!.text, 'Riegel $run');
+    expect(world.asked.map((u) => '${u.scheme}://${u.host}').toSet(), {'https://world.openfoodfacts.org'});
+    if (ServerVersion.hasPackageSize) {
+      expect(seesPart('Laut Open Food Facts sind es 6'), isTrue);
+      await tapOn(t, find.descendant(of: find.byType(PackageQuestion), matching: find.text('6')));
+      await t.pump(const Duration(milliseconds: 700));
+    }
+    await tapOn(t, find.byType(DropdownButton<int>));
+    await t.pump(const Duration(milliseconds: 700));
+    await tapOn(t, find.text('Regal $run').last);
+    await t.pump(const Duration(milliseconds: 700));
+    await tapOn(t, find.textContaining(RegExp(r'^\d+ Stück einlagern$')));
+    await wait(t, () => sees('1 Buchung wartet'), 'wartet', 30);
+    final quantity = Outbox().waiting.single.quantity;
+    relay.link = _Link.up;
+    await tapOn(t, find.text('1 Buchung wartet'));
+    await wait(t, () => sees('Jetzt senden') || seesPart('Alles gesendet'), 'Liste der wartenden Buchungen', 30);
+    if (sees('Jetzt senden')) await tapOn(t, find.text('Jetzt senden'));
+    await wait(t, () => seesPart('Alles gesendet'), 'gesendet', 30);
+    final product = (await ProductService().getProducts()).singleWhere((p) => p.barcode == code);
+    expect((product.name, product.manufacturer), ('Riegel $run', 'Nordwind'));
+    expect((await InventoryService().getInventoryForProduct(product.id)).single.quantity, quantity);
+    _log('Neues Produkt ohne Server vorgeschlagen und danach angelegt');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('16 Produktbilder vorab laden, wenn das Netz kein Datenlimit hat', (t) async {
+    await startApp(t, _url);
+    await ServerVersion.refresh();
+    if (!ServerVersion.isRecent) return markTestSkipped('braucht Backend ${ServerVersion.needed}');
+    final metered = await const MethodChannel('foodstock/network').invokeMethod<bool>('isMetered');
+    expect(metered, isNotNull, reason: 'Android gibt Auskunft über das Netz');
+    _log('Netz mit Datenlimit: $metered');
+    final run = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final id = (await ProductService().createProduct(barcode: _ean(run, 1), name: 'Vorab $run')).id;
+    final drawing = ui.PictureRecorder();
+    Canvas(drawing).drawColor(Colors.orange, BlendMode.src);
+    final png = (await (await drawing.endRecording().toImage(600, 400)).toByteData(format: ui.ImageByteFormat.png))!;
+    await ProductService().uploadImage(id, png.buffer.asUint8List());
+    final file = File('${ProductImages.root.path}/${Uri.encodeComponent(ApiConfig.baseUrl)}/$id');
+    for (final free in [false, true]) {
+      Network.ask = () async => free;
+      await OfflineCache.refresh();
+      await ImagePreload.run();
+      expect(file.existsSync(), free, reason: 'nur ohne Datenlimit');
+    }
+    Network.ask = Network.askAndroid;
+    _log('Bild vorab geladen, ohne es anzusehen');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));
   });
