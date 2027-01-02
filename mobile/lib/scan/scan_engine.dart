@@ -214,6 +214,7 @@ class ScanEngine {
       final photo = await CameraFrame.fromPhoto(await File(path).readAsBytes());
       for (final filter in dotFilters) {
         final (reading, :text, spots: _) = await _readDate(photo, filter);
+        if (text.startsWith(unclearMark)) return DateCapture(reading: null, text: text);
         if (_completeness(reading) > _completeness(best.reading)) best = DateCapture(reading: reading, text: text);
       }
     } catch (e) {

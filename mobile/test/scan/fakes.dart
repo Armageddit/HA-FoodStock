@@ -82,6 +82,7 @@ class FakeRecognizer implements FrameRecognizer {
   List<BarcodeHit>? nextHits;
   String nextText = '';
   String? filteredText; // was nur mit einem Filter für Punktschrift zu lesen ist
+  final nextTexts = <String>[]; // der Reihe nach, geht [nextText] und [filteredText] vor
   List<Spot> nextSpots = const [];
   bool hang = false;
   int calls = 0;
@@ -104,7 +105,10 @@ class FakeRecognizer implements FrameRecognizer {
   Future<({String text, List<Spot> spots})> text(CameraFrame frame) async {
     frames.add(frame);
     if (slow > Duration.zero) await Future<void>.delayed(slow);
-    return _answer((text: frame.scaleX == 1 && frame.scaleY == 1 ? nextText : filteredText ?? nextText, spots: nextSpots));
+    final text = nextTexts.isNotEmpty
+        ? nextTexts.removeAt(0)
+        : frame.scaleX == 1 && frame.scaleY == 1 ? nextText : filteredText ?? nextText;
+    return _answer((text: text, spots: nextSpots));
   }
 
   @override

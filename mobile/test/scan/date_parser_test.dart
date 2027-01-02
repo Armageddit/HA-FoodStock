@@ -343,12 +343,17 @@ void main() {
       return null;
     }
 
-    test('unklare Bilder sprechen gegen jedes Datum', () {
+    test('nach einem unklaren Bild zählt bis zum Neubeginn kein Datum', () {
       // ML Kit liefert die Zeilen nicht in jedem Bild in derselben Reihenfolge.
       for (final pattern in ['UUUUUUUUUW', 'UUUUW', 'UUW', 'UW']) {
         expect(feed(pattern), isNull, reason: pattern);
       }
-      expect(feed('R', first: 'U'), ('R', 6), reason: 'ein einzelnes hält nicht lange auf');
+      expect(feed('W', first: 'U'), isNull, reason: 'auch nicht, wenn es danach lange eindeutig aussieht');
+
+      final vote = DateVote()..add(null, unclear: true);
+      expect([for (var i = 0; i < 40; i++) ?vote.add(dates['R'])], isEmpty);
+      vote.reset();
+      expect([vote.add(dates['R']), vote.add(dates['R'])], [null, dates['R']]);
     });
 
     test('bleibt es dabei, gibt es kein Ergebnis', () {
