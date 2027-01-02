@@ -182,6 +182,7 @@ class ScanEngine {
   /// Auslöser: wertet die nächsten Bilder sofort aus, ohne auf mehrere
   /// übereinstimmende Lesungen oder ein ruhiges Bild zu warten.
   Future<DateCapture> captureDate() async {
+    final unclear = _vote.unclear; // [target] vergisst es gleich
     target = ScanTarget.none;
     final round = _round;
     DateCapture? best;
@@ -195,8 +196,8 @@ class ScanEngine {
       }
       final cut = frame.crop(area);
       final (reading, :text, spots: _) = await _readDate(cut, _filters[i % _filters.length]);
-      // Das nächste Bild könnte sonst das falsche der beiden Daten ergeben.
-      if (text.startsWith(unclearMark)) return DateCapture(reading: null, text: text, preview: cut.toPng());
+      // Dieses oder das nächste Bild könnte sonst das falsche der beiden Daten ergeben.
+      if (unclear || text.startsWith(unclearMark)) return DateCapture(reading: null, text: text, preview: cut.toPng());
       if (best == null || _completeness(reading) > _completeness(best.reading)) {
         best = DateCapture(reading: reading, text: text, preview: cut.toPng());
       }

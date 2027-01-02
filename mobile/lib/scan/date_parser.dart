@@ -839,6 +839,9 @@ class DateVote {
   /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
   bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGapStill;
 
+  /// Ob seit [reset] ein unklares Bild dabei war.
+  bool get unclear => _unclear;
+
   void reset() {
     _recent.clear();
     _unclear = false;
