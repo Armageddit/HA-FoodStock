@@ -30,13 +30,14 @@ abstract final class OfflineCache {
 
   /// Lädt eine Liste vom Server und merkt sie sich.
   static Future<List<dynamic>> fetch(String path) async {
-    final server = ApiConfig.baseUrl, marks = _marks;
+    final server = ApiConfig.baseUrl, changes = _changes;
     final list = await FoodStockApiClient().getJson(path);
     if (list is! List<dynamic> || list.any((e) => e is! Map<String, dynamic>)) {
       throw FoodStockApiException(200, l10n.unexpectedAnswer(app: ApiConfig.productName));
     }
-    // Kam währenddessen ein Haken beim Server an, fehlt er in dieser Antwort vielleicht noch.
-    final old = path == shopping && marks != _marks;
+    // Kam währenddessen ein Haken oder eine Buchung beim Server an, fehlt das in dieser Antwort
+    // vielleicht noch. Nach einer Buchung wird die Einkaufsliste ohnehin neu geladen.
+    final old = path == shopping && changes != _changes;
     if (server == ApiConfig.baseUrl && !old) await _write(path, server, DateTime.now(), list);
     return list;
   }
@@ -151,12 +152,12 @@ abstract final class OfflineCache {
     ]..sort((a, b) => order(a).compareTo(order(b))));
   }
 
-  /// Zählt die Haken, die der Server bestätigt hat.
-  static int _marks = 0;
+  /// Zählt die Haken und Buchungen, die der Server bestätigt hat.
+  static int _changes = 0;
 
   /// Merkt sich einen bestätigten Haken auf der Einkaufsliste.
   static Future<void> rememberMark(int productId, String status, String server) async {
-    _marks++;
+    _changes++;
     final known = await _read(shopping, server);
     if (known == null) return;
     await _write(shopping, server, known.$2, [
@@ -173,6 +174,7 @@ abstract final class OfflineCache {
   /// Dann wird neu geladen.
   static Future<void> apply(PendingBooking b, int? total,
       List<InventoryEntry> Function(List<InventoryEntry>, PendingBooking) booking) async {
+    _changes++;
     if (total != null) await _rememberStock(b, total);
     final known = _parse(await _read(inventory, b.server), InventoryEntry.fromJson);
     if (known == null) return;

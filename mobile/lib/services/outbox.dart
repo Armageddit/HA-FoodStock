@@ -297,7 +297,7 @@ class Outbox extends ChangeNotifier {
   // ─── Haken auf der Einkaufsliste ─────────────────────────────────────
 
   /// Packungen beim Server, bevor in diesem Durchgang der erste wartende Haken gesendet wurde.
-  List<InventoryEntry>? _before;
+  (String server, List<InventoryEntry>)? _before;
 
   Future<void> _sendMark(PendingBooking b) async {
     _sameServer(b);
@@ -310,8 +310,8 @@ class Outbox extends ChangeNotifier {
       if (e.statusCode != 404) rethrow;
       // Es steht nicht mehr auf der Liste. Das muss FoodStock selbst sagen, denn mit 404
       // antwortet auch ein fremder Server.
-      final list = await OfflineCache.fetch(OfflineCache.shopping);
       _sameServer(b);
+      final list = await OfflineCache.fetch(OfflineCache.shopping);
       if (list.any((i) => i['product_id'] == id)) rethrow;
       return;
     }
@@ -322,11 +322,11 @@ class Outbox extends ChangeNotifier {
   /// der Einkauf erledigt. Steht es jetzt wieder auf der Liste, gälte der alte Haken sonst für
   /// den nächsten. Vor 1.0.5 nennt der Server den Tag des Einlagerns nicht.
   Future<bool> _isOutdated(PendingBooking b) async {
-    final stock = _before ??= await _inventory.getInventory();
+    if (_before?.$1 != b.server) _before = (b.server, await _inventory.getInventory());
     final own = b.storedAt, since = own != null && own.isAfter(b.createdAt) ? own : b.createdAt;
     // Etwas Spielraum, falls die Uhren nicht gleich gehen.
     final limit = since.add(const Duration(minutes: 2));
-    return stock.any((e) => e.productId == b.productId && (e.added?.isAfter(limit) ?? false));
+    return _before!.$2.any((e) => e.productId == b.productId && (e.added?.isAfter(limit) ?? false));
   }
 
   /// Was auf diesem Handy vor dem Abhaken eingelagert war und erst jetzt ankommt, macht den

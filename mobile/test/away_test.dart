@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,7 +8,9 @@ import 'package:foodstockmobile/main.dart';
 import 'package:foodstockmobile/models/pending_booking.dart';
 import 'package:foodstockmobile/services/auth_service.dart';
 import 'package:foodstockmobile/services/maintenance_setting.dart';
+import 'package:foodstockmobile/services/offline_cache.dart';
 import 'package:foodstockmobile/services/outbox.dart';
+import 'package:foodstockmobile/ui/widgets/waiting_bookings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_backend.dart';
@@ -252,6 +255,20 @@ void main() {
       expect(field('Rezeptideen'), findsNothing, reason: 'den Text dafür schreibt der Server');
       await close(t);
     });
+
+    for (final path in [OfflineCache.inventory, OfflineCache.shopping, OfflineCache.locations, OfflineCache.maintenance]) {
+      testWidgets('der Stand ist der älteste Teil, auch bei $path', (t) async {
+        fill();
+        await MaintenanceSetting.save(true);
+        await start(t);
+        final old = DateTime(2026, 12, 30, 8, 15), saved = await SharedPreferences.getInstance();
+        final data = jsonDecode(saved.getString('cache$path')!) as Map<String, dynamic>;
+        await saved.setString('cache$path', jsonEncode({...data, 'time': old.toIso8601String()}));
+        await restartAway(t);
+        expect(find.text('Keine Verbindung. Stand von ${formatMoment(old)}.'), findsOneWidget);
+        await close(t);
+      });
+    }
 
     testWidgets('rechnet ein, was noch wartet', (t) async {
       fill();

@@ -308,6 +308,71 @@ void main() {
     expect(changes(), ['/shopping-list/1 purchased']);
   });
 
+  group('wechselt die Adresse mitten im Senden:', () {
+    List<String> hosts() => [for (final r in backend.requests) if (r.method == 'PATCH') r.url.host];
+
+    /// Zurück auf dem alten Server kommt der Haken an.
+    Future<void> arrivesAtHome() async {
+      expect([Outbox().waiting, Outbox().elsewhere.length], [isEmpty, 1], reason: 'er wartet auf seinen Server');
+      backend.requests.clear();
+      await ApiConfig.setBaseUrl(home);
+      await Outbox().flush();
+      expect([hosts(), Outbox().waiting], [['zuhause'], isEmpty]);
+    }
+
+    test('vor dem Haken geht er nicht an den neuen', () async {
+      await away(() => mark(milkItem));
+      final slow = backend.slowReads['/inventory'] = Completer();
+      final sending = Outbox().flush();
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl(elsewhere);
+      slow.complete();
+      await sending;
+      expect(hosts(), isEmpty);
+      await arrivesAtHome();
+    });
+
+    test('nach einem 404 entscheidet nicht die Liste des neuen', () async {
+      await away(() => mark(milkItem));
+      backend
+        ..hold = Completer()
+        ..answers['/shopping-list/1'] = (404, {'detail': 'Not Found'});
+      final sending = Outbox().flush(), list = [...backend.shopping];
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl(elsewhere);
+      backend
+        ..shopping.clear()
+        ..hold!.complete()
+        ..hold = null;
+      await sending;
+      backend
+        ..shopping.addAll(list)
+        ..answers.clear();
+      await arrivesAtHome();
+    });
+
+    test('zwischen zwei Haken zählt für den zweiten der Bestand des neuen', () async {
+      await away(() => mark(milkItem));
+      await ApiConfig.setBaseUrl(elsewhere);
+      await away(() => mark(riceItem));
+      await age(const Duration(hours: 5));
+      await ApiConfig.setBaseUrl(home);
+      backend
+        ..stockUp(2, 1, null, added: serverTime(const Duration(hours: 2)))
+        ..hold = Completer();
+      final sending = Outbox().flush();
+      await pumpEventQueue();
+      await ApiConfig.setBaseUrl(elsewhere);
+      backend
+        ..inventory.clear()
+        ..hold!.complete()
+        ..hold = null;
+      await sending;
+      expect([for (final r in backend.requests) if (r.method == 'PATCH') '${r.url.host}${r.url.path}'],
+          ['zuhause/shopping-list/1', 'woanders/shopping-list/2']);
+    });
+  });
+
   test('ändert weder den Bestand noch hält er Änderungen am Produkt auf', () async {
     backend.stockUp(1, 3, null);
     await OfflineCache.refresh();
@@ -337,6 +402,20 @@ void main() {
       slow.complete();
       await old;
       expect(await remembered(1), 'purchased');
+    });
+
+    test('ein Abruf, der vor dem Einlagern begann, bringt das Produkt nicht zurück', () async {
+      backend.products.first['minimum_stock'] = 1;
+      final slow = backend.slowReads['/shopping-list'] = Completer(), before = [...backend.shopping];
+      final old = ShoppingService().getItems();
+      await pumpEventQueue();
+      backend.slowReads.clear();
+      expect(await Outbox().book(store(milk, product: 1)), BookingResult.sent);
+      await pumpEventQueue();
+      backend.shopping.insert(0, before.first); // So war es, als die Anfrage ankam.
+      slow.complete();
+      expect(await old, hasLength(2));
+      expect((await OfflineCache.readShopping())!.$1.map((i) => i.name), ['Reis']);
     });
 
     test('ist nach jeder Buchung frisch', () async {
