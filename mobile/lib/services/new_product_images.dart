@@ -20,7 +20,7 @@ class ImageJob {
   /// Kennung der Buchung, zu der es gehört.
   final String id;
   final String server;
-  final int productId;
+  int productId;
   final String title;
 
   /// Datei mit dem eigenen Foto. null: Der Server holt es bei Open Food Facts.
@@ -191,6 +191,20 @@ class ImageQueue extends ChangeNotifier {
     await flush();
   }
 
+  /// Nach dem Zusammenführen: Das Bild zu [gone] gehört jetzt zu [id]. Abgelehnt wurde
+  /// es vielleicht nur, weil es [gone] nicht mehr gibt, also noch einmal versuchen.
+  Future<void> moveTo(int id, {required int gone}) async {
+    await _load();
+    final moved = [for (final j in _here) if (j.productId == gone) j];
+    if (moved.isEmpty) return;
+    for (final job in moved) {
+      job.productId = id;
+      if (!job.denied) job.error = null;
+    }
+    await _save();
+    unawaited(flush());
+  }
+
   /// Der Nutzer verzichtet auf das Bild.
   Future<void> dismiss(ImageJob job) => _remove(job);
 
@@ -220,9 +234,10 @@ class ImageQueue extends ChangeNotifier {
         final job = _here.where((j) => j.error == null && !skipped.contains(j)).firstOrNull;
         if (job == null) break;
         notifyListeners();
+        final id = job.productId;
         Product? product;
         try {
-          product = await _products.getProduct(job.productId);
+          product = await _products.getProduct(id);
           // Hat es schon eins, war jemand anders schneller, oder nur die Antwort ging verloren.
           if (product.imageVersion == null) product = await _send(job);
           await OfflineCache.remember(ProductSuggestion.fromJson(product.toJson()), server: job.server);
@@ -236,6 +251,7 @@ class ImageQueue extends ChangeNotifier {
             continue;
           }
           if (e.statusCode < 400 || e.isUnauthorized) break;
+          if (job.productId != id) continue; // Inzwischen umgezogen, die Ablehnung galt dem alten.
           job
             ..error = e.message
             ..denied = e.statusCode == 403;

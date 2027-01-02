@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodstockmobile/scan/camera_frame.dart';
 import 'package:foodstockmobile/scan/date_parser.dart';
 import 'package:foodstockmobile/scan/scan_camera.dart';
 import 'package:foodstockmobile/scan/scan_engine.dart';
+import 'package:foodstockmobile/scan/text_layout.dart' show unclearMark;
 
 import 'fakes.dart';
 
@@ -225,13 +229,132 @@ void main() {
       await finish(t);
     });
 
+    group('Bilder, die während der Erkennung kommen', () {
+      testWidgets('nach einem Bild geht es gleich mit dem neuesten weiter', (t) async {
+        camera.start();
+        await pass(t, const Duration(milliseconds: 300));
+        ocr.slow = const Duration(milliseconds: 250);
+        engine.target = ScanTarget.date;
+        for (var i = 0; i < 3; i++) {
+          hw.picture = CameraFrame(nv21: blankFrame.nv21, width: 160, height: 80, rotation: i * 90);
+          hw.frame();
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(ocr.frames.map((f) => f.rotation), [0, 180], reason: 'das mittlere Bild ist überholt');
+        hw.frame();
+        await finish(t);
+        expect(ocr.frames, hasLength(2), reason: 'nach dem Schließen keines mehr');
+      });
+
+      testWidgets('beim Barcode zählt erst das nächste', (t) async {
+        camera.start();
+        await pass(t, const Duration(milliseconds: 300));
+        ocr.slow = const Duration(milliseconds: 250);
+        engine.target = ScanTarget.barcode;
+        for (var i = 0; i < 3; i++) {
+          hw.frame();
+        }
+        await pass(t, const Duration(milliseconds: 600));
+        expect(ocr.calls, 1);
+        hw.frame();
+        await pass(t, const Duration(milliseconds: 300));
+        expect(ocr.calls, 2);
+        await finish(t);
+      });
+
+      testWidgets('ein Bild von vor dem Umschalten zählt nicht mehr', (t) async {
+        camera.start();
+        await pass(t, const Duration(milliseconds: 300));
+        ocr.slow = const Duration(milliseconds: 250);
+        engine.target = ScanTarget.date;
+        hw
+          ..frame()
+          ..frame();
+        engine.target = ScanTarget.barcode;
+        engine.target = ScanTarget.date;
+        await t.pump(const Duration(milliseconds: 300));
+        expect(ocr.frames, hasLength(1));
+        await finish(t);
+      });
+    });
+
+    testWidgets('ist die Zuordnung der Zeilen unklar, kommt auch später kein falsches Datum', (t) async {
+      camera.start();
+      await pass(t, const Duration(milliseconds: 300));
+      DateCapture? found;
+      engine
+        ..onDate = ((d) => found = d)
+        ..target = ScanTarget.date;
+      for (var i = 0; i < 40; i++) {
+        ocr.nextText = i % 5 == 4 ? 'haltbar bis\n12.30' : '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+        await pass(t, const Duration(milliseconds: 100), frames: true);
+      }
+      expect(found, isNull);
+      expect(ocr.frames.length, greaterThan(30));
+
+      DateCapture? shot;
+      ocr.nextText = '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+      engine.captureDate().then((c) => shot = c);
+      await pass(t, const Duration(milliseconds: 200), frames: true);
+      ocr.nextText = 'haltbar bis\n12.30';
+      await pass(t, const Duration(seconds: 2), frames: true);
+      expect(shot!.reading, isNull);
+      expect(shot!.text, startsWith(unclearMark));
+      await finish(t);
+    });
+
+    testWidgets('nach einem unklaren Bild liefert auch der Auslöser kein Datum, erst der Neubeginn', (t) async {
+      camera.start();
+      await pass(t, const Duration(milliseconds: 300));
+      engine
+        ..onDate = ((_) {})
+        ..target = ScanTarget.date;
+      ocr.nextText = '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+      await pass(t, const Duration(milliseconds: 300), frames: true);
+
+      DateCapture? shot;
+      Future<void> shoot() async {
+        shot = null;
+        engine.captureDate().then((c) => shot = c);
+        await pass(t, const Duration(seconds: 2), frames: true);
+      }
+
+      ocr.nextText = 'haltbar bis\n12.30';
+      await shoot();
+      expect(shot!.reading, isNull);
+      engine.target = ScanTarget.date;
+      ocr.nextText = 'haltbar bis\n20.06.2031';
+      await shoot();
+      expect(shot!.reading?.date, DateTime(2031, 6, 20));
+      await finish(t);
+    });
+
+    testWidgets('auch bei einem Foto zählt dann kein Datum', (t) async {
+      await t.runAsync(() async {
+        final folder = await Directory.systemTemp.createTemp('foto');
+        final photo = await File('${folder.path}/mhd.png').writeAsBytes(blankFrame.toPng());
+        const wrong = 'haltbar bis\n12.30', unclear = '$unclearMark\nhaltbar bis\n20.06.2031\n12.30';
+        for (final at in [0, 1, 3]) {
+          ocr.nextTexts
+            ..clear()
+            ..addAll([for (var i = 0; i < 4; i++) i == at ? unclear : wrong]);
+          expect((await engine.readDateFromPhoto(photo.path)).reading, isNull, reason: 'unklar in Lesung $at');
+        }
+        ocr.nextTexts
+          ..clear()
+          ..addAll(['', 'haltbar bis\n20.06.2031', '', '']);
+        expect((await engine.readDateFromPhoto(photo.path)).reading?.date, DateTime(2031, 6, 20));
+        await folder.delete(recursive: true);
+      });
+    });
+
     testWidgets('Auslöser liefert auch ohne Datum ein Ergebnis', (t) async {
       camera.start();
       await pass(t, const Duration(milliseconds: 300));
       ocr.nextText = 'unleserlich';
       DateCapture? shot;
       engine.captureDate().then((c) => shot = c);
-      await pass(t, const Duration(seconds: 1), frames: true);
+      await pass(t, const Duration(milliseconds: 1200), frames: true); // zwei Bilder je Filter
       expect(shot!.reading, isNull);
       expect(shot!.text, 'unleserlich');
       await finish(t);

@@ -20,9 +20,10 @@ class FakeHardware {
   int requests = 0;
   void Function()? afterRequest;
   FakeDriver? current;
+  CameraFrame picture = blankFrame;
 
   CameraDriver create() => current = FakeDriver(this);
-  void frame() => current!._onFrame?.call(blankFrame);
+  void frame([CameraFrame? frame]) => current!._onFrame?.call(frame ?? picture);
 }
 
 class FakeDriver implements CameraDriver {
@@ -81,9 +82,12 @@ class FakeRecognizer implements FrameRecognizer {
   List<BarcodeHit>? nextHits;
   String nextText = '';
   String? filteredText; // was nur mit einem Filter für Punktschrift zu lesen ist
+  final nextTexts = <String>[]; // der Reihe nach, geht [nextText] und [filteredText] vor
   List<Spot> nextSpots = const [];
   bool hang = false;
   int calls = 0;
+  final frames = <CameraFrame>[]; // alle gelesenen Bilder
+  Duration slow = Duration.zero;
 
   Future<T> _answer<T>(T value) {
     calls++;
@@ -91,11 +95,22 @@ class FakeRecognizer implements FrameRecognizer {
   }
 
   @override
-  Future<List<BarcodeHit>> barcodes(CameraFrame frame) => _answer(
-      nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
+  Future<List<BarcodeHit>> barcodes(CameraFrame frame) async {
+    if (slow > Duration.zero) await Future<void>.delayed(slow);
+    return _answer(
+        nextHits ?? [if (nextBarcode != null) BarcodeHit(nextBarcode!, const Rect.fromLTRB(0.3, 0.4, 0.7, 0.6))]);
+  }
+
   @override
-  Future<({String text, List<Spot> spots})> text(CameraFrame frame) =>
-      _answer((text: frame.scaleY == 1 ? nextText : filteredText ?? nextText, spots: nextSpots));
+  Future<({String text, List<Spot> spots})> text(CameraFrame frame) async {
+    frames.add(frame);
+    if (slow > Duration.zero) await Future<void>.delayed(slow);
+    final text = nextTexts.isNotEmpty
+        ? nextTexts.removeAt(0)
+        : frame.scaleX == 1 && frame.scaleY == 1 ? nextText : filteredText ?? nextText;
+    return _answer((text: text, spots: nextSpots));
+  }
+
   @override
   Future<String> textFromFile(String path) => _answer(nextText);
   @override

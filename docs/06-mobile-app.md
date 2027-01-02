@@ -52,6 +52,10 @@ GET /scan/{barcode}
         create product
 ```
 
+A single barcode in the camera image counts at once. If there are several, the camera marks all of them. The user
+taps one or keeps it in the middle for one second, while its mark fills up. If none is in the middle for two seconds,
+or nothing is decided after three, the app lists them with their product names.
+
 ## Inventory Intake
 
 Recommended workflow:
@@ -79,15 +83,38 @@ With FoodStock 1.0.5, a product can have a package size, for example 10 for a ca
 suggests 10 as the quantity and offers buttons for one package more or less (`2 Packungen = 20 Stück`). Single
 pieces stay possible, and consumption still starts at 1. The button to store names the quantity in pieces.
 
-The user sets the package size while storing: for a new product with FoodStock 1.0.5, for a known one with
-1.0.6, where it is sent with the booking (`package_size`) and also waits offline. Administrators can change it on
-the product page as well. Changing it keeps the number of packages, a quantity of loose pieces entered by hand
-stays. A size read from the product name or from Open Food Facts is only offered: chewing gum says 15 pieces, too.
+For a new product, the app asks how many pieces are in one package and stores nothing before this is answered
+(FoodStock 1.0.5). One tap on 1 is enough for a single item, and a size from Open Food Facts is highlighted. The app
+also asks without a connection if the phone does not know the barcode. For a known product, the size can be changed
+while storing with FoodStock 1.0.6, where it is sent with the booking (`package_size`) and also waits offline.
+Administrators can change it on the product page as well. Changing it keeps the number of packages, a quantity of
+loose pieces entered by hand stays. A size read from the product name or from Open Food Facts is only offered:
+chewing gum says 15 pieces, too.
 
 An administrator can give a new product its image right away: a photo taken with the phone, or the one from
-Open Food Facts, which the server fetches. The image is set in the background after the booking is confirmed, so
-the next item can be scanned at once. If it fails, the package stays stored and the app offers to send it again.
-Without a connection, the image waits together with the booking.
+Open Food Facts. The app shows that image before the choice. It loads only this preview itself, via https and only
+from openfoodfacts.org. If the preview fails, the image can still be chosen, because the server fetches the one that
+is stored. This happens in the background after the booking is confirmed, so the next item can be scanned at once. If
+it fails, the package stays stored and the app offers to send it again. Without a connection, the image waits together
+with the booking.
+
+## Several Barcodes per Product
+
+With FoodStock 1.0.7, a product can have further barcodes, for example a single bottle and the six-pack. Each
+barcode has its own package size, and the stock is always counted in pieces. Scanning the six-pack suggests 6
+pieces to store, consumption still starts at 1. A package size changed while storing is saved for the scanned
+barcode (`barcode` and `package_size` of `POST /inventory`), also when the booking waits offline.
+
+If a barcode is unknown, the scan page offers to assign it to an existing product instead of creating a new one.
+Every user can do this, and an expiration date that was already captured stays. The product page lists all
+barcodes. Administrators add, change and remove them there.
+
+Administrators can also merge two products. The opened product stays, the other one is deleted, and its stock,
+history and barcodes move over. The app shows both products and the resulting stock first, because this cannot be
+undone. It also names the minimum and ideal stock of the deleted product, because they are dropped. If the barcode of
+the deleted product is stored with 1 piece per package, the user can name the real package size there. Merging
+starts only when no booking for the deleted product waits on this phone. Bookings that wait on other phones find
+the remaining product by their barcode.
 
 ## Finding Stock
 
@@ -147,7 +174,7 @@ The app works without a connection for storing and consuming items. There is no 
 -   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
 -   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
 -   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
--   Administration, such as users, stock corrections and changing a product image, needs a connection, and so do maintenance tasks.
+-   Administration, such as users, stock corrections, barcodes, merging products and changing a product image, needs a connection, and so do maintenance tasks.
 
 ## Navigation
 

@@ -90,7 +90,8 @@ class _InventoryListPageState extends State<InventoryListPage> {
         takeId: const Uuid().v4(),
         // Negativ: Das Produkt wartet selbst noch darauf, angelegt zu werden.
         productId: id < 0 ? null : id,
-        barcode: barcode,
+        // Geht das Produkt inzwischen in einem anderen auf, ist es dort nur darüber zu finden.
+        barcode: barcode ?? await OfflineCache.barcodeOf(id, ApiConfig.baseUrl),
         name: entry.productName,
         brand: entry.manufacturer,
         quantity: 1,

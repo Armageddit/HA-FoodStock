@@ -11,6 +11,7 @@ import '../../services/server_version.dart';
 import 'admin_only.dart';
 import 'dialogs.dart';
 import 'product_image.dart';
+import 'public_picture.dart';
 import 'server_address.dart' show MessageBox;
 
 /// Öffnet die Kamera-App des Handys. null, wenn abgebrochen wurde.
@@ -91,18 +92,50 @@ class _ProductImageSectionState extends State<ProductImageSection> {
     });
   }
 
+  /// Erst ansehen, dann holt es der Server.
   Future<void> _fetch() async {
-    if (_version != null &&
-        !await confirm(context, 'Bild ersetzen?', 'Das jetzige Bild geht dabei verloren.', 'Ersetzen')) {
-      return;
-    }
-    if (!mounted) return;
+    final url = await _run('Der Server sucht bei Open Food Facts …', () async {
+      await ServerVersion.require();
+      final found = (await _products.publicData(_id))?.imageUrl ?? '';
+      if (found.isEmpty) throw const FoodStockApiException(404, 'Open Food Facts hat kein Bild zu diesem Produkt.');
+      return found;
+    });
+    if (url == null || !mounted || !await _wants(url) || !mounted) return;
     _show(
-      await _run(
-          'Der Server sucht bei Open Food Facts. Das dauert bis zu 20 Sekunden.', () => _products.fetchImage(_id)),
+      await _run('Der Server holt das Bild. Das dauert bis zu 20 Sekunden.', () => _products.fetchImage(_id)),
       'Bild übernommen.',
     );
   }
+
+  Future<bool> _wants(String url) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('Dieses Bild nehmen?'),
+          content: SizedBox(
+            width: double.maxFinite, // Sonst wird der Dialog breiter, sobald das Bild da ist.
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PublicPicture(url),
+                if (_version != null) ...[
+                  const SizedBox(height: 12),
+                  const Text('Das jetzige Bild geht dabei verloren.'),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(_version == null ? 'Übernehmen' : 'Ersetzen'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   Future<void> _takePhoto() async {
     final photo = await _run('Die Kamera wird geöffnet …', () async {
@@ -148,7 +181,7 @@ class _ProductImageSectionState extends State<ProductImageSection> {
               if (_photo != null) button('Foto noch einmal hochladen', Icons.cloud_upload_outlined, _upload),
               button('Foto aufnehmen', Icons.photo_camera_outlined, _takePhoto),
               if (_version != null) button('Bild entfernen', Icons.hide_image_outlined, _remove),
-              if ((widget.product.barcode ?? '').isNotEmpty)
+              if (widget.product.barcodes.isNotEmpty)
                 button('Bild aus Open Food Facts holen', Icons.image_search, _fetch),
             ],
           ),

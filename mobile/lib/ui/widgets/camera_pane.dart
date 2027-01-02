@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../scan/barcode_vote.dart';
 import '../../scan/camera_frame.dart';
 import '../../scan/scan_camera.dart';
 import '../../scan/scan_engine.dart';
+import 'barcode_marks.dart';
 
 /// Kameravorschau mit Zielrahmen, Licht und Zoom. Ausgewertet wird genau das,
-/// was im Rahmen zu sehen ist.
+/// was im Rahmen zu sehen ist. Stehen mehrere Barcodes zur Wahl, sind sie markiert.
 class CameraPane extends StatelessWidget {
   final ScanEngine engine;
   final String label;
@@ -60,19 +62,34 @@ class CameraPane extends StatelessWidget {
             ),
           ),
           CustomPaint(painter: _WindowPainter(window, aim: height == null)),
+          BarcodeMarks(engine: engine, view: view, image: driver.imageSize),
           Positioned(
             top: 12,
             left: 16,
             right: 16,
-            child: Center(
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            // Ein Barcode dahinter bleibt antippbar.
+            child: IgnorePointer(
+              child: Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: ValueListenableBuilder(
+                      valueListenable: engine.choice,
+                      // TalkBack liest vor, was sich ändert.
+                      builder: (_, choice, _) => Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          switch (choice) {
+                            BarcodeChoice(hits: []) => label,
+                            BarcodeChoice(aimed: null) => 'Barcode antippen oder in die Mitte halten',
+                            _ => 'Kurz halten oder einen anderen antippen',
+                          },
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),

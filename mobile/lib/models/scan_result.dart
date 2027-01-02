@@ -1,3 +1,5 @@
+import 'product_barcode.dart';
+
 class ScanResult {
   final bool found;
   final String? source; // "local" | "openfoodfacts" | null
@@ -7,12 +9,17 @@ class ScanResult {
   /// Packungsgröße, die im Namen von [product] steht, solange dort keine eingetragen ist.
   final int? packageSizeHint;
 
+  /// Stück in der Packung mit genau dem gescannten Barcode. null bei Servern bis
+  /// 1.0.6 und solange das Produkt unbekannt ist.
+  final int? packageSize;
+
   ScanResult({
     required this.found,
     this.source,
     this.product,
     this.suggestion,
     this.packageSizeHint,
+    this.packageSize,
   });
 
   factory ScanResult.fromJson(Map<String, dynamic> json) => ScanResult(
@@ -25,6 +32,7 @@ class ScanResult {
         ? ProductSuggestion.fromJson(json['suggestion'] as Map<String, dynamic>)
         : null,
     packageSizeHint: json['package_size_hint'] as int?,
+    packageSize: json['package_size'] as int?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -33,11 +41,13 @@ class ScanResult {
     'product': product?.toJson(),
     'suggestion': suggestion?.toJson(),
     'package_size_hint': packageSizeHint,
+    'package_size': packageSize,
   };
 }
 
-class ProductSuggestion {
+class ProductSuggestion with HasBarcodes {
   final int? id;
+  @override
   final String? barcode;
   final String? name;
   final String? manufacturer;
@@ -52,7 +62,11 @@ class ProductSuggestion {
 
   /// Wie bei `Product`: Stück in einer Packung. Bei einem Vorschlag von Open Food
   /// Facts nur das, was dort steht.
+  @override
   final int? packageSize;
+
+  @override
+  final List<ProductBarcode>? extraBarcodes;
 
   /// false, wenn das Produkt aus der Produktliste entfernt wurde.
   final bool active;
@@ -70,6 +84,7 @@ class ProductSuggestion {
     this.stock = 0,
     this.surplus,
     this.packageSize,
+    this.extraBarcodes,
     this.active = true,
   });
 
@@ -89,6 +104,9 @@ class ProductSuggestion {
     stock: json['stock'] as int? ?? 0,
     surplus: json['surplus'] as int?,
     packageSize: json['package_size'] as int?,
+    extraBarcodes: (json['extra_barcodes'] as List<dynamic>?)
+        ?.map((e) => ProductBarcode.fromJson(e as Map<String, dynamic>))
+        .toList(),
     active: json['active'] as bool? ?? true,
   );
 
@@ -105,6 +123,7 @@ class ProductSuggestion {
     'stock': stock,
     'surplus': surplus,
     'package_size': packageSize,
+    'extra_barcodes': extraBarcodes?.map((e) => e.toJson()).toList(),
     'active': active,
   };
 }

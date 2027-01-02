@@ -23,6 +23,9 @@ Product _$ProductFromJson(Map<String, dynamic> json) => Product(
   stock: (json['stock'] as num).toInt(),
   surplus: (json['surplus'] as num?)?.toInt(),
   packageSize: (json['package_size'] as num?)?.toInt(),
+  extraBarcodes: (json['extra_barcodes'] as List<dynamic>?)
+      ?.map((e) => ProductBarcode.fromJson(e as Map<String, dynamic>))
+      .toList(),
 );
 
 Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
@@ -41,4 +44,5 @@ Map<String, dynamic> _$ProductToJson(Product instance) => <String, dynamic>{
   'stock': instance.stock,
   'surplus': instance.surplus,
   'package_size': instance.packageSize,
+  'extra_barcodes': instance.extraBarcodes?.map((e) => e.toJson()).toList(),
 };

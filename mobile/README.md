@@ -42,8 +42,11 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
 - `takePicture()` wird nicht benutzt, weil die Aufnahme auf Samsung-Geräten hängen blieb.
   Ein „Foto“ ist das aktuelle Bild aus dem laufenden Bildstrom.
 - Barcodes werden bei 1× fast im ganzen Bild gesucht, das MHD bei 2× in einem schmalen Rahmen.
-- Bei mehreren Barcodes zählt der in der Bildmitte. Liegt dort keiner, fragt die App nach
-  (`BarcodeVote`), sie rät nie.
+- Ein einzelner Barcode gilt sofort. Sind mehrere im Bild, markiert die Kamera alle (`BarcodeMarks`): Man tippt
+  einen an oder hält ihn eine Sekunde in der Mitte. Liegt zwei Sekunden lang keiner dort oder wechselt es drei
+  Sekunden lang hin und her, kommt die Liste mit den Namen. Das entscheidet `BarcodeVote`, geraten wird nie.
+- Kleine Barcodes fehlen immer wieder in einzelnen Bildern. Sie zählen deshalb eine halbe Sekunde weiter mit, sonst
+  flackern die Markierungen und der andere Barcode gilt plötzlich als einziger.
 - Am Bildrand gilt für das MHD ein Schutzrahmen (`joinWords`): Ein Datum ohne oder mit einstelligem
   Tag zählt nur, wenn daneben Platz für die fehlenden Ziffern wäre. „Daneben“ richtet sich nach der
   Schrift, auch auf einer gedrehten Packung. Schräge Zeilen zählen nicht.
@@ -52,6 +55,17 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   `test/scan/date_prints_test.dart`, neue Fehlerfälle gehören dorthin.
 - Ein Datum von heute oder früher könnte das Herstelldatum sein, dessen MHD noch nicht im Bild ist
   (`MaybeMade`). Steht „MHD“ nicht direkt davor, zählt es erst, wenn das Bild ruhig steht (`StillWatch`).
+- Aufdrucke aus einzelnen Punkten liest ML Kit nur weichgezeichnet und in der Form verändert
+  (`dotFilters`). Je Kamerabild kommt ein Filter dran, immer reihum. Den passenden gleich zu wiederholen
+  war kaum schneller und ergab beim Schwenken mehr falsche Daten. Gleichzeitig auswerten bringt nichts:
+  ML Kit arbeitet die Bilder doch nacheinander ab.
+- Lesen Bilder oder Filter verschiedene Daten, zählt eines nur, wenn es mehr als doppelt so viel Gewicht hat wie
+  jedes andere (`DateVote`). Sonst wird nichts erkannt, denn welcher Filter recht hat, ist nicht zu sehen. Ist das
+  richtige Datum viel seltener zu lesen als ein falsches, hilft auch das nicht.
+- Stehen Spalten nebeneinander, mischt ML Kit die Zeilen. `joinWords` rückt eine Beschriftung direkt vor das
+  Datum darunter, aber nur, wenn es eindeutig dazugehört. Im Zweifel bleibt die Reihenfolge von ML Kit.
+  Ergibt die schon ein anderes Datum, gilt das geordnete nur, wenn jedes Datum unter seiner eigenen
+  Beschriftung steht und aus einem möglichen Herstelldatum ein klares MHD wird, sonst keins von beiden.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ### Buchen ohne Verbindung
@@ -80,6 +94,9 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
 - „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
 - Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
   vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
+- Ist das gebuchte Produkt inzwischen in einem anderen aufgegangen (404), sucht `Outbox` es über den
+  Barcode und bucht dort. Die Kennung bleibt gleich. Deshalb gehört zu jeder Buchung ein Barcode, auch wenn
+  niemand gescannt hat.
 - Jede Buchung gehört zu ihrer Serveradresse und geht nie an eine andere.
 - Der Server bucht unter dem Namen, der beim Senden angemeldet ist. Hat jemand anderes gebucht,
   fragt die App deshalb vor der Anmeldung nach.
@@ -131,8 +148,34 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   eines bekannten (`PendingBooking.packageSize`). Vorher fehlt „Ändern“ auf der Scan-Seite. Wie sich die Menge
   dabei ändert, steht in `quantityForSize`. Wurde ein Produkt ohne Verbindung für neu gehalten und hat auf dem
   Server schon eine Packungsgröße, gilt die vorhandene.
+- Bei einem neuen Produkt fragt das Formular nach der Packungsgröße (`PackageQuestion`), vorher geht „Einlagern“
+  nicht. Die Zahl von Open Food Facts ist nur hervorgehoben. Gefragt wird auch, wenn der Server nicht antwortet und
+  das Handy den Barcode nicht kennt: Dann ist das Produkt fast immer neu. Kennt der Server es doch, ändert die
+  Antwort 1 daran nichts.
+- Wartungsaufgaben brauchen 1.0.6, mehrere Barcodes pro Produkt 1.0.7, siehe unten.
 
-- Wartungsaufgaben brauchen 1.0.6, siehe unten.
+### Mehrere Barcodes pro Produkt
+
+Einzelflasche und Sechserpack sind ein Produkt mit zwei Barcodes, gezählt wird immer in Stück. Ein Server
+vor 1.0.7 nennt keine weiteren Barcodes (`extraBarcodes` ist dann null), und die App zeigt alles wie vorher.
+
+- Jeder Barcode hat seine eigene Packungsgröße. Immer `sizeOf(barcode)` fragen, denn `packageSize` ist nur
+  die vom Hauptbarcode.
+- Was zu einem Produkt wartet, kann über jeden seiner Barcodes gebucht sein (`PendingBooking.isFor`).
+- Die beim Einlagern gewählte Packungsgröße geht mit dem gescannten Barcode an den Server und gilt nur für ihn.
+- Kennt der Server einen gescannten Barcode nicht, lässt er sich einem vorhandenen Produkt zuordnen
+  (`LinkBarcodePage`). Das darf jeder, braucht aber eine Verbindung. Nach der Packungsgröße fragt die App dabei
+  mit derselben `PackageQuestion` wie bei einem neuen Produkt, aber nur, wenn sie dort noch nicht beantwortet ist.
+- Auf der Produktseite stehen alle Barcodes eingeklappt (`ProductBarcodes`). Der Hauptbarcode gehört zum
+  Formular, Änderungen an den weiteren gelten sofort.
+- Zusammenführen (`mergeProducts`) löscht das andere Produkt auf dem Server und lässt sich nicht zurücknehmen.
+  Vorher muss gesendet oder verworfen sein, was auf diesem Handy dafür wartet. Nach einer verlorenen Antwort
+  sieht die App nach, ob es schon geschehen ist. Ein zweiter Versuch fände das andere Produkt nicht mehr. Als
+  Beleg gelten nur dessen Barcodes: Es kann auch in einem dritten aufgegangen sein.
+- Steht das andere mit 1 Stück pro Packung da, lässt sich in der Rückfrage die richtige Größe nennen. Sie wird
+  danach in einer eigenen Anfrage gesetzt.
+- Gehört ein Barcode laut Server jetzt zu einem anderen Produkt als auf dem Handy gemerkt, nimmt
+  `OfflineCache.remember` das alte heraus und lädt Produkte und Bestand neu.
 
 ### Wartungsaufgaben
 
@@ -157,13 +200,15 @@ davon. Ein Server vor 1.0.6 nennt in `/dashboard` keine, dann fehlt auch das Fel
   eigenen Ordner. Neu gefragt wird erst, wenn sich `updated_at` des Produkts ändert, und mit ETag.
 - `ProductImage` lädt nur, was zu sehen ist, und dekodiert auf die gezeigte Größe. Bilder nie mit
   `Image.network` oder in voller Größe anzeigen.
+- Das Bild von Open Food Facts ist vor der Wahl zu sehen, beim Anlegen und auf der Produktseite (`PublicPicture`).
+  Nur diese Vorschau lädt das Handy selbst (`PublicImages`): ohne die Anmeldung des eigenen Servers, nur über https
+  und nur von openfoodfacts.org, auch nach einer Weiterleitung. Klappt sie nicht, bleibt die Wahl möglich.
 - Das Produktfoto macht die Kamera-App des Handys (`image_picker`), sie verkleinert es auch gleich.
   Die Kamera der App bleibt dabei aus.
 - Ein neues Produkt bekommt sein Bild beim Einlagern (nur Administratoren, ab Server 1.0.4): ein eigenes
-  Foto, oder der Server holt es bei Open Food Facts. Die App selbst lädt dort nichts. `ImageQueue` setzt es
-  erst nach der bestätigten Buchung, im Hintergrund. Die Buchung kann daran nicht scheitern, und ein
-  vorhandenes Bild wird nicht ersetzt. Fotos, die noch warten, liegen im Ordner `fotos` der App. Was dort zu
-  nichts mehr gehört, löscht sie beim Start.
+  Foto, oder der Server holt es bei Open Food Facts. `ImageQueue` setzt es erst nach der bestätigten Buchung,
+  im Hintergrund. Die Buchung kann daran nicht scheitern, und ein vorhandenes Bild wird nicht ersetzt. Fotos, die
+  noch warten, liegen im Ordner `fotos` der App. Was dort zu nichts mehr gehört, löscht sie beim Start.
 - Nach einem Start ohne Verbindung zählt für diese Auswahl die zuletzt bekannte Rolle
   (`AuthService.isProbablyAdmin`), für alles andere weiter nur `isAdmin`.
 

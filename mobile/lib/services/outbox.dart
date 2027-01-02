@@ -73,12 +73,8 @@ class Outbox extends ChangeNotifier {
   List<PendingBooking> get elsewhere => [for (final b in _all) if (b.server != ApiConfig.baseUrl) b];
 
   /// Was für ein Produkt noch nicht beim Server ist, auch Abgelehntes.
-  List<PendingBooking> about(int productId, String? barcode) => [
-        for (final b in _all)
-          if (b.server == ApiConfig.baseUrl &&
-              (b.productId == productId || (barcode != null && b.barcode == barcode)))
-            b,
-      ];
+  List<PendingBooking> about(int productId, List<String> barcodes) =>
+      [for (final b in _all) if (b.server == ApiConfig.baseUrl && b.isFor(productId, barcodes)) b];
 
   /// Ob es sich lohnt, das Senden noch einmal zu versuchen.
   bool get canSend => _sendable().any(waiting.contains);
@@ -228,7 +224,16 @@ class Outbox extends ChangeNotifier {
   }
 
   Future<void> _send(PendingBooking b) async {
-    final id = b.productId ?? await _findProduct(b);
+    try {
+      await _sendTo(b.productId ?? await _findProduct(b), b);
+    } on FoodStockApiException catch (e) {
+      final id = e.statusCode == 404 ? await _mergedInto(b) : null;
+      if (id == null) rethrow;
+      await _sendTo(id, b);
+    }
+  }
+
+  Future<void> _sendTo(int id, PendingBooking b) async {
     if (b.takeId != null && !b.taken) {
       _sameServer(b);
       if (b.inventoryId != null) {
@@ -258,6 +263,7 @@ class Outbox extends ChangeNotifier {
         expirationDate: b.expirationDate,
         storageLocationId: b.locationId,
         settleMissing: b.alreadyTaken == null ? null : b.alreadyTaken! > 0,
+        barcode: b.barcode,
         packageSize: b.packageSize,
         operationId: b.addId!,
       );
@@ -291,18 +297,14 @@ class Outbox extends ChangeNotifier {
       }
     }
     _sameServer(b);
-    product ??= (await _scan.lookup(barcode)).product;
+    final found = product == null ? await _scan.lookup(barcode) : null;
+    product ??= found?.product;
     final id = product?.id;
     if (id == null) throw const FoodStockApiException(404, 'Das Produkt gibt es auf dem Server nicht.');
-    if (b.takeId == null && !product!.active) {
-      throw const FoodStockApiException(
-          409,
-          'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Optionen → Produkte“ im Menü '
-          '„Entfernte Produkte“ zurückholen, danach geht das Einlagern.');
-    }
+    _refuseRemoved(b, product!);
     // Gebucht wurde ohne zu wissen, dass es das Produkt schon gibt. Hat es eine Packungsgröße,
     // gilt sie. Die gewählte sollte sie nicht ersetzen, und die Menge ist in Stück richtig.
-    final size = product!.packageSize ?? 1, keepSize = size != 1 && size != b.packageSize;
+    final size = found?.packageSize ?? product.sizeOf(barcode) ?? 1, keepSize = size != 1 && size != b.packageSize;
     for (final other in _all) {
       if (other.server != b.server || other.barcode != b.barcode || other.productId != null) continue;
       other.productId = id;
@@ -311,6 +313,41 @@ class Outbox extends ChangeNotifier {
     await _save();
     await OfflineCache.remember(product, server: b.server);
     return id;
+  }
+
+  /// Ein Produkt, das es nicht mehr gibt, kann in einem anderen aufgegangen sein. Sein
+  /// Barcode ist dann mitgegangen. null, wenn die Ablehnung einen anderen Grund hat.
+  Future<int?> _mergedInto(PendingBooking b) async {
+    final old = b.productId;
+    if (old == null) return null;
+    final barcode = b.barcode ?? await OfflineCache.barcodeOf(old, b.server);
+    await ServerVersion.refresh();
+    if (barcode == null || !ServerVersion.hasSeveralBarcodes) return null; // Davor gibt es kein Zusammenführen.
+    _sameServer(b);
+    final product = (await _scan.lookup(barcode)).product, id = product?.id;
+    if (id == null || id == old) return null;
+    try {
+      await _products.getProduct(old);
+      return null; // Es gibt beide, nur der Barcode hat das Produkt gewechselt.
+    } on FoodStockApiException catch (e) {
+      if (e.statusCode != 404) rethrow;
+    }
+    _refuseRemoved(b, product!);
+    for (final other in _all) {
+      if (other.server == b.server && other.productId == old) other.productId = id;
+    }
+    await _save();
+    await OfflineCache.merge(old, product, b.server);
+    await _images.moveTo(id, gone: old);
+    return id;
+  }
+
+  static void _refuseRemoved(PendingBooking b, ProductSuggestion product) {
+    if (b.takeId != null || product.active) return;
+    throw const FoodStockApiException(
+        409,
+        'Dieses Produkt wurde entfernt. Ein Administrator kann es unter „Optionen → Produkte“ im Menü '
+        '„Entfernte Produkte“ zurückholen, danach geht das Einlagern.');
   }
 
   /// Steht vor jeder Anfrage: Die Adresse kann sich zwischendurch ändern.

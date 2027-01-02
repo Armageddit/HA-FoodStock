@@ -96,7 +96,7 @@ class _HistoryPageState extends State<HistoryPage> {
         // Nur unter der letzten Zeile eines Vorgangs, denn er geht nur als Ganzes
         // zurück. Am Ende des Verlaufs können Zeilen davon fehlen.
         final last = i + 1 == shown.length || !shown[i + 1].sameBooking(t);
-        if (t.undone == false && last && !(cut && all.last.sameBooking(t))) {
+        if (t.undone == false && t.event != 'merged' && last && !(cut && all.last.sameBooking(t))) {
           entry = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -130,13 +130,15 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Widget _entry(Transaction t, String title, String unit) {
+    final reason = t.reason?.trim() ?? '';
     final (icon, label) = switch (t.event) {
       'added' => (Icons.add_box_outlined, 'Eingelagert'),
       'consumed' => (Icons.restaurant, 'Verbraucht'),
       'corrected' => (Icons.edit_outlined, 'Korrigiert'),
+      // Der Grund nennt das andere Produkt: „Zusammengeführt mit …“.
+      'merged' => (Icons.merge, reason.isEmpty ? 'Zusammengeführt' : reason),
       final other => (Icons.info_outline, other),
     };
-    final reason = t.reason?.trim() ?? '';
     // „eingelagert“ und „verbraucht“ trägt das Backend selbst als Grund ein.
     final ownReason = reason.isNotEmpty && reason.toLowerCase() != label.toLowerCase();
     return ListTile(

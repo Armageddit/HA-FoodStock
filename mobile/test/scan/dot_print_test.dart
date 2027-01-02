@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +42,31 @@ void main() {
         expect(seen.getPixel(45, y).r, closeTo(200, 2), reason: 'Lücke zwischen den Spalten');
       }
       expect(seen.getPixel(5, 5).r, closeTo(200, 2), reason: 'Die Helligkeit bleibt.');
+    });
+  }
+
+  // Von nahem liegen die Punkte einer Ziffer weit auseinander. Dafür gibt es den vierten Filter.
+  for (final (name, pitch) in [('dicht', 5), ('weit auseinander', 13)]) {
+    test('stehen die Punkte $name, macht ein Filter Striche daraus', () {
+      final upright = img.Image(width: 120, height: 240, numChannels: 1)..clear(img.ColorRgb8(200, 200, 200));
+      for (var y = 40; y < 200; y += pitch) {
+        for (var dy = 0; dy < pitch * 0.45; dy++) {
+          for (var x = 56; x < 64; x++) {
+            upright.setPixelR(x, y + dy, 20);
+          }
+        }
+      }
+      /// Wie stark der Strich noch schwankt, gemessen an seinem Abstand zum Hintergrund.
+      double ripple(DotFilter f) {
+        final seen = img.decodePng(applyDotFilter(sensor(upright, 90), f).toPng())!;
+        final stroke = [
+          for (var y = seen.height * 2 ~/ 5; y < seen.height * 3 ~/ 5; y++) seen.getPixel(seen.width ~/ 2, y).r.toDouble(),
+        ];
+        final dark = stroke.reduce(math.min), light = stroke.reduce(math.max);
+        return (light - dark) / (200 - dark);
+      }
+
+      expect(dotFilters.map(ripple).reduce(math.min), lessThan(0.2), reason: '${dotFilters.map(ripple)}');
     });
   }
 

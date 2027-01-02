@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../models/product.dart';
 import '../../services/outbox.dart';
 import '../outbox_page.dart';
 import 'tab_loader.dart' show formatDate;
@@ -12,6 +13,21 @@ String keptBookings(int n) => switch (n) {
       1 => '1 Buchung wartet noch auf diesem Handy. Sie bleibt erhalten.',
       _ => '$n Buchungen warten noch auf diesem Handy. Sie bleiben erhalten.',
     };
+
+/// Sendet, was für [product] noch wartet. Bleibt etwas, kommt der Grund zurück,
+/// und [consequence] sagt darin, was das bedeutet. [name] benennt das Produkt.
+Future<String?> sendWaitingFor(Product product, {String name = 'dieses Produkt', required String consequence}) async {
+  final outbox = Outbox();
+  await outbox.flush();
+  final left = outbox.about(product.id, product.barcodes);
+  if (left.isEmpty) return null;
+  final rejected = left.where((b) => b.rejected).firstOrNull;
+  return [
+    '${countBookings(left.length)} für $name ${left.length == 1 ? 'ist' : 'sind'} noch nicht beim Server. $consequence',
+    ?rejected?.error ?? left.first.error ?? outbox.stopped?.message,
+    if (rejected != null) 'Tippe auf der Startseite auf die wartenden Buchungen, um sie zu klären.',
+  ].join('\n');
+}
 
 /// „3 Buchungen warten“, führt zur Liste. Unsichtbar, wenn nichts wartet.
 class WaitingBookings extends StatefulWidget {

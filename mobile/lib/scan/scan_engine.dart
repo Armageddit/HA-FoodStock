@@ -13,7 +13,7 @@ import 'frame_recognizer.dart';
 import 'plugin_camera_driver.dart';
 import 'scan_camera.dart';
 import 'still_watch.dart';
-import 'text_layout.dart' show cutMark, sidewaysMark;
+import 'text_layout.dart' show cutMark, sidewaysMark, unclearMark;
 
 enum ScanTarget { none, barcode, date }
 
@@ -46,8 +46,11 @@ class ScanEngine {
 
   void Function(String barcode)? onBarcode;
 
-  /// Mehrere Barcodes im Bild und keiner davon in der Mitte.
+  /// Mehrere Barcodes im Bild, und auf Dauer keiner davon in der Mitte.
   void Function(List<BarcodeHit> hits)? onBarcodeChoice;
+
+  /// Die Barcodes, die im Kamerabild gerade zur Wahl stehen. Leer, solange es nur einer ist.
+  final ValueNotifier<BarcodeChoice> choice = ValueNotifier(BarcodeChoice.none);
   void Function(DateCapture capture)? onDate;
 
   /// Zuletzt erkannter Rohtext, für den Debug-Modus.
@@ -64,23 +67,27 @@ class ScanEngine {
     _target = value;
     _round++;
     _barcodeVote.reset();
+    choice.value = BarcodeChoice.none;
     _vote.reset();
     _still.reset();
     _turn = 0;
+    _latest = null;
     rawText.value = '';
     dateHint.value = DateHint.none;
   }
 
-  final _vote = DateVote();
+  final _vote = DateVote(cycle: _filters.length);
   final _still = StillWatch();
   static const _hintFor = Duration(seconds: 1); // So lange bleibt der Hinweis ohne Text im Bild.
   DateTime _lastText = DateTime(0);
   final _barcodeVote = BarcodeVote();
+  double? _barcodeZoom;
   bool _busy = false;
 
   /// Nacheinander das Bild, wie es ist, und mit jedem Filter für Punktschrift.
   static const _filters = <DotFilter?>[null, ...dotFilters];
   int _turn = 0;
+  CameraFrame? _latest; // das neueste Bild, solange noch ein anderes in Arbeit ist
   int _round = 0; // Ergebnisse aus einer früheren Runde werden ignoriert.
   Completer<CameraFrame>? _nextFrame;
 
@@ -91,9 +98,19 @@ class ScanEngine {
       waiting.complete(frame);
       return;
     }
-    if (_busy || _target == ScanTarget.none) return;
+    if (_target == ScanTarget.none) return;
+    if (_busy) {
+      if (_target == ScanTarget.date) _latest = frame;
+      return;
+    }
     _busy = true;
-    _analyze(frame).catchError((Object e) => debugPrint('Erkennung: $e')).whenComplete(() => _busy = false);
+    _analyze(frame).catchError((Object e) => debugPrint('Erkennung: $e')).whenComplete(() {
+      _busy = false;
+      // Gleich weiter mit dem neuesten Bild, statt auf das nächste zu warten.
+      final latest = _latest;
+      _latest = null;
+      if (latest != null) _onFrame(latest);
+    });
   }
 
   Future<void> _analyze(CameraFrame frame) async {
@@ -102,7 +119,12 @@ class ScanEngine {
     if (_target == ScanTarget.barcode) {
       final hits = await _recognizer.barcodes(cut).timeout(_recognitionTimeout);
       if (round != _round) return;
+      if (camera.zoom != _barcodeZoom) {
+        _barcodeZoom = camera.zoom;
+        _barcodeVote.reset(); // Nach dem Zoomen liegt alles woanders.
+      }
       final decided = _barcodeVote.add(hits);
+      choice.value = _barcodeVote.choice;
       if (decided == null) return;
       target = ScanTarget.none;
       decided.length == 1 ? onBarcode?.call(decided.single.value) : onBarcodeChoice?.call(decided);
@@ -111,7 +133,7 @@ class ScanEngine {
       final (read, :text, :spots) = await _readDate(cut, filter);
       if (round != _round) return;
       rawText.value = text;
-      final reading = _vote.add(read, still: _still.add(spots));
+      final reading = _vote.add(read, still: _still.add(spots), unclear: text.startsWith(unclearMark));
       if (filter != null && read == null) {
         // Gefiltert liest ML Kit anderes. Der Hinweis bleibt stehen, sonst flackert er.
       } else if (text.isNotEmpty) {
@@ -134,6 +156,13 @@ class ScanEngine {
     }
   }
 
+  /// Der Nutzer hat einen Barcode im Kamerabild angetippt.
+  void pick(String barcode) {
+    if (_target != ScanTarget.barcode) return; // Zweimal getippt, oder er galt gerade schon von selbst.
+    target = ScanTarget.none;
+    onBarcode?.call(barcode);
+  }
+
   Future<(DateReading?, {String text, List<Spot> spots})> _readDate(CameraFrame cut, DotFilter? filter) async {
     final (:text, :spots) = await _recognizer
         .text(filter == null ? cut : applyDotFilter(cut, filter))
@@ -153,6 +182,7 @@ class ScanEngine {
   /// Auslöser: wertet die nächsten Bilder sofort aus, ohne auf mehrere
   /// übereinstimmende Lesungen oder ein ruhiges Bild zu warten.
   Future<DateCapture> captureDate() async {
+    final unclear = _vote.unclear; // [target] vergisst es gleich
     target = ScanTarget.none;
     final round = _round;
     DateCapture? best;
@@ -166,6 +196,8 @@ class ScanEngine {
       }
       final cut = frame.crop(area);
       final (reading, :text, spots: _) = await _readDate(cut, _filters[i % _filters.length]);
+      // Dieses oder das nächste Bild könnte sonst das falsche der beiden Daten ergeben.
+      if (unclear || text.startsWith(unclearMark)) return DateCapture(reading: null, text: text, preview: cut.toPng());
       if (best == null || _completeness(reading) > _completeness(best.reading)) {
         best = DateCapture(reading: reading, text: text, preview: cut.toPng());
       }
@@ -183,6 +215,7 @@ class ScanEngine {
       final photo = await CameraFrame.fromPhoto(await File(path).readAsBytes());
       for (final filter in dotFilters) {
         final (reading, :text, spots: _) = await _readDate(photo, filter);
+        if (text.startsWith(unclearMark)) return DateCapture(reading: null, text: text);
         if (_completeness(reading) > _completeness(best.reading)) best = DateCapture(reading: reading, text: text);
       }
     } catch (e) {
@@ -193,8 +226,11 @@ class ScanEngine {
 
   void dispose() {
     _round++;
+    _target = ScanTarget.none;
+    _latest = null;
     camera.dispose();
     rawText.dispose();
+    choice.dispose();
     _recognizer.close();
   }
 }

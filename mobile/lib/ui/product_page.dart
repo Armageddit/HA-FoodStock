@@ -11,16 +11,16 @@ import '../models/storage_location.dart';
 import '../services/auth_service.dart';
 import '../services/foodstock_api_client.dart';
 import '../services/inventory_service.dart';
-import '../services/outbox.dart';
 import '../services/product_service.dart';
 import '../services/server_version.dart';
 import '../services/storage_location_service.dart';
 import 'widgets/admin_only.dart';
 import 'widgets/correct_stock_dialog.dart';
 import 'widgets/dialogs.dart';
+import 'widgets/product_barcodes.dart';
 import 'widgets/product_image_section.dart';
 import 'widgets/server_address.dart' show MessageBox, SmallSpinner;
-import 'widgets/waiting_bookings.dart' show countBookings;
+import 'widgets/waiting_bookings.dart' show sendWaitingFor;
 
 /// Produkt bearbeiten. Schließt sich nach dem Speichern und nach dem Entfernen.
 class ProductPage extends StatefulWidget {
@@ -32,7 +32,6 @@ class ProductPage extends StatefulWidget {
 
 class _ProductPageState extends State<ProductPage> {
   final _products = ProductService();
-  final _outbox = Outbox();
   late final _name = _field(widget.product.name);
   late final _manufacturer = _field(widget.product.manufacturer);
   late final _category = _field(widget.product.category);
@@ -41,6 +40,11 @@ class _ProductPageState extends State<ProductPage> {
   late int _minimum = widget.product.minimumStock;
   late int? _ideal = widget.product.idealStock;
   late final _packageSize = _field('${widget.product.packageSize ?? 1}');
+
+  /// Was der Server zuletzt genannt hat. Die Felder der Seite vergleichen weiter mit
+  /// `widget.product`, sonst gälte eine fremde Änderung als eigene Eingabe.
+  late Product _product = widget.product;
+  int _merges = 0;
 
   late int _stock = widget.product.stock;
 
@@ -57,7 +61,7 @@ class _ProductPageState extends State<ProductPage> {
   List<StorageLocation>? _locations;
   String? _error, _info;
   final _scroll = ScrollController();
-  bool _saving = false, _searching = false, _checking = false, _changingImage = false;
+  bool _saving = false, _searching = false, _checking = false, _changingImage = false, _changingBarcodes = false;
 
   TextEditingController _field(String? text) =>
       TextEditingController(text: text ?? '')..addListener(() => setState(() {}));
@@ -90,11 +94,14 @@ class _ProductPageState extends State<ProductPage> {
   /// Holt den Bestand neu. Die Produktliste kann schon älter sein.
   /// Gibt die Fehlermeldung zurück, wenn das nicht klappt.
   Future<String?> _loadStock() async {
+    final before = _product;
     try {
       final product = await _products.getProduct(widget.product.id);
       final packages = await InventoryService().getInventoryForProduct(widget.product.id);
       if (mounted) {
         setState(() {
+          // Ein Barcode, der sich inzwischen geändert hat, ist neuer als diese Antwort.
+          if (identical(before, _product)) _product = product;
           _stock = product.stock;
           _surplus = product.surplus;
           _packages = packages;
@@ -108,18 +115,8 @@ class _ProductPageState extends State<ProductPage> {
 
   /// Was noch wartet, fehlt im Bestand des Servers und käme nach einer
   /// Korrektur ein zweites Mal dazu. Gibt den Grund zurück, wenn etwas bleibt.
-  Future<String?> _sendWaiting() async {
-    await _outbox.flush();
-    final left = _outbox.about(widget.product.id, widget.product.barcode);
-    if (left.isEmpty) return null;
-    final rejected = left.where((b) => b.rejected).firstOrNull;
-    return [
-      '${countBookings(left.length)} für dieses Produkt ${left.length == 1 ? 'ist' : 'sind'} noch nicht beim Server. '
-          'Bis dahin stimmt der Bestand hier nicht.',
-      ?rejected?.error ?? left.first.error ?? _outbox.stopped?.message,
-      if (rejected != null) 'Tippe auf der Startseite auf die wartenden Buchungen, um sie zu klären.',
-    ].join('\n');
-  }
+  Future<String?> _sendWaiting() =>
+      sendWaitingFor(_product, consequence: 'Bis dahin stimmt der Bestand hier nicht.');
 
   /// Korrigieren und Entfernen brauchen den aktuellen Bestand. Ist er nicht zu
   /// bekommen, erscheint der Fehler und es geht nicht weiter.
@@ -169,6 +166,18 @@ class _ProductPageState extends State<ProductPage> {
     if (mounted && error != null) setState(() => _error = 'Bestand nicht aktualisiert: $error');
   }
 
+  /// Das andere Produkt steckt jetzt in diesem, vielleicht auch sein Bild.
+  Future<void> _merged(Product product) async {
+    setState(() {
+      _merges++;
+      _product = product;
+      _stock = product.stock;
+      _surplus = product.surplus;
+    });
+    final error = await _loadStock();
+    if (mounted && error != null) setState(() => _error = 'Bestand nicht aktualisiert: $error');
+  }
+
   Future<void> _remove() async {
     if (!await _readyToBook() || !mounted) return;
     final p = widget.product;
@@ -214,7 +223,7 @@ class _ProductPageState extends State<ProductPage> {
   /// Leer heißt wie überall 1.
   int get _pieces => int.tryParse(_packageSize.text) ?? 1;
 
-  bool get _busy => _saving || _searching || _checking || _changingImage;
+  bool get _busy => _saving || _searching || _checking || _changingImage || _changingBarcodes;
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
@@ -277,7 +286,9 @@ class _ProductPageState extends State<ProductPage> {
         ('Name', _name, found.name),
         ('Marke', _manufacturer, found.manufacturer),
         ('Kategorie', _category, found.category),
-        if (widget.product.packageSize != null) ('Stück pro Packung', _packageSize, found.packageSize?.toString()),
+        // Ohne Hauptbarcode sucht der Server mit einem weiteren, dessen Größe gehört nicht hierher.
+        if (widget.product.packageSize != null && (widget.product.barcode ?? '').isNotEmpty)
+          ('Stück pro Packung', _packageSize, found.packageSize?.toString()),
       ])
         if (value != null && value != controller.text.trim()) (label, controller, value),
     ];
@@ -301,6 +312,9 @@ class _ProductPageState extends State<ProductPage> {
     const gap = SizedBox(height: 16);
     final locations = _locations ?? const <StorageLocation>[];
     final savedBarcode = widget.product.barcode ?? '', barcode = _barcode.text.trim();
+    final several = _product.extraBarcodes != null; // ab Server 1.0.7
+    final packageSize = _text(_packageSize, 'Stück pro Packung', 4,
+        digits: true, hint: 'Diese Menge wird beim Einlagern vorgeschlagen, z. B. 10 bei Eiern.');
     final canFix = AuthService.isAdmin && ServerVersion.isRecent;
     return PopScope(
       canPop: !_changed && !_saving,
@@ -332,7 +346,8 @@ class _ProductPageState extends State<ProductPage> {
                     if (_error != null) ...[MessageBox(_error!), gap],
                     if (_info != null) ...[MessageBox(_info!, ok: true), gap],
                     ProductImageSection(
-                      product: widget.product,
+                      key: ValueKey(_merges),
+                      product: _product,
                       enabled: !_busy,
                       onBusy: (busy) => setState(() => _changingImage = busy),
                     ),
@@ -362,9 +377,8 @@ class _ProductPageState extends State<ProductPage> {
                     _text(_name, 'Name', 255, hint: 'Ohne Marke. Sie wird überall davor angezeigt.'),
                     gap,
                     _text(_category, 'Kategorie', 120),
-                    gap,
-                    _text(_barcode, 'Barcode', 14, digits: true),
-                    if (savedBarcode.isNotEmpty || barcode.isNotEmpty)
+                    if (!several) ...[gap, _text(_barcode, 'Barcode', 14, digits: true)],
+                    if (_product.barcodes.isNotEmpty || barcode.isNotEmpty)
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
@@ -396,11 +410,17 @@ class _ProductPageState extends State<ProductPage> {
                         ),
                       ),
                     ),
-                    if (widget.product.packageSize != null) ...[
+                    if (several) ...[
                       gap,
-                      _text(_packageSize, 'Stück pro Packung', 4,
-                          digits: true, hint: 'Diese Menge wird beim Einlagern vorgeschlagen, z. B. 10 bei Eiern.'),
-                    ],
+                      ProductBarcodes(
+                        product: _product,
+                        main: [_text(_barcode, 'Hauptbarcode', 14, digits: true), gap, packageSize],
+                        enabled: !_busy,
+                        onBusy: (busy) => setState(() => _changingBarcodes = busy),
+                        onChanged: (product) => setState(() => _product = product),
+                        onMerged: _merged,
+                      ),
+                    ] else if (widget.product.packageSize != null) ...[gap, packageSize],
                     const SizedBox(height: 24),
                     Text('Einkaufsliste', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),

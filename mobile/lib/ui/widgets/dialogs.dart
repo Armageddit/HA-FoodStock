@@ -6,6 +6,12 @@ import '../../models/package_size.dart';
 import '../../services/api_config.dart';
 import 'tab_loader.dart' show expiryText;
 
+/// Schließt die Seite oder den Dialog von [context] und gibt [result] zurück. Nach „Zurück“
+/// ist sie noch kurz zu sehen, dann träfe `pop` schon die Seite darunter.
+void closeWith<T>(BuildContext context, T result) {
+  if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, result);
+}
+
 /// Rückfrage vor einer Aktion. [action] beschriftet den Knopf, der sie auslöst.
 Future<bool> confirm(BuildContext context, String title, String text, String action) async =>
     await showDialog<bool>(
@@ -149,13 +155,16 @@ Future<int?> askForPackage(BuildContext context, List<InventoryEntry> entries, M
       },
     );
 
-/// „Wie viele Stück sind in einer Packung?“ Gibt null zurück, wenn abgebrochen wurde.
-Future<int?> askPackageSize(BuildContext context, {required int current}) =>
-    showDialog<int>(context: context, builder: (_) => _PackageSizeDialog(current));
+/// „Wie viele Stück sind in einer Packung?“ [current] ist null, solange noch nichts
+/// gewählt ist, [note] sagt, wofür die Zahl gilt. Gibt null zurück, wenn abgebrochen wurde.
+Future<int?> askPackageSize(BuildContext context, {required int? current, String? note}) => showDialog<int>(
+    context: context,
+    builder: (_) => _PackageSizeDialog(current, note ?? 'FoodStock merkt sich die Zahl für dieses Produkt.'));
 
 class _PackageSizeDialog extends StatefulWidget {
-  final int current;
-  const _PackageSizeDialog(this.current);
+  final int? current;
+  final String note;
+  const _PackageSizeDialog(this.current, this.note);
   @override
   State<_PackageSizeDialog> createState() => _PackageSizeDialogState();
 }
@@ -181,7 +190,7 @@ class _PackageSizeDialogState extends State<_PackageSizeDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('FoodStock merkt sich die Zahl für dieses Produkt.'),
+          Text(widget.note),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,

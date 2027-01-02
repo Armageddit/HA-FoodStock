@@ -17,13 +17,15 @@ class PendingBooking {
 
   /// null, solange das Produkt auf dem Server noch fehlt. Dann zählt [barcode].
   int? productId;
+
+  /// Der gescannte. Ein Produkt kann mehrere haben, siehe [packageSize].
   final String? barcode;
   final String name;
   final String? brand, category;
   final int quantity;
 
   /// Beim Einlagern gewählt: so viele Stück sind in einer Packung. Der Server
-  /// merkt es sich beim Produkt, null lässt es dort, wie es ist.
+  /// merkt es sich ab 1.0.7 bei [barcode], davor beim Produkt. null ändert nichts.
   int? packageSize;
 
   /// Aus genau dieser Packung entnehmen, sonst aus der zuerst ablaufenden.
@@ -107,6 +109,9 @@ class PendingBooking {
 
   bool sameProduct(PendingBooking other) =>
       (productId != null && productId == other.productId) || (barcode != null && barcode == other.barcode);
+
+  /// Ob sie zum Produkt [id] gehört, egal mit welchem seiner [barcodes] gebucht wurde.
+  bool isFor(int? id, List<String> barcodes) => (id != null && productId == id) || barcodes.contains(barcode);
 
   factory PendingBooking.fromJson(Map<String, dynamic> json) => PendingBooking(
     server: json['server'] as String,
