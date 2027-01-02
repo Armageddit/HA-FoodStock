@@ -190,10 +190,35 @@ class Login(unittest.TestCase):
         for typed in (name, name.upper(), f"{name} ", name.capitalize(), f" {name}"): self.assertEqual(self.login(typed, "wrong").status_code, 401)
         self.assertEqual(self.login(name.title()).status_code, 429)
 
+    def stored(self, *users):
+        """Users that older versions could have stored."""
+        with SessionLocal() as db:
+            for name, password in users: db.add(User(username=name, password_hash=main.hash_password(password)))
+            db.commit()
+
     def test_names_that_differ_only_in_capital_letters_stay_different_users(self):
-        for name, password in (("Twin", "first-password"), ("twin", "second-password")):
-            self.assertEqual(self.http.post("/users", json={"username": name, "password": password}).status_code, 201)
-        self.assertEqual([self.login(*who).status_code for who in (("Twin", "first-password"), ("twin", "second-password"), ("Twin", "second-password"), ("TWIN", "first-password"))], [200, 200, 401, 401])
+        self.stored(("Twin", "first-password"), ("twin", "second-password"))
+        self.assertEqual([self.login(*who).status_code for who in (("Twin", "first-password"), ("twin", "second-password"), ("twin ", "second-password"), ("Twin", "second-password"), ("TWIN", "first-password"))], [200, 200, 200, 401, 401])
+        main._failures.clear()
+        # The own login does not give more chances to guess the password of the other one.
+        answers = []
+        for _ in range(4): answers += [self.login("Twin", "wrong").status_code for _ in range(3)]; self.assertEqual(self.login("twin", "second-password").status_code, 200)
+        self.assertEqual(Counter(answers), {401: 5, 429: 7})
+
+    def test_new_users_need_a_clearly_different_name(self):
+        _, name = self.user()
+        for other in (name, name.upper()):
+            answer = self.http.post("/users", json={"username": other, "password": PASSWORD})
+            self.assertEqual((answer.status_code, answer.json()["detail"]), (409, "Benutzername existiert bereits"))
+
+    def test_umlauts_and_unusual_spaces_work_with_every_database(self):
+        names = ("Österreich", "İpek", "ΑΣ", "Weiß", "Tab\t", "Fest\u00a0")
+        self.stored(*((name, PASSWORD) for name in names))
+        for name in names:
+            for typed in (name, name.strip(), f" {name.strip()} "): self.assertEqual(self.login(typed).status_code, 200, repr(typed))
+            self.start(name, PASSWORD); self.start(name.strip(), PASSWORD, "true")
+            self.assertEqual(len([u for u in self.http.get("/users").json() if u["username"].strip() == name.strip()]), 1, repr(name))
+        for typed in ("österreich", "ÖSTERREICH", "ας"): self.assertEqual(self.login(typed).status_code, 200, typed)
 
     def test_an_administrator_from_the_configuration_can_log_in_however_the_name_was_typed(self):
         self.start(" Konfig ", PASSWORD)
@@ -202,7 +227,7 @@ class Login(unittest.TestCase):
         self.start("konfig", PASSWORD)
         self.assertEqual(self.names("konfig"), ["Konfig"])
         # Until 1.0.5 the spaces were stored too.
-        with SessionLocal() as db: db.add(User(username="Alt ", password_hash=main.hash_password(PASSWORD))); db.commit()
+        self.stored(("Alt ", PASSWORD))
         for typed in ("Alt ", "Alt", "alt"): self.assertEqual(self.login(typed).status_code, 200, typed)
 
     def test_the_password_in_the_configuration_replaces_the_old_one_only_if_asked(self):

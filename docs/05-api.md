@@ -65,6 +65,9 @@ After five wrong passwords for the same user name from the same address within a
 `429` until the oldest of them is a minute old. `Retry-After` contains the seconds to wait. A successful
 login resets the counter. Other users and other addresses are not affected.
 
+Capital letters and surrounding spaces in the user name do not matter. Only if two users have almost the same name,
+it has to be spelled exactly.
+
 A new password ends all sessions of that user: every request with an older token returns `401`. This
 also applies to administrators who change their own password. Tokens issued before version 1.0.4 stay
 valid until they expire or the password is changed.

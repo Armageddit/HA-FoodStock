@@ -19,13 +19,13 @@ configuration:
     description: "Geheimer Schlüssel: mindestens 32 zufällige Zeichen. Er sichert die Anmeldungen, eintippen muss ihn niemand. Nach einer Änderung müssen sich alle neu anmelden."
   initial_admin_username:
     name: "Administrator: Benutzername"
-    description: "Benutzername für die Anmeldung in FoodStock. Gibt es ihn noch nicht, wird er beim Start als Administrator angelegt."
+    description: "Benutzername für die Anmeldung in FoodStock. Gibt es ihn noch nicht, wird er beim Start als Administrator angelegt. Bisherige Benutzer bleiben bestehen."
   initial_admin_password:
     name: "Administrator: Passwort"
     description: "Passwort für die Anmeldung in FoodStock, mindestens 12 Zeichen. Gibt es den Benutzer schon, gilt es nur mit dem nächsten Schalter. Nach der Anmeldung hier wieder löschen."
   reset_admin_password:
     name: "Administrator: Passwort neu setzen"
-    description: "Passwort vergessen? Oben Benutzername und neues Passwort eintragen, hier einschalten, speichern und neu starten. Danach wieder ausschalten, sonst gilt nach jedem Neustart wieder das Passwort von oben."
+    description: "Passwort vergessen? Oben Benutzername und neues Passwort eintragen, hier einschalten, speichern und neu starten. Der Benutzer ist dann wieder aktiv und Administrator. Danach wieder ausschalten, sonst gilt nach jedem Neustart wieder das Passwort von oben."
   jwt_expires_hours:
     name: "Angemeldet bleiben: Stunden"
     description: "So lange gilt eine Anmeldung. 168 Stunden sind 7 Tage."
