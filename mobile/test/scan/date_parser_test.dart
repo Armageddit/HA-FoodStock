@@ -243,11 +243,11 @@ void main() {
     expect(feed(DateVote(), [(0, month), (50, month), ...unread, (1000, month), (1050, month)]), isNull);
     // Steht das Bild ruhig, liest vielleicht nur jeder vierte Filter das Datum.
     expect(feed(DateVote(), [for (final t in slow) (t, month.limited(2))]), month.limited(2));
-    // Auf einem langsamen Handy dauert ein Umlauf über eine Sekunde.
+    // Auf einem langsamen Handy dauert ein Umlauf über eine Sekunde. Liest nur ein Filter den
+    // Monat, kann der Tag ebenso gut fehlen: lieber nichts.
     List<(int, DateReading?)> everyFifth(int count) =>
         [for (var i = 0; i < count; i++) (i * 220, i % 5 == 0 ? month.limited(2) : null)];
-    expect(feed(DateVote(), everyFifth(11)), month.limited(2));
-    expect(feed(DateVote(), everyFifth(11), still: Duration.zero), isNull, reason: 'Das Bild bewegt sich.');
+    expect(feed(DateVote(), everyFifth(40)), isNull);
   });
 
   test('ein Tag in einem der letzten Bilder zählt gegen „nur Monat“', () {

@@ -779,7 +779,8 @@ class DateVote {
   static const _monthOnlyFor = Duration(milliseconds: 400);
   static const _incompleteFor = Duration(milliseconds: 1500);
   static const _maxGap = Duration(milliseconds: 500);
-  // Bei ruhigem Bild. Auf einem langsamen Handy dauert ein Umlauf länger, siehe [_recently].
+  // Bei ruhigem Bild. Auf einem langsamen Handy dauert ein Umlauf länger. Länger warten
+  // darf „nur Monat“ trotzdem nicht: Mit Aussetzern käme dann öfter ein Monat ohne Tag durch.
   static const _maxGapStill = Duration(milliseconds: 900);
   static const _needed = 5;
 
@@ -790,26 +791,21 @@ class DateVote {
   final List<DateReading?> _recent = [];
   DateReading? _pending;
   DateTime _since = DateTime(0), _lastSeen = DateTime(0);
-  int _missed = 0; // Bilder ohne Datum seit [_lastSeen]
 
   /// [still] ist die Zeit, seit der das Bild ruhig steht, siehe [StillWatch].
   DateReading? add(DateReading? reading, {Duration still = const Duration(days: 1)}) {
     _recent.add(reading);
     if (_recent.length > _window) _recent.removeAt(0);
-    if (reading == null) {
-      _missed++;
-      return null;
-    }
+    if (reading == null) return null;
     final now = clock.now();
     final hold = reading.incomplete ? _incompleteFor : _hold[reading.maybeMade]!, gap = now.difference(_lastSeen);
     // Bei ruhigem Bild ist es auch nach einer Lücke noch derselbe Aufdruck.
-    final sameView = still >= gap && (hold > Duration.zero || _recently(gap));
+    final sameView = still >= gap && (hold > Duration.zero || gap <= _maxGapStill);
     if (reading != _pending || gap > _maxGap && !sameView) {
       _pending = reading;
       _since = now;
     }
     _lastSeen = now;
-    _missed = 0;
     final seen = now.difference(_since);
     if (reading.monthOnly && seen < _monthOnlyFor || seen < hold || still < hold) return null;
     // War eben noch ein Tag dazu zu lesen, fehlt er jetzt nur.
@@ -820,9 +816,6 @@ class DateVote {
   }
 
   static bool _sameMonth(DateReading a, DateReading b) => a.date.year == b.date.year && a.date.month == b.date.month;
-
-  /// Ob die letzte Lesung kurz oder höchstens einen Umlauf her ist, also noch zum selben Blick gehört.
-  bool _recently(Duration gap) => gap <= _maxGapStill || _missed < cycle;
 
   /// Das Gewicht des Datums, das [reading] am stärksten widerspricht. „02.2027“
   /// und „14.02.2027“ widersprechen sich nicht, ein Herstelldatum auch nicht.
@@ -836,7 +829,7 @@ class DateVote {
   }
 
   /// Ob ein Datum gerade eben zu lesen war und noch nicht zählt.
-  bool get waiting => _pending != null && _recently(clock.now().difference(_lastSeen));
+  bool get waiting => _pending != null && clock.now().difference(_lastSeen) <= _maxGapStill;
 
   void reset() {
     _recent.clear();
