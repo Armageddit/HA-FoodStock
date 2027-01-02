@@ -52,6 +52,10 @@ Die Backend-Adresse wird in der App eingestellt und gespeichert. Der Vorgabewert
   `test/scan/date_prints_test.dart`, neue Fehlerfälle gehören dorthin.
 - Ein Datum von heute oder früher könnte das Herstelldatum sein, dessen MHD noch nicht im Bild ist
   (`MaybeMade`). Steht „MHD“ nicht direkt davor, zählt es erst, wenn das Bild ruhig steht (`StillWatch`).
+- Aufdrucke aus einzelnen Punkten liest ML Kit nur weichgezeichnet und in der Form verändert
+  (`dotFilters`). Je Kamerabild kommt ein Filter dran, immer reihum. Den passenden gleich zu wiederholen
+  war kaum schneller und ergab beim Schwenken mehr falsche Daten. Gleichzeitig auswerten bringt nichts:
+  ML Kit arbeitet die Bilder doch nacheinander ab.
 - Ausgewertet wird genau der sichtbare Rahmen. Ein erkanntes MHD wird nie ohne Bestätigung gebucht.
 
 ### Buchen ohne Verbindung

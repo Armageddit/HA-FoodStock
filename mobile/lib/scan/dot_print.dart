@@ -9,15 +9,14 @@ import 'camera_frame.dart';
 typedef DotFilter = ({double blurX, double blurY, double scaleX, double scaleY});
 
 /// Aufdrucke aus einzelnen Punkten, wie auf Dosen und Kartons, liest ML Kit
-/// kaum. Weichzeichnen in der Höhe macht aus den Punkten Striche, Stauchen zieht
-/// schmale Ziffern auseinander. Stehen zwei Zeilen dicht übereinander, hilft
-/// dagegen Strecken. Welcher Filter passt, hängt von Schrift und Abstand ab,
-/// deshalb probiert der Scanner alle. Gemessen an echten Packungen und
-/// nachgestellter Punktschrift.
+/// kaum. Weichzeichnen macht aus den Punkten Striche. Genauso wichtig ist die
+/// Form der Ziffern: Der erste Filter macht breite Punktschrift schmaler, der
+/// zweite hohe flacher, der dritte streckt ein wenig. Ausgesucht aus rund 50
+/// Filtern, gemessen an drei echten Packungen und nachgestellter Punktschrift.
 const dotFilters = <DotFilter>[
-  (blurX: 1, blurY: 2.5, scaleX: 0.6, scaleY: 0.35),
-  (blurX: 2, blurY: 2, scaleX: 1, scaleY: 1.4),
-  (blurX: 0, blurY: 4, scaleX: 1, scaleY: 0.5),
+  (blurX: 1.8, blurY: 1.8, scaleX: 0.7, scaleY: 1),
+  (blurX: 1.5, blurY: 3.5, scaleX: 0.6, scaleY: 0.35),
+  (blurX: 1, blurY: 1, scaleX: 1, scaleY: 1.4),
 ];
 
 /// Nur die Helligkeit wird verändert, Farbe braucht die Texterkennung nicht.
