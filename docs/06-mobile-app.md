@@ -89,6 +89,22 @@ Open Food Facts, which the server fetches. The image is set in the background af
 the next item can be scanned at once. If it fails, the package stays stored and the app offers to send it again.
 Without a connection, the image waits together with the booking.
 
+## Several Barcodes per Product
+
+With FoodStock 1.0.7, a product can have further barcodes, for example a single bottle and the six-pack. Each
+barcode has its own package size, and the stock is always counted in pieces. Scanning the six-pack suggests 6
+pieces to store, consumption still starts at 1. A package size changed while storing is saved for the scanned
+barcode (`barcode` and `package_size` of `POST /inventory`), also when the booking waits offline.
+
+If a barcode is unknown, the scan page offers to assign it to an existing product instead of creating a new one.
+Every user can do this, and an expiration date that was already captured stays. The product page lists all
+barcodes. Administrators add, change and remove them there.
+
+Administrators can also merge two products. The opened product stays, the other one is deleted, and its stock,
+history and barcodes move over. The app shows both products and the resulting stock first, because this cannot be
+undone. It starts only when no booking for the deleted product waits on this phone. Bookings that wait on other
+phones find the remaining product by their barcode.
+
 ## Finding Stock
 
 The stock page can be filtered by storage location, by expiration date and by the day of storing, each with
@@ -147,7 +163,7 @@ The app works without a connection for storing and consuming items. There is no 
 -   The last known products, stock and locations stay readable. The app shows how old they are and includes waiting bookings.
 -   The server stays the authority. If it rejects a waiting booking, the booking stays visible with the reason. The user sends it again or discards it.
 -   Waiting bookings belong to one server and are never sent to another one. If a different user signs in, the app asks first.
--   Administration, such as users, stock corrections and changing a product image, needs a connection, and so do maintenance tasks.
+-   Administration, such as users, stock corrections, barcodes, merging products and changing a product image, needs a connection, and so do maintenance tasks.
 
 ## Navigation
 

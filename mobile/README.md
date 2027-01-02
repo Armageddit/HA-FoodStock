@@ -80,6 +80,8 @@ Alle Buchungen gehen über die Warteschlange `Outbox` (`lib/services/outbox.dart
 - „Geöffnet“ ist eine einzige Buchung mit zwei Schritten. Scheitert der zweite, bleibt sie stehen.
 - Ein unbekanntes Produkt wird beim Senden angelegt. Gibt es den Barcode schon (409), gilt das
   vorhandene. Ist es entfernt, geht Einlagern erst nach dem Zurückholen, Auslagern immer.
+- Ist das gebuchte Produkt inzwischen in einem anderen aufgegangen (404), sucht `Outbox` es über den
+  Barcode und bucht dort. Die Kennung bleibt gleich.
 - Jede Buchung gehört zu ihrer Serveradresse und geht nie an eine andere.
 - Der Server bucht unter dem Namen, der beim Senden angemeldet ist. Hat jemand anderes gebucht,
   fragt die App deshalb vor der Anmeldung nach.
@@ -132,7 +134,24 @@ Packungswahl, Produktbilder und Verringern beim Korrigieren brauchen FoodStock 1
   dabei ändert, steht in `quantityForSize`. Wurde ein Produkt ohne Verbindung für neu gehalten und hat auf dem
   Server schon eine Packungsgröße, gilt die vorhandene.
 
-- Wartungsaufgaben brauchen 1.0.6, siehe unten.
+- Wartungsaufgaben brauchen 1.0.6, mehrere Barcodes pro Produkt 1.0.7, siehe unten.
+
+### Mehrere Barcodes pro Produkt
+
+Einzelflasche und Sechserpack sind ein Produkt mit zwei Barcodes, gezählt wird immer in Stück. Ein Server
+vor 1.0.7 nennt keine weiteren Barcodes (`extraBarcodes` ist dann null), und die App zeigt alles wie vorher.
+
+- Jeder Barcode hat seine eigene Packungsgröße. Immer `sizeOf(barcode)` fragen, denn `packageSize` ist nur
+  die vom Hauptbarcode.
+- Was zu einem Produkt wartet, kann über jeden seiner Barcodes gebucht sein (`PendingBooking.isFor`).
+- Die beim Einlagern gewählte Packungsgröße geht mit dem gescannten Barcode an den Server und gilt nur für ihn.
+- Kennt der Server einen gescannten Barcode nicht, lässt er sich einem vorhandenen Produkt zuordnen
+  (`LinkBarcodePage`). Das darf jeder, braucht aber eine Verbindung.
+- Auf der Produktseite stehen alle Barcodes eingeklappt (`ProductBarcodes`). Der Hauptbarcode gehört zum
+  Formular, Änderungen an den weiteren gelten sofort.
+- Zusammenführen (`mergeProducts`) löscht das andere Produkt auf dem Server und lässt sich nicht zurücknehmen.
+  Vorher muss gesendet oder verworfen sein, was auf diesem Handy dafür wartet. Nach einer verlorenen Antwort
+  sieht die App nach, ob es schon geschehen ist. Ein zweiter Versuch fände das andere Produkt nicht mehr.
 
 ### Wartungsaufgaben
 
